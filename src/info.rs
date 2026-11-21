@@ -39,6 +39,67 @@ pub struct InfoState {
     pub first: usize,
     /// The part of a row the wheel has moved the panel by and not yet scrolled.
     pub wheel_rest: f32,
+    /// The rows broken into display lines (a name only on the first of a row), and the width they were broken for.
+    /// Empty until the panel is first drawn.
+    pub lines: Vec<(String, String)>,
+    pub wrap_width: f32,
+}
+
+impl InfoState {
+    /// What the panel shows, a line each: the wrapped lines once drawn, the plain rows before.
+    pub fn display(&self) -> &[(String, String)] {
+        if self.lines.is_empty() { &self.rows } else { &self.lines }
+    }
+}
+
+/// Breaks `text` into lines no wider than `width` by `measure`. It breaks at whitespace where it can and inside a word
+/// where it cannot, and always takes at least one character a line. A newline starts a new line.
+pub fn wrap(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut out = Vec::new();
+    for paragraph in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        let mut line = String::new();
+        let mut broke = false;
+        for c in paragraph.chars() {
+            if broke && line.is_empty() && c.is_whitespace() {
+                continue;
+            }
+            line.push(c);
+            while let Some(done) = break_once(&mut line, width, &measure) {
+                out.push(done);
+                broke = true;
+            }
+        }
+        if !(broke && line.is_empty()) {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// When `line` is too wide, cuts off its first part (at the last whitespace, else before the last character) and returns it.
+fn break_once(line: &mut String, width: f32, measure: &impl Fn(&str) -> f32) -> Option<String> {
+    if line.chars().count() < 2 || measure(line) <= width {
+        return None;
+    }
+    let space = line.char_indices().rev().find(|(i, c)| c.is_whitespace() && !line[..*i].trim().is_empty());
+    let at = match space {
+        Some((i, c)) => i + c.len_utf8(),
+        None => line.char_indices().last().map_or(0, |(i, _)| i),
+    };
+    let rest = line.split_off(at);
+    let head = std::mem::replace(line, rest);
+    Some(head.trim_end().to_owned())
+}
+
+/// The display lines of `rows` for values `width` wide: the first of a row has its name, the others an empty one.
+pub fn display_lines(rows: &[(String, String)], width: f32, measure: impl Fn(&str) -> f32) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (name, value) in rows {
+        for (i, piece) in wrap(value, width, &measure).into_iter().enumerate() {
+            out.push((if i == 0 { name.clone() } else { String::new() }, piece));
+        }
+    }
+    out
 }
 
 /// `bytes` as a size people read: `1.5 MiB (1572864 bytes)`.
@@ -230,7 +291,7 @@ impl App {
             signatures,
             tagged: info.tagged,
         };
-        self.mode = Mode::Info(InfoState { rows: rows(&facts), first: 0, wheel_rest: 0.0 });
+        self.mode = Mode::Info(InfoState { rows: rows(&facts), first: 0, wheel_rest: 0.0, lines: Vec::new(), wrap_width: 0.0 });
     }
 }
 
@@ -309,5 +370,94 @@ mod tests {
     fn rows_without_a_page_size_or_file_size_skip_them() {
         let names: Vec<String> = rows(&Facts::default()).into_iter().map(|(n, _)| n).collect();
         assert!(!names.iter().any(|n| n.starts_with("page ") || n == "file size" || n == "file"));
+    }
+
+    fn chars(s: &str) -> f32 {
+        s.chars().count() as f32
+    }
+
+    #[test]
+    fn wrapped_lines_fit_and_keep_the_text() {
+        let text = "alpha beta gamma delta epsilon zeta eta theta";
+        let lines = wrap(text, 12.0, chars);
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| chars(l) <= 12.0));
+        let strip = |s: &str| s.split_whitespace().collect::<String>();
+        assert_eq!(strip(&lines.concat()), strip(text));
+    }
+
+    #[test]
+    fn a_long_word_is_split_and_short_text_is_not() {
+        let path = "/home/user/documents/a-very-long-file-name.pdf";
+        let lines = wrap(path, 10.0, chars);
+        assert!(lines.len() > 1 && lines.iter().all(|l| chars(l) <= 10.0));
+        assert_eq!(lines.concat(), path);
+        assert_eq!(wrap("short", 10.0, chars), ["short"]);
+        assert_eq!(wrap("", 10.0, chars), [""]);
+        assert_eq!(wrap("a\nb", 10.0, chars), ["a", "b"]);
+    }
+
+    #[test]
+    fn breaks_leave_no_leading_whitespace_or_empty_lines() {
+        for text in ["abc  def", "abc def ", "abc \t def   ghi  "] {
+            for width in [1.0, 3.0, 4.0, 5.0] {
+                let lines = wrap(text, width, chars);
+                assert!(lines.iter().all(|l| !l.is_empty() && !l.starts_with(char::is_whitespace)), "{text:?} at {width}: {lines:?}");
+            }
+        }
+        assert_eq!(wrap("a\n\nb", 10.0, chars), ["a", "", "b"]);
+    }
+
+    #[test]
+    fn lone_cr_is_a_line_break() {
+        for text in ["a\rb", "a\r\nb", "a\nb"] {
+            assert_eq!(wrap(text, 10.0, chars), ["a", "b"]);
+        }
+        assert!(wrap("a\rb\r\nc long long line\r", 4.0, chars).iter().all(|l| !l.contains('\r')));
+    }
+
+    #[test]
+    fn zero_width_still_ends() {
+        let lines = wrap("abc def", 0.0, chars);
+        assert!(lines.len() >= 2);
+        assert_eq!(lines.concat().replace(' ', ""), "abcdef");
+    }
+
+    #[test]
+    fn only_the_first_line_of_a_row_has_a_name() {
+        let rows = vec![("file".to_owned(), "x".repeat(25)), ("pages".to_owned(), "3".to_owned())];
+        let lines = display_lines(&rows, 10.0, chars);
+        assert!(lines.len() > 2);
+        assert_eq!(lines[0].0, "file");
+        assert!(lines[1].0.is_empty());
+        assert_eq!(lines.last().unwrap().0, "pages");
+    }
+
+    #[test]
+    fn multi_byte_text_breaks_on_characters_and_keeps_every_character() {
+        for text in [
+            "h\u{e9}llo w\u{f6}rld \u{e0}\u{e7}\u{e7}\u{e9}nts",
+            "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{30c6}\u{30ad}\u{30b9}\u{30c8} \u{3067}\u{3059}",
+            "a \u{1f600}\u{1f600}\u{1f600} b\u{1f680}\u{1f680}",
+        ] {
+            for width in [0.0, 1.0, 2.0, 3.0, 5.0] {
+                let lines = wrap(text, width, chars);
+                assert!(lines.iter().all(|l| chars(l) <= width.max(1.0)), "{text:?} at {width}: {lines:?}");
+                let strip = |s: &str| s.split_whitespace().collect::<String>();
+                assert_eq!(strip(&lines.concat()), strip(text));
+            }
+        }
+    }
+
+    #[test]
+    fn leading_and_repeated_whitespace_and_crlf_lose_no_text() {
+        for text in ["   lead  ing   and    gaps  ", "one\r\ntwo\r\nthree four"] {
+            for width in [1.0, 4.0, 8.0] {
+                let lines = wrap(text, width, chars);
+                let strip = |s: &str| s.split_whitespace().collect::<String>();
+                assert_eq!(strip(&lines.concat()), strip(text), "{text:?} at {width}");
+                assert!(lines.iter().all(|l| chars(l.trim_end()) <= width.max(1.0)), "{text:?} at {width}: {lines:?}");
+            }
+        }
     }
 }

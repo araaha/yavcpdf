@@ -238,6 +238,7 @@ impl App {
             self.draw_status(painter, status);
         }
         self.draw_hotbar(ui);
+        self.wrap_info(painter);
         match &self.mode {
             Mode::Bar(bar) => {
                 self.draw_bar(painter, bar);
@@ -490,21 +491,45 @@ impl App {
         self.list_layout(true, false, len, 0, Some(first))
     }
 
+    /// The x of the values of `:info`, after the widest name.
+    fn info_column(&self, painter: &Painter, state: &crate::info::InfoState) -> f32 {
+        let color = self.config.active_theme().ui_text.egui();
+        let names = state.rows.iter().map(|(name, _)| painter.layout_no_wrap(name.clone(), font(&self.config), color).size().x);
+        self.info_layout(0, 0).rect.left() + PADDING * 4.0 + names.fold(0.0, f32::max)
+    }
+
+    /// Breaks the values of `:info` to the width of the panel, when that width is not the one they were broken for.
+    fn wrap_info(&mut self, painter: &Painter) {
+        let Mode::Info(state) = &self.mode else { return };
+        let width = self.info_layout(0, 0).rect.right() - PADDING * 2.0 - self.info_column(painter, state);
+        if !state.lines.is_empty() && state.wrap_width == width {
+            return;
+        }
+        let color = self.config.active_theme().ui_text.egui();
+        let measure = |text: &str| painter.layout_no_wrap(text.to_owned(), font(&self.config), color).size().x;
+        let lines = crate::info::display_lines(&state.rows, width.max(self.config.font_size * 4.0), measure);
+        let fits = self.info_layout(lines.len(), 0).fits;
+        if let Mode::Info(state) = &mut self.mode {
+            state.first = state.first.min(lines.len().saturating_sub(fits));
+            (state.lines, state.wrap_width) = (lines, width);
+        }
+    }
+
     /// The document's properties: a panel like the contents, each row a name and its value.
     fn draw_info(&self, painter: &Painter, state: &crate::info::InfoState) {
         let theme = self.config.active_theme();
-        let layout = self.info_layout(state.rows.len(), state.first);
+        let lines = state.display();
+        let layout = self.info_layout(lines.len(), state.first);
         let rect = layout.rect;
         painter.rect_filled(rect, 0.0, theme.ui_background.egui());
         painter.rect_stroke(rect, 0.0, egui::Stroke::new(self.config.view.border, theme.ui_accent.egui()), egui::StrokeKind::Inside);
         let clipped = painter.with_clip_rect(rect.shrink(PADDING / 2.0));
         let header = pos2(rect.left() + PADDING, rect.top() + PADDING + layout.row_height / 2.0);
         text_line(&clipped, &self.config, header, Align2::LEFT_CENTER, "Document properties", theme.ui_accent.egui());
-        let names = state.rows.iter().map(|(name, _)| painter.layout_no_wrap(name.clone(), font(&self.config), theme.ui_text.egui()).size().x);
-        let column = rect.left() + PADDING * 2.0 + names.fold(0.0, f32::max) + PADDING * 2.0;
-        for i in (layout.first..state.rows.len()).take(layout.fits) {
+        let column = self.info_column(painter, state);
+        for i in (layout.first..lines.len()).take(layout.fits) {
             let line = Self::list_row_rect(&layout, i);
-            let (name, value) = &state.rows[i];
+            let (name, value) = &lines[i];
             let at = |x: f32| pos2(x, line.center().y);
             text_line(&clipped, &self.config, at(line.left() + PADDING), Align2::LEFT_CENTER, name, theme.ui_accent.egui());
             text_line(&clipped, &self.config, at(column), Align2::LEFT_CENTER, value, theme.ui_text.egui());

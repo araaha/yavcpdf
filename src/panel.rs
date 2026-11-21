@@ -346,7 +346,7 @@ impl App {
 
     pub fn info_key(&mut self, stroke: &Stroke) {
         let Mode::Info(state) = &self.mode else { return };
-        let len = state.rows.len();
+        let len = state.display().len();
         let fits = self.info_layout(len, state.first).fits;
         match info_step(state.first, fits, len, stroke, &self.keymap) {
             InfoStep::Close => self.mode = Mode::Normal,
@@ -360,9 +360,9 @@ impl App {
 
     pub fn info_wheel(&mut self, pixels_y: f32) {
         let Mode::Info(state) = &self.mode else { return };
-        let layout = self.info_layout(state.rows.len(), state.first);
+        let layout = self.info_layout(state.display().len(), state.first);
         if let Mode::Info(state) = &mut self.mode {
-            (state.first, state.wheel_rest) = scroll_wheel(&layout, state.wheel_rest, pixels_y, state.rows.len());
+            (state.first, state.wheel_rest) = scroll_wheel(&layout, state.wheel_rest, pixels_y, state.display().len());
         }
     }
 
@@ -371,7 +371,7 @@ impl App {
         ctx.set_cursor_icon(CursorIcon::Default);
         let Some(at) = response.interact_pointer_pos().filter(|_| response.clicked()) else { return };
         let Mode::Info(state) = &self.mode else { return };
-        let layout = self.info_layout(state.rows.len(), state.first);
+        let layout = self.info_layout(state.display().len(), state.first);
         if click(&layout, 0, at) == Click::Outside {
             self.mode = Mode::Normal;
             self.choice_closed = Some((ctx.input(|i| i.time), at));
