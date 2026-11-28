@@ -270,7 +270,7 @@ yavcpdf [OPTIONS] [FILE]
 ```
 
 With no file, yavcpdf reopens the last document. If that file is gone or won't open (the reason is in the status bar), or there is none, it opens a blank page instead, where `:open` or `:e` open a file; a file named on the command line that won't open is an error. The blank page lists the recent files that still exist: type a row's label, or move with j/k and press Enter, or click; Esc closes the list and `:recent` shows it again, over a document too. It reloads the PDF when the
-file changes. A password-protected PDF opens a [password menu](docs/features.md#password-protected-pdfs). On Windows, and on macOS when not started from a terminal,
+file changes. `yavcpdf -` reads the PDF from standard input (`curl -s URL | yavcpdf -`); a file named `-` is opened as `./-`. See [Reading from standard input](docs/features.md#reading-from-standard-input). A password-protected PDF opens a [password menu](docs/features.md#password-protected-pdfs). On Windows, and on macOS when not started from a terminal,
 `--help` and argument errors show in a dialog, as do fatal errors. An argument error prints only the error and the usage line; `--help` has the full text.
 
 | Option | Effect |
@@ -453,6 +453,7 @@ Not supported
   form, password and signature fields
 - More than one document per window
 - Printing
+- Reloading a document read from standard input
 - Text in scanned documents; there is no OCR, and smart jump needs text
 
 VS

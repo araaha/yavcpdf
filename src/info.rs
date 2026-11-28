@@ -1,5 +1,4 @@
 //! The document's properties, shown by `:info`.
-use std::path::Path;
 use std::sync::Arc;
 
 use pdfcraft_cos::{Document, Object};
@@ -271,7 +270,7 @@ impl App {
             }
         };
         let facts = Facts {
-            path: Path::new(&doc.path).display().to_string(),
+            path: doc.source.label(),
             size: doc.bytes.len() as u64,
             pages: info.pages.len(),
             page: page + 1,

@@ -1,4 +1,6 @@
 //! The list of your annotations, a picker like the bookmarks, and their highlights and notes as Markdown.
+use std::path::Path;
+
 use crate::app::App;
 use crate::panel::Picker;
 use crate::reflow::{Row, reflow};
@@ -129,17 +131,17 @@ impl App {
         if self.blank {
             return self.say("no document open");
         }
-        let path = match argument {
-            "" => crate::export::notes_path(&self.doc.path),
-            given => crate::config::expand_home(given),
+        let path = match crate::export::target(&self.doc.source, argument, "export-notes", crate::export::notes_path) {
+            Ok(path) => path,
+            Err(refusal) => return self.say(refusal),
         };
-        if let Some(refusal) = crate::export::refusal(&self.doc.path, &path, force, "export-notes") {
+        if let Some(refusal) = crate::export::refusal(self.doc.path(), &path, force, "export-notes") {
             self.say(refusal);
             return;
         }
         // A highlight keeps its text, so no page's text has to be loaded yet.
         let labels: Vec<String> = self.doc.info.pages.iter().map(|p| p.label.clone()).collect();
-        let name = self.doc.path.file_name().map_or_else(|| "document".to_owned(), |n| n.to_string_lossy().into_owned());
+        let name = self.doc.path().and_then(Path::file_name).map_or_else(|| "document".to_owned(), |n| n.to_string_lossy().into_owned());
         let title = self.doc.info.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).map_or(name, str::to_owned);
         let Some(text) = markdown(&title, &items(&self.side.annotations), &labels) else {
             return self.say("no highlights or notes to export");

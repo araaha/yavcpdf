@@ -9,6 +9,7 @@ use pdfcraft_annot::{FillMark, Markup, Meta, NewAnnotation, NoteIcon, Shape, Sty
 use pdfcraft_cos::{Document, SaveOptions, write_incremental};
 use pdfcraft_render::PageInfo;
 
+use crate::doc::Source;
 use crate::form::{FormValue, Hidden, Report, apply_hidden, fill};
 use crate::store::{Annotation, MarkKind, NOTE_SIDE, mark_rect};
 
@@ -132,6 +133,16 @@ fn with_annotations(
     Ok((written, Report { filled, skipped: failed.len(), recalc }))
 }
 
+/// Where a command writes: the name given, or `default` of the document's path when none is. A
+/// document read from standard input has no path to name a copy after, so it needs a name.
+pub fn target(source: &Source, argument: &str, command: &str, default: impl Fn(&Path) -> PathBuf) -> Result<PathBuf, String> {
+    match (argument, source.path()) {
+        ("", Some(path)) => Ok(default(path)),
+        ("", None) => Err(format!("{command}: the document comes from standard input, so give a file name: :{command} <file>")),
+        (given, _) => Ok(crate::config::expand_home(given)),
+    }
+}
+
 /// The copy's name when none is given: beside the document, with `-annotated` added.
 pub fn default_path(document: &Path) -> PathBuf {
     beside(document, "-annotated.pdf")
@@ -149,9 +160,9 @@ fn beside(document: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Why `path` can't be written by `command` (`export`, `protect`...), if it can't.
-pub fn refusal(document: &Path, path: &Path, force: bool, command: &str) -> Option<String> {
+pub fn refusal(document: Option<&Path>, path: &Path, force: bool, command: &str) -> Option<String> {
     let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
-    if same(document, path) {
+    if document.is_some_and(|document| same(document, path)) {
         return Some(format!("{command} writes a copy, not over the document itself"));
     }
     (path.exists() && !force).then(|| format!("{} exists: use :{command}! to replace it", path.display()))
@@ -322,10 +333,10 @@ mod tests {
         let (original, copy, free) = (dir.join("a.pdf"), dir.join("b.pdf"), dir.join("c.pdf"));
         std::fs::write(&original, b"a").unwrap();
         std::fs::write(&copy, b"b").unwrap();
-        assert!(refusal(&original, &original, true, "export").is_some(), "not even when forced");
-        assert!(refusal(&original, &copy, false, "export").is_some());
-        assert!(refusal(&original, &copy, true, "export").is_none());
-        assert!(refusal(&original, &free, false, "export").is_none());
+        assert!(refusal(Some(&original), &original, true, "export").is_some(), "not even when forced");
+        assert!(refusal(Some(&original), &copy, false, "export").is_some());
+        assert!(refusal(Some(&original), &copy, true, "export").is_none());
+        assert!(refusal(Some(&original), &free, false, "export").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -428,5 +439,15 @@ mod tests {
         assert!(out.exists());
         assert!(!dir.join("a-annotated.pdf.tmp").exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_document_from_standard_input_needs_a_name_to_write_a_copy() {
+        let by_default = |p: &Path| default_path(p);
+        let refused = target(&Source::Stdin, "", "export", by_default).unwrap_err();
+        assert!(refused.contains("file name"), "{refused}");
+        assert_eq!(target(&Source::Stdin, "/a/b.pdf", "export", by_default), Ok(PathBuf::from("/a/b.pdf")));
+        let file = Source::File(PathBuf::from("/a/doc.pdf"));
+        assert_eq!(target(&file, "", "export", by_default), Ok(default_path(Path::new("/a/doc.pdf"))));
     }
 }

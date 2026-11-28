@@ -251,6 +251,19 @@ there is one, so a portal backend such as `xdg-desktop-portal-termfilechooser`
 gets used. It says "no file chosen" if the chooser is cancelled, and also if
 none could be shown.
 
+## Reading from standard input
+
+`yavcpdf -` reads the PDF from standard input, for example `curl -s URL | yavcpdf -`.
+The title, the status bar and `:info` call it `stdin`. It is not added to the recent
+list and is never the document reopened at start. What is kept per document is kept
+by the PDF's content, so piping the same PDF again restores the position, marks and
+annotations. There is no file to watch, so `:reload` says it can't reload. `:export`,
+`:export-notes`, `:protect` and `:unprotect` need a file name, as there is no file to
+name a copy after. Standard input that is a terminal or empty is an error. The window
+shows the document once the whole input has been read, and is unresponsive until then,
+for example during a slow download piped in. A file
+named `-` is opened as `./-`.
+
 ## Password-protected PDFs
 
 A PDF that needs a password, at startup, with `:e` or `:open`, from the file

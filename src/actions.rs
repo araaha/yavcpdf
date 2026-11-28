@@ -1056,11 +1056,11 @@ impl App {
             return self.say("no document open");
         }
         debug_assert!(!self.locked);
-        let path = match argument {
-            "" => crate::export::default_path(&self.doc.path),
-            given => expand_home(given),
+        let path = match crate::export::target(&self.doc.source, argument, "export", crate::export::default_path) {
+            Ok(path) => path,
+            Err(refusal) => return self.say(refusal),
         };
-        if let Some(refusal) = crate::export::refusal(&self.doc.path, &path, force, "export") {
+        if let Some(refusal) = crate::export::refusal(self.doc.path(), &path, force, "export") {
             self.say(refusal);
             return;
         }
@@ -1079,11 +1079,11 @@ impl App {
             return self.say("no document open");
         }
         debug_assert!(!self.locked);
-        let path = match argument {
-            "" => crate::protect::default_path(&self.doc.path, job),
-            given => expand_home(given),
+        let path = match crate::export::target(&self.doc.source, argument, job.command(), |p| crate::protect::default_path(p, job)) {
+            Ok(path) => path,
+            Err(refusal) => return self.say(refusal),
         };
-        if let Some(refusal) = crate::export::refusal(&self.doc.path, &path, force, job.command()) {
+        if let Some(refusal) = crate::export::refusal(self.doc.path(), &path, force, job.command()) {
             self.say(refusal);
             return;
         }
@@ -1097,7 +1097,7 @@ impl App {
         match (job, secured) {
             (Job::Unprotect, Security::None) => self.say("not password protected"),
             (Job::Unprotect, Security::Owner) => self.write_copy(job, &path, force, None, ""),
-            (_, Security::UserOnly) => self.mode = Mode::Password(PasswordState::owner(self.doc.path.clone(), job, path, force)),
+            (_, Security::UserOnly) => self.mode = Mode::Password(PasswordState::owner(self.doc.source.clone(), job, path, force)),
             (Job::Protect, _) => self.mode = Mode::Password(PasswordState::new_password(path, force, None, None)),
         }
     }
@@ -1108,7 +1108,7 @@ impl App {
         debug_assert!(!self.locked);
         self.mode = Mode::Normal;
         // The file may have appeared while the passwords were typed.
-        if let Some(refusal) = crate::export::refusal(&self.doc.path, path, force, job.command()) {
+        if let Some(refusal) = crate::export::refusal(self.doc.path(), path, force, job.command()) {
             self.say(refusal);
             return;
         }
@@ -1135,7 +1135,7 @@ impl App {
     #[cfg(unix)]
     fn document_mode(&self) -> Option<u32> {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(&self.doc.path).ok().map(|m| m.permissions().mode() & 0o777)
+        self.doc.path().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.permissions().mode() & 0o777)
     }
 
     #[cfg(not(unix))]
@@ -1312,7 +1312,9 @@ impl App {
             }
             Action::TogglePresentation => self.toggle_presentation(ctx),
             Action::Reload => {
-                let path = self.doc.path.clone();
+                let Some(path) = self.doc.path().map(Path::to_owned) else {
+                    return self.say("a document read from standard input can't be reloaded");
+                };
                 match self.open(ctx, &path) {
                     Ok(()) if matches!(self.mode, Mode::Password(_)) => {}
                     Ok(()) => self.say("reloaded"),
@@ -1750,7 +1752,7 @@ impl App {
             return;
         }
         let (send, receive) = std::sync::mpsc::channel();
-        let folder = self.doc.path.parent().map(Path::to_owned);
+        let folder = self.doc.path().and_then(Path::parent).map(Path::to_owned);
         let repaint = ctx.clone();
         let choose = move || {
             let dialog = rfd::FileDialog::new().set_title("Open a PDF").add_filter("PDF", &["pdf", "PDF"]);

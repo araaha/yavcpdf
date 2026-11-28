@@ -11,7 +11,7 @@ use pdfcraft_render::{Pixels, RenderRequest, RequestKind};
 
 use crate::cache::{TileCache, TileKey};
 use crate::config::Config;
-use crate::doc::{Doc, OpenFailure, placeholder_pdf};
+use crate::doc::{Doc, OpenFailure, Source, placeholder_pdf};
 use crate::field::Field;
 use crate::form::{FormChange, FormState, HideChange};
 use crate::hint::HintState;
@@ -291,9 +291,11 @@ pub enum Entered {
 /// The password menu: the file it is about, and what was typed so far.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PasswordState {
-    /// The file whose name the header gives: the one that wants a password, the document asked the
+    /// The file, or standard input, whose name the header gives: the one that wants a password, the document asked the
     /// owner password of, or the copy being given a new one.
-    pub path: PathBuf,
+    pub source: Source,
+    /// The bytes of a document read from standard input, which can't be read again to try a password.
+    pub kept: Option<Arc<Vec<u8>>>,
     pub purpose: Purpose,
     pub field: Field,
     /// What went wrong with the last try.
@@ -302,22 +304,33 @@ pub struct PasswordState {
 
 impl PasswordState {
     pub fn new(path: PathBuf, notice: Option<&str>) -> Self {
-        Self { path, purpose: Purpose::Open, field: Field::default(), notice: notice.map(str::to_owned) }
+        Self { source: Source::File(path), kept: None, purpose: Purpose::Open, field: Field::default(), notice: notice.map(str::to_owned) }
+    }
+
+    /// The question of the password of the document read from standard input, as `bytes`.
+    pub fn stdin(bytes: Arc<Vec<u8>>, notice: Option<&str>) -> Self {
+        Self { source: Source::Stdin, kept: Some(bytes), purpose: Purpose::Open, field: Field::default(), notice: notice.map(str::to_owned) }
     }
 
     /// The question of the owner password of `document`, before `job` writes `target`.
-    pub fn owner(document: PathBuf, job: Job, target: PathBuf, force: bool) -> Self {
-        Self { path: document, purpose: Purpose::Owner { job, target, force }, field: Field::default(), notice: None }
+    pub fn owner(document: Source, job: Job, target: PathBuf, force: bool) -> Self {
+        Self { source: document, kept: None, purpose: Purpose::Owner { job, target, force }, field: Field::default(), notice: None }
     }
 
     /// The question of the new password of the copy at `target`.
     pub fn new_password(target: PathBuf, force: bool, owner: Option<String>, notice: Option<&str>) -> Self {
-        Self { path: target.clone(), purpose: Purpose::New { target, force, owner }, field: Field::default(), notice: notice.map(str::to_owned) }
+        Self {
+            source: Source::File(target.clone()),
+            kept: None,
+            purpose: Purpose::New { target, force, owner },
+            field: Field::default(),
+            notice: notice.map(str::to_owned),
+        }
     }
 
     /// What the header of the menu says.
     pub fn header(&self) -> String {
-        let name = self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let name = self.source.name();
         match self.purpose {
             Purpose::Open => format!("Password for {name}"),
             Purpose::Owner { .. } => format!("Owner password for {name}"),
@@ -336,7 +349,8 @@ impl PasswordState {
                 Entered::Next(Self::new_password(target.clone(), *force, owner.clone(), Some("the password is empty")))
             }
             Purpose::New { target, force, owner } => Entered::Next(Self {
-                path: self.path.clone(),
+                source: self.source.clone(),
+                kept: None,
                 purpose: Purpose::Confirm { target: target.clone(), force: *force, owner: owner.clone(), first: typed },
                 field: Field::default(),
                 notice: None,
@@ -384,11 +398,31 @@ impl std::fmt::Debug for Purpose {
 impl std::fmt::Debug for PasswordState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PasswordState")
-            .field("path", &self.path)
+            .field("source", &self.source)
             .field("purpose", &self.purpose)
             .field("notice", &self.notice)
             .finish_non_exhaustive()
     }
+}
+
+/// What standard input holds, or why it can't be a document: a terminal would wait for ever, and
+/// nothing is not a PDF.
+fn read_stdin() -> Result<Vec<u8>, String> {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() {
+        return Err("standard input is a terminal: pipe a PDF into yavcpdf -".to_owned());
+    }
+    read_pdf(std::io::stdin().lock())
+}
+
+/// All of `input`, which must not be empty.
+fn read_pdf(mut input: impl std::io::Read) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    input.read_to_end(&mut bytes).map_err(|e| format!("standard input: {e}"))?;
+    if bytes.is_empty() {
+        return Err("standard input is empty".to_owned());
+    }
+    Ok(bytes)
 }
 
 /// Writes the sidecar, unless the document is locked: then what is shown is a stand-in for it, and
@@ -643,46 +677,63 @@ pub struct Opened {
 }
 
 impl Opened {
-    /// Opens `path`, and loads what is saved for its contents.
-    pub fn load(path: &Path, password: Option<&str>, config: &Config) -> Result<Self, String> {
-        Self::load_in(store::data_dir(), path, password, config)
+    /// Opens `source`, and loads what is saved for its contents. Standard input is read here.
+    pub fn load(source: &Source, password: Option<&str>, config: &Config) -> Result<Self, String> {
+        match source {
+            Source::File(path) => Self::load_in(store::data_dir(), path, password, config),
+            Source::Stdin => {
+                let bytes = read_stdin()?;
+                Self::from_bytes_in(store::data_dir(), Source::Stdin, Arc::new(bytes), password, config)
+            }
+        }
     }
 
-    /// `load`, with the sidecars kept in `data_dir`.
+    /// `load` of a file, with the sidecars kept in `data_dir`.
     fn load_in(data_dir: PathBuf, path: &Path, password: Option<&str>, config: &Config) -> Result<Self, String> {
         let bytes = Arc::new(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
+        Self::from_bytes_in(data_dir, Source::File(path.to_owned()), bytes, password, config)
+    }
+
+    /// Opens the document `bytes` read from `source`, with the sidecars kept in `data_dir`.
+    fn from_bytes_in(data_dir: PathBuf, source: Source, bytes: Arc<Vec<u8>>, password: Option<&str>, config: &Config) -> Result<Self, String> {
+        let kept = bytes.clone();
         // The hash and the parsing don't depend on each other.
         let hashing = {
             let bytes = bytes.clone();
             std::thread::spawn(move || store::content_key(&bytes))
         };
-        let doc = match Doc::from_bytes(path, bytes, password, config.active_theme(), config.view.page_gap) {
+        let doc = match Doc::from_bytes(&source, bytes, password, config.active_theme(), config.view.page_gap) {
             Ok(doc) => doc,
             Err(failure @ (OpenFailure::NeedsPassword | OpenFailure::WrongPassword)) => {
                 let notice = (failure == OpenFailure::WrongPassword).then_some("wrong password");
-                return Self::locked(data_dir, path, notice, config);
+                return Self::locked(data_dir, &source, (source == Source::Stdin).then_some(kept), notice, config);
             }
             // On a parse error the hashing thread is left to finish on its own.
             Err(OpenFailure::Other(e)) => return Err(e),
         };
-        let key = hashing.join().map_err(|_| format!("{}: couldn't hash the document", path.display()))?;
+        let key = hashing.join().map_err(|_| format!("{}: couldn't hash the document", source.label()))?;
         let store = Store::new(data_dir, key);
-        let (side, load_warning) = store.load(&doc.path);
+        let (side, load_warning) = store.load(doc.path());
         Ok(Self { doc, store, side, load_warning, locked: None, blank: false })
     }
 
-    /// A blank page named `path`, with the password menu over it. Nothing of it is ever saved.
-    fn locked(data_dir: PathBuf, path: &Path, notice: Option<&str>, config: &Config) -> Result<Self, String> {
+    /// A blank page named for `source`, with the password menu over it. Nothing of it is ever
+    /// saved. `kept` is what standard input held, for the menu to try the password on.
+    fn locked(data_dir: PathBuf, source: &Source, kept: Option<Arc<Vec<u8>>>, notice: Option<&str>, config: &Config) -> Result<Self, String> {
         let bytes = Arc::new(placeholder_pdf());
         let store = Store::new(data_dir, store::content_key(&bytes));
-        let doc = Doc::from_bytes(path, bytes, None, config.active_theme(), config.view.page_gap).map_err(|e| e.to_string())?;
-        let locked = Some(PasswordState::new(path.to_owned(), notice));
-        Ok(Self { doc, store, side: Sidecar::default(), load_warning: None, locked, blank: false })
+        let doc = Doc::from_bytes(source, bytes, None, config.active_theme(), config.view.page_gap).map_err(|e| e.to_string())?;
+        let state = match (source, kept) {
+            (Source::File(path), _) => PasswordState::new(path.clone(), notice),
+            (Source::Stdin, Some(bytes)) => PasswordState::stdin(bytes, notice),
+            (Source::Stdin, None) => return Err("standard input was not kept".to_owned()),
+        };
+        Ok(Self { doc, store, side: Sidecar::default(), load_warning: None, locked: Some(state), blank: false })
     }
 
     /// A blank page standing for no document at all. Nothing of it is ever saved.
     pub fn blank(data_dir: PathBuf, config: &Config) -> Result<Self, String> {
-        let mut opened = Self::locked(data_dir, Path::new(""), None, config)?;
+        let mut opened = Self::locked(data_dir, &Source::File(PathBuf::new()), None, None, config)?;
         (opened.locked, opened.blank) = (None, true);
         Ok(opened)
     }
@@ -700,11 +751,14 @@ impl App {
         let Opened { mut doc, store, side, load_warning, locked, blank } = opened;
         doc.layout.set_rotation(side.rotation.into());
         doc.layout.set_two_page(side.two_page.unwrap_or(config.view.two_page), side.cover_alone.unwrap_or(config.view.cover_alone));
-        if locked.is_none() && !blank {
-            store::remember_document(&doc.path);
+        if locked.is_none()
+            && !blank
+            && let Some(path) = doc.path()
+        {
+            store::remember_document(path);
         }
         let (keymap, key_errors) = Keymap::new(&config.keys, &crate::websearch::bindings(&config.web_search));
-        let watcher = Watcher::start(cc.egui_ctx.clone(), &doc.path);
+        let watcher = Watcher::start(cc.egui_ctx.clone(), doc.path().unwrap_or(Path::new("")));
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::chrome::apply_font_bytes(&cc.egui_ctx, font);
         let now = Instant::now();
@@ -867,7 +921,7 @@ impl App {
 
     /// Replaces the document with `path`, keeping the view when it is the same file reloaded.
     pub fn open(&mut self, ctx: &egui::Context, path: &Path) -> Result<(), String> {
-        let same_file = path == self.doc.path && !self.locked;
+        let same_file = Some(path) == self.doc.path() && !self.locked;
         let password = if same_file { self.doc.password().map(str::to_owned) } else { None };
         match Doc::open(path, password.as_deref(), &self.render_theme(), self.config.view.page_gap) {
             Ok(doc) => self.install(ctx, doc, same_file),
@@ -894,9 +948,9 @@ impl App {
         if state.purpose != Purpose::Open {
             return self.new_password_submit();
         }
-        let (path, password) = (state.path.clone(), state.field.text.clone());
-        let same_file = path == self.doc.path && !self.locked;
-        let notice = match Doc::open(&path, Some(&password), &self.render_theme(), self.config.view.page_gap) {
+        let (source, kept, password) = (state.source.clone(), state.kept.clone(), state.field.text.clone());
+        let same_file = source == self.doc.source && !self.locked;
+        let notice = match Doc::open_source(&source, kept.as_ref(), Some(&password), &self.render_theme(), self.config.view.page_gap) {
             Ok(doc) => return self.install(ctx, doc, same_file),
             Err(OpenFailure::Other(e)) => e,
             Err(_) => "wrong password".to_owned(),
@@ -945,11 +999,10 @@ impl App {
         }
     }
 
-    /// Makes `doc`, opened from its own path, the document shown. `same_file` keeps the view, as
+    /// Makes `doc`, opened from a file or from standard input, the document shown. `same_file` keeps the view, as
     /// for a reload.
     fn install(&mut self, ctx: &egui::Context, doc: Doc, same_file: bool) {
-        let path = doc.path.clone();
-        let path = path.as_path();
+        let source = doc.source.clone();
         // Another document starts with the window as it was, not as the presentation made it.
         if !same_file {
             self.end_presentation(ctx);
@@ -970,7 +1023,7 @@ impl App {
             (self.jumps, self.jump_index) = store::restored_jumps(&self.jumps, self.jump_index, doc.layout.len());
         } else {
             self.store = self.store.rekeyed(key);
-            let (side, warning) = self.store.load(path);
+            let (side, warning) = self.store.load(source.path());
             self.side = side;
             self.search = None;
             (self.jumps, self.jump_index) = store::restored_jumps(&self.side.jumps, self.side.jump_index, doc.layout.len());
@@ -981,8 +1034,10 @@ impl App {
             // A document with no saved place starts at the top, not where the last one was.
             self.view.y = 0.0;
             self.view.x = 0.0;
-            store::remember_document(path);
-            self.watcher.follow(path);
+            if let Some(path) = source.path() {
+                store::remember_document(path);
+            }
+            self.watcher.follow(source.path().unwrap_or(Path::new("")));
             // A change flagged for the old file says nothing about this one.
             self.watcher.doc_changed.store(false, Ordering::Release);
             if let Some(warning) = warning {
@@ -1073,7 +1128,7 @@ impl App {
         }
         // Behind the password menu there is nothing to reload; the change is looked at once it closes.
         if !matches!(self.mode, Mode::Password(_)) && self.watcher.doc_changed.swap(false, Ordering::AcqRel) {
-            let path = self.doc.path.clone();
+            let Some(path) = self.doc.path().map(Path::to_owned) else { return };
             // A broken file is usually a build in progress: keep showing what is open.
             if let Err(e) = self.open(ctx, &path) {
                 self.say(format!("reload failed: {e}"));
@@ -1434,7 +1489,7 @@ mod password_tests {
 
     #[test]
     fn each_purpose_has_its_header() {
-        let owner = PasswordState::owner(PathBuf::from("/a/b/doc.pdf"), Job::Protect, target(), false);
+        let owner = PasswordState::owner(crate::doc::Source::File(PathBuf::from("/a/b/doc.pdf")), Job::Protect, target(), false);
         assert_eq!(owner.header(), "Owner password for doc.pdf");
         let new = PasswordState::new_password(target(), false, None, None);
         assert_eq!(new.header(), "New password for copy.pdf");
@@ -1485,7 +1540,7 @@ mod password_tests {
             purpose: Purpose::Confirm { target: target(), force: false, owner: owner.clone(), first: secrets[1].to_owned() },
             ..new.clone()
         };
-        let ask = PasswordState::owner(PathBuf::from("/a/doc.pdf"), Job::Unprotect, target(), false);
+        let ask = PasswordState::owner(crate::doc::Source::File(PathBuf::from("/a/doc.pdf")), Job::Unprotect, target(), false);
         let write = typed(confirm.clone(), secrets[1]).entered();
         for state in [new, confirm, ask, PasswordState::new(target(), None)] {
             let state = typed(state, secrets[0]);
@@ -1568,9 +1623,9 @@ mod password_tests {
 
 #[cfg(test)]
 mod locked_load_tests {
-    use super::{Opened, Sidecar, Store, save_sidecar};
+    use super::{Opened, Sidecar, Store, read_pdf, save_sidecar};
     use crate::config::Config;
-    use crate::doc::{OpenFailure, placeholder_pdf};
+    use crate::doc::{Doc, OpenFailure, Source, placeholder_pdf};
     use crate::store;
     use pdfcraft_cos::{Algorithm, Document, NewEncryption, SaveOptions, write_full};
     use std::path::{Path, PathBuf};
@@ -1624,10 +1679,10 @@ mod locked_load_tests {
 
         let opened = Opened::load_in(data.clone(), &file, None, &config).unwrap();
         let state = opened.locked.as_ref().expect("locked");
-        assert_eq!(state.path, file);
+        assert_eq!(state.source, Source::File(file.clone()));
         assert_eq!(state.notice, None);
         assert_eq!(opened.doc.layout.len(), 1);
-        assert_eq!(opened.doc.path, file);
+        assert_eq!(opened.doc.path(), Some(file.as_path()));
         assert!(opened.doc.password().is_none());
         assert_eq!(opened.side, Sidecar::default());
         assert!(opened.load_warning.is_none());
@@ -1665,6 +1720,45 @@ mod locked_load_tests {
         assert!(locked.locked.is_some() && unlocked.locked.is_none());
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn an_encrypted_pdf_from_standard_input_opens_from_the_kept_bytes() {
+        let data = scratch("stdin-pw-data");
+        let config = Config::load_str("").unwrap();
+        let bytes = Arc::new(encrypted_bytes("pw"));
+        let opened = Opened::from_bytes_in(data.clone(), Source::Stdin, bytes.clone(), None, &config).unwrap();
+        let state = opened.locked.as_ref().expect("locked");
+        assert_eq!(state.source, Source::Stdin);
+        assert_eq!(state.header(), "Password for stdin");
+        let kept = state.kept.as_ref().expect("the bytes are kept");
+        let theme = config.active_theme();
+        let wrong = Doc::open_source(&state.source, Some(kept), Some("nope"), theme, 8.0);
+        assert_eq!(wrong.err(), Some(OpenFailure::WrongPassword));
+        let right = Doc::open_source(&state.source, Some(kept), Some("pw"), theme, 8.0).unwrap();
+        assert_eq!(right.password(), Some("pw"));
+        assert_eq!(right.source, Source::Stdin);
+        assert!(listing(&data).is_empty(), "a locked load wrote {:?}", listing(&data));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_pdf_from_standard_input_keeps_a_sidecars_path() {
+        let data = scratch("stdin-side-data");
+        let config = Config::load_str("").unwrap();
+        let bytes = Arc::new(placeholder_pdf());
+        let key = store::content_key(&bytes);
+        Store::new(data.clone(), key).save(&Sidecar { path: "/a/kept.pdf".into(), zoom: Some(2.0), ..Default::default() }).unwrap();
+        let opened = Opened::from_bytes_in(data.clone(), Source::Stdin, bytes, None, &config).unwrap();
+        assert_eq!(opened.side.path, "/a/kept.pdf");
+        assert_eq!(opened.side.zoom, Some(2.0));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn empty_standard_input_is_an_error() {
+        assert!(read_pdf(std::io::empty()).is_err());
+        assert_eq!(read_pdf(&b"%PDF"[..]).unwrap(), b"%PDF");
     }
 
     #[test]

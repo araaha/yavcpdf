@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use config::Config;
+use doc::Source;
 
 const USAGE_LINE: &str = "Usage: yavcpdf [OPTIONS] [FILE]";
 
@@ -50,8 +51,8 @@ A minimal, keyboard-driven PDF viewer
 {USAGE_LINE}
 
 Arguments:
-  [FILE]  The PDF to open; without one, the document opened last,
-          or a blank page
+  [FILE]  The PDF to open; \"-\" reads it from standard input;
+          without one, the document opened last, or a blank page
 
 Options:
       --page <N>              Open at page N
@@ -85,7 +86,7 @@ fn error_text(error: &str) -> String {
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
-    file: Option<PathBuf>,
+    file: Option<Source>,
     page: Option<usize>,
     password: Option<String>,
     geometry: Option<Geometry>,
@@ -166,7 +167,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             // Old macOS Finder launches pass a process serial number.
             psn if psn.starts_with("-psn_") => {}
             flag if flag.starts_with('-') && flag.len() > 1 => return Err(format!("unknown option {flag}")),
-            file if out.file.is_none() => out.file = Some(PathBuf::from(file)),
+            "-" if out.file.is_none() => out.file = Some(Source::Stdin),
+            file if out.file.is_none() => out.file = Some(Source::File(PathBuf::from(file))),
             _ => return Err("only one file can be opened".to_owned()),
         }
     }
@@ -177,6 +179,14 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
 fn window_title(path: &Path) -> String {
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
     format!("{name} - yavcpdf")
+}
+
+/// The window title of a document from `source`.
+fn source_title(source: &Source) -> String {
+    match source {
+        Source::File(path) => window_title(path),
+        Source::Stdin => format!("{} - yavcpdf", source.name()),
+    }
 }
 
 /// Shows a message where the user can see it, since a release build on Windows has no console.
@@ -233,13 +243,13 @@ fn run(args: Args) -> Result<(), String> {
     // A file named on the command line must open; the last document is only a convenience, and
     // the blank page with the recent list takes over when it won't.
     let from_recent = args.file.is_none();
-    let path = match args.file.or_else(store::last_document) {
-        Some(path) => match std::fs::canonicalize(&path).map(strip_verbatim) {
-            Ok(path) => Some(path),
+    let source = match args.file.or_else(|| store::last_document().map(Source::File)) {
+        Some(Source::File(path)) => match std::fs::canonicalize(&path).map(strip_verbatim) {
+            Ok(path) => Some(Source::File(path)),
             Err(_) if from_recent => None,
             Err(e) => return Err(format!("{}: {e}", path.display())),
         },
-        None => None,
+        other => other,
     };
     let (mut config, warning) = Config::load();
     if let Some(on) = args.fullscreen {
@@ -250,9 +260,9 @@ fn run(args: Args) -> Result<(), String> {
     }
     // The document and the font don't need the window, so they load while it and its GL context are made.
     let opening = {
-        let (path, password, config) = (path.clone(), args.password, config.clone());
-        std::thread::spawn(move || match path {
-            Some(path) => match app::Opened::load(&path, password.as_deref(), &config) {
+        let (source, password, config) = (source.clone(), args.password, config.clone());
+        std::thread::spawn(move || match source {
+            Some(source) => match app::Opened::load(&source, password.as_deref(), &config) {
                 Err(e) if from_recent => app::Opened::blank(store::data_dir(), &config).map(|opened| app::Opened { load_warning: Some(e), ..opened }),
                 opened => opened,
             },
@@ -264,7 +274,7 @@ fn run(args: Args) -> Result<(), String> {
         std::thread::spawn(move || chrome::font_bytes(&config))
     };
     // The title of a last document that won't open is corrected by `App::new`.
-    let title = path.as_deref().map_or_else(|| "yavcpdf".to_owned(), window_title);
+    let title = source.as_ref().map_or_else(|| "yavcpdf".to_owned(), source_title);
     let (width, height) = args.geometry.map_or((1280, 800), |g| g.size);
     // Sizes and offsets are capped at 16384 by parse_geometry, so they are exact in f32.
     let mut viewport = egui::ViewportBuilder::default()
@@ -368,7 +378,16 @@ mod tests {
     #[test]
     fn psn_arguments_are_ignored() {
         assert_eq!(parse(&["-psn_0_12345"]).unwrap(), Args::default());
-        assert_eq!(parse(&["-psn_0_1", "a.pdf"]).unwrap().file, Some(PathBuf::from("a.pdf")));
+        assert_eq!(parse(&["-psn_0_1", "a.pdf"]).unwrap().file, Some(Source::File(PathBuf::from("a.pdf"))));
+    }
+
+    #[test]
+    fn a_dash_is_standard_input_and_a_dotted_dash_is_a_file() {
+        assert_eq!(parse(&["-"]).unwrap().file, Some(Source::Stdin));
+        assert_eq!(parse(&["--page", "2", "-"]).unwrap().file, Some(Source::Stdin));
+        assert_eq!(parse(&["./-"]).unwrap().file, Some(Source::File(PathBuf::from("./-"))));
+        assert!(parse(&["-", "a.pdf"]).is_err());
+        assert!(parse(&["a.pdf", "-"]).is_err());
     }
 
     #[test]
@@ -385,7 +404,7 @@ mod tests {
     fn arguments_parse() {
         let args = parse(&["--page", "5", "doc.pdf"]).unwrap();
         assert_eq!(args.page, Some(4));
-        assert_eq!(args.file, Some(PathBuf::from("doc.pdf")));
+        assert_eq!(args.file, Some(Source::File(PathBuf::from("doc.pdf"))));
         assert!(parse(&["--help"]).unwrap().help);
         assert_eq!(parse(&[]).unwrap(), Args::default());
     }

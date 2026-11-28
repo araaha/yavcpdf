@@ -417,11 +417,13 @@ impl Store {
 
     /// Reads the document's sidecar. A file changed since it was last opened has a new key, so
     /// the sidecar that names its path is taken over; a moved file keeps its key. A sidecar that
-    /// can't be read is set aside, never overwritten.
-    pub fn load(&self, path: &Path) -> (Sidecar, Option<String>) {
+    /// can't be read is set aside, never overwritten. With `None` (the document was read from
+    /// standard input) an existing sidecar keeps the path it names, no other sidecar is taken
+    /// over, and a new sidecar starts with an empty path.
+    pub fn load(&self, path: Option<&Path>) -> (Sidecar, Option<String>) {
         let mut warning = None;
         match read_sidecar(&self.file()) {
-            Ok(Some(sidecar)) => return (Sidecar { path: path.display().to_string(), ..sidecar }, None),
+            Ok(Some(sidecar)) => return (Sidecar { path: path.map_or(sidecar.path, |p| p.display().to_string()), ..sidecar }, None),
             Ok(None) => {}
             Err(e) => {
                 let aside = self.file().with_extension("json.bad");
@@ -429,7 +431,8 @@ impl Store {
                 warning = Some(format!("couldn't read saved data ({e}); kept it as {}", aside.display()));
             }
         }
-        let sidecar = self.adopt(path).unwrap_or_else(|| Sidecar { path: path.display().to_string(), ..Default::default() });
+        let fresh = |path: Option<&Path>| Sidecar { path: path.map_or_else(String::new, |p| p.display().to_string()), ..Default::default() };
+        let sidecar = path.map_or_else(|| fresh(None), |p| self.adopt(p).unwrap_or_else(|| fresh(Some(p))));
         (sidecar, warning)
     }
 
@@ -661,6 +664,31 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_document_from_standard_input_keeps_its_state_and_takes_no_path() {
+        let dir = Scratch::new("stdin-sidecar");
+        let store = Store::new(dir.0.clone(), "content".to_owned());
+        // New: no path, and not another document's sidecar.
+        let other = Store::new(dir.0.clone(), "other".to_owned());
+        other.save(&Sidecar { path: "/a.pdf".into(), zoom: Some(3.0), ..Default::default() }).unwrap();
+        let (fresh, _) = store.load(None);
+        assert!(fresh.path.is_empty());
+        assert_eq!(fresh.zoom, None, "no other sidecar is adopted");
+        assert!(other.exists(), "and it is left where it was");
+        // Piped again: the saved state comes back.
+        store.save(&Sidecar { zoom: Some(2.0), ..fresh }).unwrap();
+        let (again, _) = store.load(None);
+        assert_eq!(again.zoom, Some(2.0));
+        assert!(again.path.is_empty());
+        // The same content opened as a file gets that path, and keeps the state.
+        let (named, _) = store.load(Some(Path::new("/b.pdf")));
+        assert_eq!(named.path, "/b.pdf");
+        assert_eq!(named.zoom, Some(2.0));
+        // A sidecar that has a path keeps it when the content is piped.
+        store.save(&named).unwrap();
+        assert_eq!(store.load(None).0.path, "/b.pdf");
     }
 
     #[test]
@@ -981,7 +1009,7 @@ mod tests {
         sidecar.annotations.push(highlight(2));
         sidecar.annotations.push(Annotation::Stroke { id: 3, page: 0, points: vec![[1.0, 1.0]], color: [0, 0, 0], width: 2.0 });
         store.save(&sidecar).unwrap();
-        let (loaded, warning) = store.load(Path::new("/doc.pdf"));
+        let (loaded, warning) = store.load(Some(Path::new("/doc.pdf")));
         assert!(warning.is_none());
         assert_eq!(loaded, Sidecar { path: "/doc.pdf".to_owned(), ..sidecar });
     }
@@ -989,7 +1017,7 @@ mod tests {
     #[test]
     fn a_new_document_starts_empty() {
         let scratch = Scratch::new("new");
-        let (sidecar, warning) = Store::new(scratch.0.clone(), "key".to_owned()).load(Path::new("/doc.pdf"));
+        let (sidecar, warning) = Store::new(scratch.0.clone(), "key".to_owned()).load(Some(Path::new("/doc.pdf")));
         assert!(warning.is_none());
         assert_eq!(sidecar.path, "/doc.pdf");
         assert!(sidecar.annotations.is_empty());
@@ -1001,7 +1029,7 @@ mod tests {
         let old = Store::new(scratch.0.clone(), "old".to_owned());
         old.save(&Sidecar { path: "/doc.pdf".to_owned(), annotations: vec![highlight(1)], ..Default::default() }).unwrap();
         let new = Store::new(scratch.0.clone(), "new".to_owned());
-        let (sidecar, _) = new.load(Path::new("/doc.pdf"));
+        let (sidecar, _) = new.load(Some(Path::new("/doc.pdf")));
         assert_eq!(sidecar.annotations.len(), 1);
         assert!(!scratch.0.join("old.json").exists());
     }
@@ -1014,7 +1042,7 @@ mod tests {
         store.save(&sidecar).unwrap();
         let moved = store.moved_to("new".to_owned(), &sidecar).unwrap();
         assert!(!scratch.0.join("old.json").exists());
-        assert_eq!(moved.load(Path::new("/doc.pdf")).0.annotations.len(), 1);
+        assert_eq!(moved.load(Some(Path::new("/doc.pdf"))).0.annotations.len(), 1);
     }
 
     #[test]
@@ -1024,7 +1052,7 @@ mod tests {
         let sidecar = Sidecar { annotations: vec![highlight(1)], ..Default::default() };
         store.save(&sidecar).unwrap();
         let kept = store.moved_to("key".to_owned(), &sidecar).unwrap();
-        assert_eq!(kept.load(Path::new("/doc.pdf")).0.annotations.len(), 1);
+        assert_eq!(kept.load(Some(Path::new("/doc.pdf"))).0.annotations.len(), 1);
     }
 
     #[test]
@@ -1032,7 +1060,7 @@ mod tests {
         let scratch = Scratch::new("other");
         let other = Store::new(scratch.0.clone(), "other".to_owned());
         other.save(&Sidecar { path: "/other.pdf".to_owned(), annotations: vec![highlight(1)], ..Default::default() }).unwrap();
-        let (sidecar, _) = Store::new(scratch.0.clone(), "new".to_owned()).load(Path::new("/doc.pdf"));
+        let (sidecar, _) = Store::new(scratch.0.clone(), "new".to_owned()).load(Some(Path::new("/doc.pdf")));
         assert!(sidecar.annotations.is_empty());
         assert!(scratch.0.join("other.json").exists());
     }
@@ -1042,7 +1070,7 @@ mod tests {
         let scratch = Scratch::new("damaged");
         let store = Store::new(scratch.0.clone(), "key".to_owned());
         std::fs::write(scratch.0.join("key.json"), "{ not json").unwrap();
-        let (sidecar, warning) = store.load(Path::new("/doc.pdf"));
+        let (sidecar, warning) = store.load(Some(Path::new("/doc.pdf")));
         assert!(warning.is_some());
         assert!(sidecar.annotations.is_empty());
         assert_eq!(std::fs::read_to_string(scratch.0.join("key.json.bad")).unwrap(), "{ not json");
@@ -1362,7 +1390,7 @@ c   d  "
         side.form.insert("r".into(), FormValue::Radio(Some("On".into())));
         side.form.insert("l".into(), FormValue::Choice(vec!["1".into(), "2".into()]));
         store.save(&side).unwrap();
-        let (back, warning) = store.load(Path::new("/a.pdf"));
+        let (back, warning) = store.load(Some(Path::new("/a.pdf")));
         assert!(warning.is_none());
         assert_eq!(back.form, side.form);
     }
@@ -1372,7 +1400,7 @@ c   d  "
         let dir = Scratch::new("vbad");
         let store = Store::new(dir.0.clone(), "k".to_owned());
         std::fs::write(dir.0.join("k.json"), r#"{"path":"/a.pdf","form":{"x":{"Future":1}}}"#).unwrap();
-        let (side, warning) = store.load(Path::new("/a.pdf"));
+        let (side, warning) = store.load(Some(Path::new("/a.pdf")));
         assert!(warning.is_some());
         assert!(side.form.is_empty());
         assert!(dir.0.join("k.json.bad").exists(), "the unreadable file is kept");
@@ -1408,7 +1436,7 @@ c   d  "
         store.save(&side).unwrap();
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(dir.0.join("sub")).unwrap().count(), 1);
-        assert!(store.load(Path::new("/a.pdf")).0.path == "/a.pdf");
+        assert!(store.load(Some(Path::new("/a.pdf"))).0.path == "/a.pdf");
     }
 
     #[cfg(unix)]
@@ -1457,7 +1485,7 @@ c   d  "
         assert!(!e.is_empty());
         assert_eq!(std::fs::read(dir.0.join("k.json")).unwrap(), before);
         assert!(tmp.join("inner").exists(), "the directory is not touched");
-        assert_eq!(store.load(Path::new("/old.pdf")).0.path, "/old.pdf");
+        assert_eq!(store.load(Some(Path::new("/old.pdf"))).0.path, "/old.pdf");
     }
 
     #[cfg(unix)]
@@ -1932,7 +1960,7 @@ mod two_page_flag_fuzz_tests {
                 let store = Store::new(dir.clone(), format!("k{i}{j}"));
                 let side = Sidecar { path: "doc.pdf".into(), two_page, cover_alone, ..Default::default() };
                 store.save(&side).unwrap();
-                let (read, warning) = store.load(Path::new("doc.pdf"));
+                let (read, warning) = store.load(Some(Path::new("doc.pdf")));
                 assert_eq!(warning, None);
                 assert_eq!((read.two_page, read.cover_alone), (two_page, cover_alone));
                 assert_eq!(read, side);

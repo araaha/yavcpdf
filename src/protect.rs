@@ -211,7 +211,8 @@ mod tests {
 
     fn opens(bytes: &[u8], password: Option<&str>) -> Result<(), OpenFailure> {
         let config = crate::config::Config::load_str("").unwrap();
-        Doc::from_bytes(Path::new("/x/a.pdf"), Arc::new(bytes.to_vec()), password, config.active_theme(), 8.0).map(drop)
+        Doc::from_bytes(&crate::doc::Source::File(PathBuf::from("/x/a.pdf")), Arc::new(bytes.to_vec()), password, config.active_theme(), 8.0)
+            .map(drop)
     }
 
     #[test]
@@ -273,12 +274,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (original, copy) = (dir.join("a.pdf"), dir.join("a-protected.pdf"));
         std::fs::write(&original, b"a").unwrap();
-        assert!(refusal(&original, &original, true, "protect").unwrap().starts_with("protect writes a copy"));
-        assert_eq!(refusal(&original, &copy, false, "protect"), None);
+        assert!(refusal(Some(&original), &original, true, "protect").unwrap().starts_with("protect writes a copy"));
+        assert_eq!(refusal(Some(&original), &copy, false, "protect"), None);
         write_atomic(&copy, b"b", false, None).unwrap();
-        assert_eq!(refusal(&original, &copy, false, "protect"), Some(format!("{} exists: use :protect! to replace it", copy.display())));
-        assert!(refusal(&original, &copy, false, "unprotect").unwrap().ends_with("use :unprotect! to replace it"));
-        assert_eq!(refusal(&original, &copy, true, "protect"), None);
+        assert_eq!(refusal(Some(&original), &copy, false, "protect"), Some(format!("{} exists: use :protect! to replace it", copy.display())));
+        assert!(refusal(Some(&original), &copy, false, "unprotect").unwrap().ends_with("use :unprotect! to replace it"));
+        assert_eq!(refusal(Some(&original), &copy, true, "protect"), None);
         assert!(write_atomic(&copy, b"c", false, None).is_err());
         assert_eq!(std::fs::read(&copy).unwrap(), b"b");
         write_atomic(&copy, b"c", true, None).unwrap();
@@ -417,8 +418,8 @@ mod tests {
         let (original, link) = (dir.join("a.pdf"), dir.join("link.pdf"));
         std::fs::write(&original, b"a").unwrap();
         std::os::unix::fs::symlink(&original, &link).unwrap();
-        assert!(refusal(&original, &link, true, "protect").unwrap().starts_with("protect writes a copy"));
-        assert!(refusal(&link, &original, true, "unprotect").unwrap().starts_with("unprotect writes a copy"));
+        assert!(refusal(Some(&original), &link, true, "protect").unwrap().starts_with("protect writes a copy"));
+        assert!(refusal(Some(&link), &original, true, "unprotect").unwrap().starts_with("unprotect writes a copy"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -496,9 +497,9 @@ mod tests {
         let (original, copy) = (dir.join("a.pdf"), dir.join("b.pdf"));
         std::fs::write(&original, b"a").unwrap();
         std::fs::write(&copy, b"b").unwrap();
-        assert_eq!(refusal(&original, &original, false, "export").as_deref(), Some("export writes a copy, not over the document itself"));
-        assert_eq!(refusal(&original, &copy, false, "export"), Some(format!("{} exists: use :export! to replace it", copy.display())));
-        assert_eq!(refusal(&original, &copy, true, "export"), None);
+        assert_eq!(refusal(Some(&original), &original, false, "export").as_deref(), Some("export writes a copy, not over the document itself"));
+        assert_eq!(refusal(Some(&original), &copy, false, "export"), Some(format!("{} exists: use :export! to replace it", copy.display())));
+        assert_eq!(refusal(Some(&original), &copy, true, "export"), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

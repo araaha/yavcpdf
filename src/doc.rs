@@ -37,11 +37,11 @@ pub enum OpenFailure {
 }
 
 impl OpenFailure {
-    fn from_error(path: &Path, error: &OpenError) -> Self {
+    fn from_error(source: &Source, error: &OpenError) -> Self {
         match error {
             OpenError::NeedsPassword => Self::NeedsPassword,
             OpenError::WrongPassword => Self::WrongPassword,
-            other => Self::Other(format!("{}: {other:?}", path.display())),
+            other => Self::Other(format!("{}: {other:?}", source.label())),
         }
     }
 }
@@ -171,8 +171,42 @@ fn pdf_notes(info: &DocInfo) -> Vec<PdfNote> {
     notes.into_iter().map(|(_, n)| n).collect()
 }
 
+/// Where a document was read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    File(PathBuf),
+    /// Standard input: there is no file to reload, to watch or to name a copy after.
+    Stdin,
+}
+
+impl Source {
+    /// The file, when there is one.
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::File(path) => Some(path),
+            Self::Stdin => None,
+        }
+    }
+
+    /// The short name: a file's name, or `stdin`.
+    pub fn name(&self) -> String {
+        match self {
+            Self::File(path) => path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()),
+            Self::Stdin => "stdin".to_owned(),
+        }
+    }
+
+    /// The full path as shown to the user, or `stdin`.
+    pub fn label(&self) -> String {
+        match self {
+            Self::File(path) => path.display().to_string(),
+            Self::Stdin => "stdin".to_owned(),
+        }
+    }
+}
+
 pub struct Doc {
-    pub path: PathBuf,
+    pub source: Source,
     pub bytes: Arc<Vec<u8>>,
     /// What the pages are rendered from: the document's own bytes, or a copy with the user's form
     /// values filled in. `bytes` stay the document's, as its key and its sidecar come from them.
@@ -305,14 +339,23 @@ fn flatten(items: &[OutlineItem], pages: &[PageInfo], depth: usize, out: &mut Ve
 impl Doc {
     pub fn open(path: &Path, password: Option<&str>, theme: &Theme, gap: f32) -> Result<Self, OpenFailure> {
         let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenFailure::Other(format!("{}: {e}", path.display())))?);
-        Self::from_bytes(path, bytes, password, theme, gap)
+        Self::from_bytes(&Source::File(path.to_owned()), bytes, password, theme, gap)
     }
 
-    /// Opens the document `bytes`, which were read from `path`.
-    pub fn from_bytes(path: &Path, bytes: Arc<Vec<u8>>, password: Option<&str>, theme: &Theme, gap: f32) -> Result<Self, OpenFailure> {
-        let info = inspect(bytes.clone(), password).map_err(|e| OpenFailure::from_error(path, &e))?;
+    /// Opens `source` again with `password`. Standard input can't be read twice, so its `kept` bytes are used.
+    pub fn open_source(source: &Source, kept: Option<&Arc<Vec<u8>>>, password: Option<&str>, theme: &Theme, gap: f32) -> Result<Self, OpenFailure> {
+        match (source, kept) {
+            (Source::File(path), _) => Self::open(path, password, theme, gap),
+            (Source::Stdin, Some(bytes)) => Self::from_bytes(source, bytes.clone(), password, theme, gap),
+            (Source::Stdin, None) => Err(OpenFailure::Other("standard input can't be read again".to_owned())),
+        }
+    }
+
+    /// Opens the document `bytes`, which were read from `source`.
+    pub fn from_bytes(source: &Source, bytes: Arc<Vec<u8>>, password: Option<&str>, theme: &Theme, gap: f32) -> Result<Self, OpenFailure> {
+        let info = inspect(bytes.clone(), password).map_err(|e| OpenFailure::from_error(source, &e))?;
         if info.pages.is_empty() {
-            return Err(OpenFailure::Other(format!("{}: the document has no pages", path.display())));
+            return Err(OpenFailure::Other(format!("{}: the document has no pages", source.label())));
         }
         let password: Option<Arc<str>> = password.map(Arc::from);
         let layout = Layout::new(info.pages.iter().map(|p| [p.width, p.height]).collect(), gap);
@@ -321,7 +364,7 @@ impl Doc {
         let contents = if toc.is_empty() { contents_rows(link_rows(&info)) } else { Vec::new() };
         let config = render_config(password.as_ref(), theme);
         Ok(Self {
-            path: path.to_owned(),
+            source: source.clone(),
             pool: RenderPool::new(bytes.clone(), render_threads(), config.clone()),
             text_pool: RenderPool::new(bytes.clone(), 2, config),
             text: vec![None; info.pages.len()],
@@ -356,7 +399,12 @@ impl Doc {
     }
 
     pub fn file_name(&self) -> String {
-        self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned())
+        self.source.name()
+    }
+
+    /// The file the document was read from, unless it came from standard input.
+    pub fn path(&self) -> Option<&Path> {
+        self.source.path()
     }
 
     /// Whether the text of the printed contents is here.
@@ -380,18 +428,18 @@ impl Doc {
 mod tests {
     use pdfcraft_render::{DestView, OutlineItem, PageInfo};
 
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
     use pdfcraft_cos::{Algorithm, Document, NewEncryption, SaveOptions, write_full};
     use pdfcraft_render::OpenError;
 
-    use super::{Doc, OpenFailure, PdfNote, TocEntry, dest_point, dest_spot, dest_y, flatten, link_rows, note_at, placeholder_pdf};
+    use super::{Doc, OpenFailure, PdfNote, Source, TocEntry, dest_point, dest_spot, dest_y, flatten, link_rows, note_at, placeholder_pdf};
     use crate::config::Config;
 
     fn open_bytes(bytes: Vec<u8>, password: Option<&str>) -> Result<Doc, OpenFailure> {
         let config = Config::load_str("").unwrap();
-        Doc::from_bytes(Path::new("/x/locked.pdf"), Arc::new(bytes), password, config.active_theme(), 8.0)
+        Doc::from_bytes(&Source::File(PathBuf::from("/x/locked.pdf")), Arc::new(bytes), password, config.active_theme(), 8.0)
     }
 
     fn protected(user: &str) -> Vec<u8> {
@@ -417,7 +465,7 @@ mod tests {
 
     #[test]
     fn open_errors_are_told_apart() {
-        let path = Path::new("/x/a.pdf");
+        let path = &Source::File(PathBuf::from("/x/a.pdf"));
         assert_eq!(OpenFailure::from_error(path, &OpenError::NeedsPassword), OpenFailure::NeedsPassword);
         assert_eq!(OpenFailure::from_error(path, &OpenError::WrongPassword), OpenFailure::WrongPassword);
         let other = OpenFailure::from_error(path, &OpenError::Invalid("x".into()));

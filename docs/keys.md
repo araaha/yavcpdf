@@ -71,7 +71,7 @@ Some actions have more default keys than shown, such as the arrow keys,
 | `:noh`, `:nohlsearch` | Clear the search highlight |
 | `:theme NAME` | Switch theme; with an unknown name it lists them |
 | `:zoom PERCENT` | Set the zoom |
-| `:reload` | Reload the document |
+| `:reload` | Reload the document (not one read from standard input) |
 | `:rotate [90\|180\|270\|0\|cw\|ccw]` | Turn all the pages clockwise to that angle, or a quarter turn; with no argument, clockwise. Rotation is a setting of the view, kept per document: the PDF's own `/Rotate` is never changed, not even by `:export` |
 | `:twopage [on\|off]` | Show pages in pairs (the config's `two_page`), or one at a time; with no argument, switch. Kept per document |
 | `:recolor [on\|off]` | Recolour the pages in the theme's colours, or show them as they are; with no argument, switch. Overrides the theme's `recolor` until the next toggle, and is not saved |
