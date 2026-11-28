@@ -291,7 +291,7 @@ pub enum Entered {
 /// The password menu: the file it is about, and what was typed so far.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PasswordState {
-    /// The file, or standard input, whose name the header gives: the one that wants a password, the document asked the
+    /// The file, or standard input, whose name the title gives: the one that wants a password, the document asked the
     /// owner password of, or the copy being given a new one.
     pub source: Source,
     /// The bytes of a document read from standard input, which can't be read again to try a password.
@@ -328,14 +328,18 @@ impl PasswordState {
         }
     }
 
-    /// What the header of the menu says.
-    pub fn header(&self) -> String {
-        let name = self.source.name();
+    /// The title of the menu: the name of the file, or `stdin`.
+    pub fn title(&self) -> String {
+        self.source.name()
+    }
+
+    /// What is asked for, shown dimmed while the field is empty.
+    pub fn hint(&self) -> &'static str {
         match self.purpose {
-            Purpose::Open => format!("Password for {name}"),
-            Purpose::Owner { .. } => format!("Owner password for {name}"),
-            Purpose::New { .. } => format!("New password for {name}"),
-            Purpose::Confirm { .. } => "Type it again".to_owned(),
+            Purpose::Open => "password",
+            Purpose::Owner { .. } => "owner password",
+            Purpose::New { .. } => "new password",
+            Purpose::Confirm { .. } => "type it again",
         }
     }
 
@@ -1488,13 +1492,14 @@ mod password_tests {
     }
 
     #[test]
-    fn each_purpose_has_its_header() {
+    fn each_purpose_has_its_title_and_hint() {
         let owner = PasswordState::owner(crate::doc::Source::File(PathBuf::from("/a/b/doc.pdf")), Job::Protect, target(), false);
-        assert_eq!(owner.header(), "Owner password for doc.pdf");
+        assert_eq!(owner.title(), "doc.pdf");
+        assert_eq!(owner.hint(), "owner password");
         let new = PasswordState::new_password(target(), false, None, None);
-        assert_eq!(new.header(), "New password for copy.pdf");
+        assert_eq!((new.title().as_str(), new.hint()), ("copy.pdf", "new password"));
         let Entered::Next(confirm) = typed(new, "pw").entered() else { panic!("no confirmation") };
-        assert_eq!(confirm.header(), "Type it again");
+        assert_eq!((confirm.title().as_str(), confirm.hint()), ("copy.pdf", "type it again"));
         assert_eq!(PasswordState::new(PathBuf::from("/a/x.pdf"), None).purpose, Purpose::Open);
     }
 
@@ -1503,7 +1508,7 @@ mod password_tests {
         let new = PasswordState::new_password(target(), false, Some("owner".to_owned()), None);
         let Entered::Next(again) = new.entered() else { panic!("empty goes on") };
         assert_eq!(again.notice.as_deref(), Some("the password is empty"));
-        assert_eq!(again.header(), "New password for copy.pdf");
+        assert_eq!((again.title().as_str(), again.hint()), ("copy.pdf", "new password"));
         let Entered::Next(confirm) = typed(new, "pw").entered() else { panic!("no confirmation") };
         assert_eq!(confirm.notice, None);
         let Entered::Next(back) = typed(confirm.clone(), "other").entered() else { panic!("mismatch goes back") };
@@ -1556,19 +1561,19 @@ mod password_tests {
     fn the_protect_sequence_walks_from_new_to_write() {
         let owner = Some("s3cret-owner".to_owned());
         let new = PasswordState::new_password(target(), false, owner.clone(), None);
-        assert_eq!(new.header(), "New password for copy.pdf");
+        assert_eq!((new.title().as_str(), new.hint()), ("copy.pdf", "new password"));
         let Entered::Next(empty) = new.entered() else { panic!("empty gives a notice") };
         assert_eq!(empty.notice.as_deref(), Some("the password is empty"));
-        assert_eq!(empty.header(), "New password for copy.pdf");
+        assert_eq!((empty.title().as_str(), empty.hint()), ("copy.pdf", "new password"));
         let Entered::Next(confirm) = typed(new, "a").entered() else { panic!("a goes to confirm") };
         assert!(matches!(&confirm.purpose, Purpose::Confirm { first, .. } if first == "a"));
-        assert_eq!(confirm.header(), "Type it again");
+        assert_eq!((confirm.title().as_str(), confirm.hint()), ("copy.pdf", "type it again"));
         assert!(confirm.field.text.is_empty());
         let Entered::Next(back) = typed(confirm.clone(), "b").entered() else { panic!("mismatch goes back") };
         assert!(matches!(&back.purpose, Purpose::New { .. }));
         assert_eq!(back.notice.as_deref(), Some("the passwords don't match"));
         assert!(back.field.text.is_empty());
-        assert_eq!(back.header(), "New password for copy.pdf");
+        assert_eq!((back.title().as_str(), back.hint()), ("copy.pdf", "new password"));
         let Entered::Write { target: t, owner: o, password, .. } = typed(confirm, "a").entered() else { panic!("match writes") };
         assert_eq!((t, o, password.as_str()), (target(), owner, "a"));
     }
@@ -1613,7 +1618,7 @@ mod password_tests {
     #[test]
     fn the_menu_names_the_file_and_never_prints_the_password() {
         let mut state = PasswordState::new(PathBuf::from("/a/b/secret.pdf"), Some("wrong password"));
-        assert_eq!(state.header(), "Password for secret.pdf");
+        assert_eq!((state.title().as_str(), state.hint()), ("secret.pdf", "password"));
         state.field.insert("hunter2");
         let shown = format!("{state:?}");
         assert!(!shown.contains("hunter2"), "{shown}");
@@ -1730,7 +1735,7 @@ mod locked_load_tests {
         let opened = Opened::from_bytes_in(data.clone(), Source::Stdin, bytes.clone(), None, &config).unwrap();
         let state = opened.locked.as_ref().expect("locked");
         assert_eq!(state.source, Source::Stdin);
-        assert_eq!(state.header(), "Password for stdin");
+        assert_eq!((state.title().as_str(), state.hint()), ("stdin", "password"));
         let kept = state.kept.as_ref().expect("the bytes are kept");
         let theme = config.active_theme();
         let wrong = Doc::open_source(&state.source, Some(kept), Some("nope"), theme, 8.0);

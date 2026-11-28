@@ -81,6 +81,12 @@ fn text_line(painter: &Painter, config: &Config, at: Pos2, align: Align2, text: 
     rect
 }
 
+/// How far right of the left edge of a row `room` wide a text `text` wide starts, centred when it fits;
+/// a longer one slides left to keep the cursor, `to_cursor` from the start of the text, in the row.
+fn centred_offset(room: f32, text: f32, to_cursor: f32) -> f32 {
+    if text + 2.0 <= room { (room - text) / 2.0 } else { -(to_cursor - room + 2.0).max(0.0) }
+}
+
 /// The file of a fontconfig font.
 fn font_file(name: &str) -> Option<Vec<u8>> {
     // Without fontconfig (usual on Windows and macOS) the spawn fails at once and silently.
@@ -397,6 +403,25 @@ impl App {
         clipped.rect_filled(cursor, 0.0, self.config.active_theme().ui_accent.egui());
     }
 
+    /// A text field on one row, centred; one too long for the row slides as `draw_field` does.
+    /// The cursor is left to the caller when `cursor` is false.
+    fn draw_field_centred(&self, clipped: &Painter, rect: Rect, field: &Field, color: Color32, cursor: bool) {
+        let width = |text: &str| clipped.layout_no_wrap(text.to_owned(), font(&self.config), color).size().x;
+        let room = rect.shrink2(vec2(PADDING, 0.0));
+        let to_cursor = width(field.before_cursor());
+        let start = room.left() + centred_offset(room.width(), width(&field.text), to_cursor);
+        text_line(clipped, &self.config, pos2(start, rect.center().y), Align2::LEFT_CENTER, &field.text, color);
+        if cursor {
+            self.draw_cursor(clipped, rect, start + to_cursor);
+        }
+    }
+
+    /// The text cursor at `x` on the row `rect`.
+    fn draw_cursor(&self, clipped: &Painter, rect: Rect, x: f32) {
+        let cursor = Rect::from_min_size(pos2(x, rect.top() + 3.0), vec2(1.5, rect.height() - 6.0));
+        clipped.rect_filled(cursor, 0.0, self.config.active_theme().ui_accent.egui());
+    }
+
     /// Where a signature is drawn.
     pub fn pad_rect(&self) -> Rect {
         let area = self.view.rect;
@@ -536,7 +561,8 @@ impl App {
         }
     }
 
-    /// The password menu, a panel like the contents with a header, the field and a line for what went wrong.
+    /// The password menu, a panel like the contents with the file name, the field and a line for what went wrong, all
+    /// centred.
     fn draw_password(&self, painter: &Painter, state: &PasswordState) {
         let theme = self.config.active_theme();
         let area = self.view.rect;
@@ -547,13 +573,19 @@ impl App {
         painter.rect_stroke(rect, 0.0, egui::Stroke::new(self.config.view.border, theme.ui_accent.egui()), egui::StrokeKind::Inside);
         let clipped = painter.with_clip_rect(rect.shrink(PADDING / 2.0));
         let top = rect.top() + PADDING;
-        let header = pos2(rect.left() + PADDING, top + row_height / 2.0);
-        text_line(&clipped, &self.config, header, Align2::LEFT_CENTER, state.header(), theme.ui_accent.egui());
-        let line = Rect::from_min_size(pos2(rect.left(), top + row_height), vec2(rect.width(), row_height));
-        self.draw_field(painter, line, "> ", &state.field.masked(), theme.ui_text.egui());
+        let row = |n: f32| Rect::from_min_size(pos2(rect.left(), top + row_height * n), vec2(rect.width(), row_height));
+        let title = row(0.0).center();
+        text_line(&clipped, &self.config, title, Align2::CENTER_CENTER, state.title(), theme.ui_accent.egui());
+        let line = row(1.0);
+        let empty = state.field.is_empty();
+        if empty {
+            let hint =
+                text_line(&clipped, &self.config, line.center(), Align2::CENTER_CENTER, state.hint(), theme.ui_text.egui().gamma_multiply(0.6));
+            self.draw_cursor(&clipped, line, hint.left());
+        }
+        self.draw_field_centred(&clipped, line, &state.field.masked(), theme.ui_text.egui(), !empty);
         if let Some(notice) = &state.notice {
-            let at = pos2(rect.left() + PADDING, top + row_height * 2.5);
-            text_line(&clipped, &self.config, at, Align2::LEFT_CENTER, notice, theme.ui_accent.egui());
+            text_line(&clipped, &self.config, row(2.0).center(), Align2::CENTER_CENTER, notice, theme.ui_accent.egui());
         }
     }
 
@@ -866,5 +898,21 @@ mod centre_tests {
     fn a_zero_zoom_does_not_panic() {
         let layout = Layout::new(vec![[600.0, 800.0]], 8.0);
         let _ = centre_y(&layout, &view(0.0, 0.0, 0.0, 100.0), 0);
+    }
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::centred_offset;
+
+    #[test]
+    fn a_short_text_is_centred_and_a_long_one_keeps_its_cursor_in_the_row() {
+        let (room, text) = (200.0, 60.0);
+        let at = centred_offset(room, text, 20.0);
+        assert!(at > 0.0 && (at - (room - (at + text))).abs() < 0.01, "equal space on both sides");
+        for (text, to_cursor) in [(500.0, 500.0), (500.0, 300.0), (500.0, 0.0), (199.5, 199.5)] {
+            let start = centred_offset(room, text, to_cursor);
+            assert!(start <= 0.0 && (0.0..=room).contains(&(start + to_cursor)), "{text} {to_cursor}");
+        }
     }
 }

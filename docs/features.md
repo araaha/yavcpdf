@@ -268,9 +268,11 @@ named `-` is opened as `./-`.
 
 A PDF that needs a password, at startup, with `:e` or `:open`, from the file
 chooser, or after a reload that no longer accepts the old password, opens a
-centred menu headed `Password for <file>`. Type the password, shown as bullets,
-and press <kbd>Enter</kbd>. A wrong one leaves the menu open with "wrong
-password" and what you typed. Every printable key types, <kbd>u</kbd> included,
+centred menu titled with the file name (`stdin` for standard input). The password
+is typed in the middle, shown as bullets; while it is empty a dimmed hint says
+what is asked: "password", "owner password", "new password" or "type it again".
+Press <kbd>Enter</kbd>. A wrong one leaves the menu open with "wrong password"
+and what you typed. Every printable key types, <kbd>u</kbd> included,
 and the editing keys and pasting work as in the `:` bar. <kbd>Ctrl</kbd>+<kbd>Z</kbd>
 (`edit_undo`) clears the whole field. <kbd>Esc</kbd> closes the menu and keeps
 the open document; at startup, with none to fall back to, it quits. The page,
