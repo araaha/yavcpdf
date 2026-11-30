@@ -65,6 +65,13 @@ Esc and <kbd>Ctrl</kbd>+<kbd>C</kbd> are the `cancel` action. The `edit_*`
 actions (see [Editing text](keys.md#editing-text)) apply in the bars, the contents and
 choice filters and the password field only, and a key that types a character can't be used for them.
 
+The [`:info`](keys.md#commands-and-the--menu) panel copies the highlighted value with the `yank` binding,
+sequences such as `yy` included; a key that doesn't continue a sequence counts on its own. In the panel
+the closing keys (`cancel`, <kbd>Ctrl</kbd>+<kbd>C</kbd> and <kbd>q</kbd>) come first, even in the middle of
+a sequence, so it can always be closed; then `yank` and the keys that begin it; then the keys that move.
+With `yank = ["j"]`, <kbd>j</kbd> copies and the arrows still move; with `yank = ["gy"]`, <kbd>g</kbd>
+waits for the <kbd>y</kbd> and no longer goes to the first row.
+
 ## Themes
 
 Colours are in the themes, and one key is enough to change one. `dark` and

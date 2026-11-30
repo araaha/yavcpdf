@@ -227,6 +227,11 @@ impl App {
         if let Mode::AwaitMark(_) = self.mode {
             return "mark?".to_owned();
         }
+        if let Mode::Info(state) = &self.mode
+            && !state.pending.is_empty()
+        {
+            return crate::keymap::notation_of(&state.pending);
+        }
         let keys = self.pending.display();
         if keys.is_empty() && self.pending_portal.is_some() { "portal: go to the target, press p".to_owned() } else { keys }
     }
@@ -523,41 +528,43 @@ impl App {
         self.info_layout(0, 0).rect.left() + PADDING * 4.0 + names.fold(0.0, f32::max)
     }
 
-    /// Breaks the values of `:info` to the width of the panel, when that width is not the one they were broken for.
+    /// Breaks the values of `:info` to the width of the panel, and keeps the highlight in view as `InfoState::fit` does.
     fn wrap_info(&mut self, painter: &Painter) {
         let Mode::Info(state) = &self.mode else { return };
         let width = self.info_layout(0, 0).rect.right() - PADDING * 2.0 - self.info_column(painter, state);
-        if !state.lines.is_empty() && state.wrap_width == width {
-            return;
-        }
+        let fits = self.info_layout(0, 0).fits;
         let color = self.config.active_theme().ui_text.egui();
         let measure = |text: &str| painter.layout_no_wrap(text.to_owned(), font(&self.config), color).size().x;
-        let lines = crate::info::display_lines(&state.rows, width.max(self.config.font_size * 4.0), measure);
-        let fits = self.info_layout(lines.len(), 0).fits;
+        let min_width = self.config.font_size * 4.0;
         if let Mode::Info(state) = &mut self.mode {
-            state.first = state.first.min(lines.len().saturating_sub(fits));
-            (state.lines, state.wrap_width) = (lines, width);
+            state.fit(width, fits, |rows| crate::info::display_lines(rows, width.max(min_width), measure));
         }
     }
 
     /// The document's properties: a panel like the contents, each row a name and its value.
     fn draw_info(&self, painter: &Painter, state: &crate::info::InfoState) {
         let theme = self.config.active_theme();
-        let lines = state.display();
+        let lines = &state.lines;
         let layout = self.info_layout(lines.len(), state.first);
         let rect = layout.rect;
         painter.rect_filled(rect, 0.0, theme.ui_background.egui());
         painter.rect_stroke(rect, 0.0, egui::Stroke::new(self.config.view.border, theme.ui_accent.egui()), egui::StrokeKind::Inside);
         let clipped = painter.with_clip_rect(rect.shrink(PADDING / 2.0));
         let header = pos2(rect.left() + PADDING, rect.top() + PADDING + layout.row_height / 2.0);
-        text_line(&clipped, &self.config, header, Align2::LEFT_CENTER, "Document properties", theme.ui_accent.egui());
+        text_line(&clipped, &self.config, header, Align2::LEFT_CENTER, "Info", theme.ui_accent.egui());
         let column = self.info_column(painter, state);
         for i in (layout.first..lines.len()).take(layout.fits) {
             let line = Self::list_row_rect(&layout, i);
-            let (name, value) = &lines[i];
+            let Some(shown) = lines.get(i) else { continue };
             let at = |x: f32| pos2(x, line.center().y);
-            text_line(&clipped, &self.config, at(line.left() + PADDING), Align2::LEFT_CENTER, name, theme.ui_accent.egui());
-            text_line(&clipped, &self.config, at(column), Align2::LEFT_CENTER, value, theme.ui_text.egui());
+            text_line(&clipped, &self.config, at(line.left() + PADDING), Align2::LEFT_CENTER, &shown.name, theme.ui_accent.egui());
+            let mut color = theme.ui_text.egui();
+            // The highlight covers the value alone, never the name.
+            if shown.row == state.selected {
+                clipped.rect_filled(Rect::from_min_max(pos2(column - PADDING / 2.0, line.top()), line.max), 0.0, theme.ui_accent.egui());
+                color = theme.ui_background.egui();
+            }
+            text_line(&clipped, &self.config, at(column), Align2::LEFT_CENTER, &shown.value, color);
         }
     }
 

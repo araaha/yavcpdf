@@ -5,6 +5,8 @@ use pdfcraft_cos::{Document, Object};
 
 use crate::app::{App, Mode};
 use crate::form;
+use crate::keymap::Stroke;
+use crate::panel::{reveal, row_span};
 
 /// Everything `:info` shows, as plain data.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,22 +34,56 @@ pub struct Facts {
     pub tagged: bool,
 }
 
+/// A display line of the panel: the row it is part of, that row's name (only on its first line) and a piece of its value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub row: usize,
+    pub name: String,
+    pub value: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct InfoState {
     pub rows: Vec<(String, String)>,
+    /// The highlighted row, as an index into `rows`.
+    pub selected: usize,
+    /// The first display line shown.
     pub first: usize,
+    /// The keys typed so far of a `yank` binding that takes several.
+    pub pending: Vec<Stroke>,
     /// The part of a row the wheel has moved the panel by and not yet scrolled.
     pub wheel_rest: f32,
-    /// The rows broken into display lines (a name only on the first of a row), and the width they were broken for.
-    /// Empty until the panel is first drawn.
-    pub lines: Vec<(String, String)>,
-    pub wrap_width: f32,
+    /// What the panel shows: a line for each row until it is first drawn, then the wrapped lines.
+    pub lines: Vec<Line>,
+    /// The width the lines were broken for, once they have been.
+    pub wrap_width: Option<f32>,
+    /// How many lines fitted when the panel was last drawn.
+    pub fits: usize,
 }
 
 impl InfoState {
-    /// What the panel shows, a line each: the wrapped lines once drawn, the plain rows before.
-    pub fn display(&self) -> &[(String, String)] {
-        if self.lines.is_empty() { &self.rows } else { &self.lines }
+    pub fn new(rows: Vec<(String, String)>) -> Self {
+        let lines = rows.iter().enumerate().map(|(row, (name, value))| Line { row, name: name.clone(), value: value.clone() }).collect();
+        Self { rows, selected: 0, first: 0, pending: Vec::new(), wheel_rest: 0.0, lines, wrap_width: None, fits: 0 }
+    }
+
+    /// The whole value of the highlighted row, as it was before wrapping.
+    pub fn selected_value(&self) -> Option<&str> {
+        self.rows.get(self.selected).map(|(_, value)| value.as_str())
+    }
+
+    /// Takes the size the panel is drawn at: values `width` wide and `fits` lines. The rows are broken anew by `wrap`
+    /// when the width changed; then, or when another number of lines fits, the highlight is brought into view.
+    pub fn fit(&mut self, width: f32, fits: usize, wrap: impl FnOnce(&[(String, String)]) -> Vec<Line>) {
+        let rewrap = self.wrap_width != Some(width);
+        if !rewrap && self.fits == fits {
+            return;
+        }
+        if rewrap {
+            (self.lines, self.wrap_width) = (wrap(&self.rows), Some(width));
+        }
+        self.fits = fits;
+        self.first = reveal(self.first, row_span(&self.lines, self.selected), fits, self.lines.len());
     }
 }
 
@@ -91,11 +127,11 @@ fn break_once(line: &mut String, width: f32, measure: &impl Fn(&str) -> f32) -> 
 }
 
 /// The display lines of `rows` for values `width` wide: the first of a row has its name, the others an empty one.
-pub fn display_lines(rows: &[(String, String)], width: f32, measure: impl Fn(&str) -> f32) -> Vec<(String, String)> {
+pub fn display_lines(rows: &[(String, String)], width: f32, measure: impl Fn(&str) -> f32) -> Vec<Line> {
     let mut out = Vec::new();
-    for (name, value) in rows {
+    for (row, (name, value)) in rows.iter().enumerate() {
         for (i, piece) in wrap(value, width, &measure).into_iter().enumerate() {
-            out.push((if i == 0 { name.clone() } else { String::new() }, piece));
+            out.push(Line { row, name: if i == 0 { name.clone() } else { String::new() }, value: piece });
         }
     }
     out
@@ -199,7 +235,7 @@ pub fn page_size_text(size: [f32; 2]) -> String {
 }
 
 fn yes_no(on: bool) -> String {
-    if on { "yes" } else { "no" }.to_owned()
+    if on { "Yes" } else { "No" }.to_owned()
 }
 
 /// The rows of the panel: a name and a value each. A property with no value is left out.
@@ -213,24 +249,24 @@ pub fn rows(facts: &Facts) -> Vec<(String, String)> {
     let known = |name: &str, value: String| (!value.is_empty()).then(|| (name.to_owned(), value));
     let size = if facts.page_size[0] > 0.0 && facts.page_size[1] > 0.0 { page_size_text(facts.page_size) } else { String::new() };
     [
-        known("file", facts.path.clone()),
-        (facts.size > 0).then(|| ("file size".to_owned(), human_size(facts.size))),
-        Some(("pages".to_owned(), facts.pages.to_string())),
-        known(&format!("page {} size", facts.page), size),
-        known("PDF version", facts.version.clone()),
-        text("title", &facts.title),
-        text("author", &facts.author),
-        text("subject", &facts.subject),
-        text("keywords", &facts.keywords),
-        text("creator", &facts.creator),
-        text("producer", &facts.producer),
-        date("created", &facts.created),
-        date("modified", &facts.modified),
-        Some(("encrypted".to_owned(), yes_no(facts.encrypted))),
-        Some(("has a form".to_owned(), yes_no(facts.form))),
-        Some(("has an outline".to_owned(), yes_no(facts.outline))),
-        (facts.signatures > 0).then(|| ("digital signatures".to_owned(), facts.signatures.to_string())),
-        Some(("tagged".to_owned(), yes_no(facts.tagged))),
+        known("File", facts.path.clone()),
+        (facts.size > 0).then(|| ("File Size".to_owned(), human_size(facts.size))),
+        Some(("Pages".to_owned(), facts.pages.to_string())),
+        known(&format!("Page {} Size", facts.page), size),
+        known("PDF Version", facts.version.clone()),
+        text("Title", &facts.title),
+        text("Author", &facts.author),
+        text("Subject", &facts.subject),
+        text("Keywords", &facts.keywords),
+        text("Creator", &facts.creator),
+        text("Producer", &facts.producer),
+        date("Created", &facts.created),
+        date("Modified", &facts.modified),
+        Some(("Encrypted".to_owned(), yes_no(facts.encrypted))),
+        Some(("Has Form".to_owned(), yes_no(facts.form))),
+        Some(("Has Outline".to_owned(), yes_no(facts.outline))),
+        (facts.signatures > 0).then(|| ("Digital Signatures".to_owned(), facts.signatures.to_string())),
+        Some(("Tagged".to_owned(), yes_no(facts.tagged))),
     ]
     .into_iter()
     .flatten()
@@ -290,7 +326,7 @@ impl App {
             signatures,
             tagged: info.tagged,
         };
-        self.mode = Mode::Info(InfoState { rows: rows(&facts), first: 0, wheel_rest: 0.0, lines: Vec::new(), wrap_width: 0.0 });
+        self.mode = Mode::Info(InfoState::new(rows(&facts)));
     }
 }
 
@@ -356,19 +392,19 @@ mod tests {
         let names: Vec<&str> = rows.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
-            ["file", "file size", "pages", "page 2 size", "PDF version", "title", "created", "encrypted", "has a form", "has an outline", "tagged"]
+            ["File", "File Size", "Pages", "Page 2 Size", "PDF Version", "Title", "Created", "Encrypted", "Has Form", "Has Outline", "Tagged"]
         );
         assert_eq!(rows[5].1, "Title");
         assert_eq!(rows[6].1, "2024-01-31 12:00:00 UTC");
-        assert!(rows.iter().all(|(n, _)| n != "digital signatures"));
+        assert!(rows.iter().all(|(n, _)| n != "Digital Signatures"));
         let signed = Facts { signatures: 2, ..facts };
-        assert!(super::rows(&signed).contains(&("digital signatures".to_owned(), "2".to_owned())));
+        assert!(super::rows(&signed).contains(&("Digital Signatures".to_owned(), "2".to_owned())));
     }
 
     #[test]
     fn rows_without_a_page_size_or_file_size_skip_them() {
         let names: Vec<String> = rows(&Facts::default()).into_iter().map(|(n, _)| n).collect();
-        assert!(!names.iter().any(|n| n.starts_with("page ") || n == "file size" || n == "file"));
+        assert!(!names.iter().any(|n| n.starts_with("Page ") || n == "File Size" || n == "File"));
     }
 
     fn chars(s: &str) -> f32 {
@@ -427,9 +463,35 @@ mod tests {
         let rows = vec![("file".to_owned(), "x".repeat(25)), ("pages".to_owned(), "3".to_owned())];
         let lines = display_lines(&rows, 10.0, chars);
         assert!(lines.len() > 2);
-        assert_eq!(lines[0].0, "file");
-        assert!(lines[1].0.is_empty());
-        assert_eq!(lines.last().unwrap().0, "pages");
+        assert_eq!((lines[0].row, lines[0].name.as_str()), (0, "file"));
+        assert_eq!((lines[1].row, lines[1].name.as_str()), (0, ""));
+        assert_eq!(lines.last().map(|l| (l.row, l.name.as_str())), Some((1, "pages")));
+    }
+
+    #[test]
+    fn the_value_to_copy_is_the_unwrapped_one_of_the_highlighted_row() {
+        let value = "a long first line that wraps\nand a second".to_owned();
+        let mut state = InfoState::new(vec![("File".to_owned(), "x".to_owned()), ("Subject".to_owned(), value.clone())]);
+        state.lines = display_lines(&state.rows, 8.0, chars);
+        state.selected = 1;
+        assert!(state.lines.iter().filter(|l| l.row == 1).count() > 2);
+        assert_eq!(state.selected_value(), Some(value.as_str()));
+    }
+
+    #[test]
+    fn a_change_of_height_alone_reveals_the_highlight_and_no_change_leaves_the_place() {
+        let rows = (0..10).map(|i| (i.to_string(), "x".to_owned())).collect();
+        let mut state = InfoState::new(rows);
+        let wrap = |rows: &[(String, String)]| display_lines(rows, 10.0, chars);
+        state.selected = 5;
+        state.fit(10.0, 8, wrap);
+        state.fit(10.0, 3, wrap);
+        let shown = state.first..state.first + 3;
+        assert!(shown.contains(&5), "{shown:?}");
+        // The place was moved since, as by the wheel: the same size again leaves it.
+        state.first = 0;
+        state.fit(10.0, 3, wrap);
+        assert_eq!(state.first, 0);
     }
 
     #[test]

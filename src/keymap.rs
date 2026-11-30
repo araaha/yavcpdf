@@ -573,6 +573,16 @@ pub enum Bound {
     Web(String),
 }
 
+/// How some strokes stand to the bindings of an action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sequence {
+    /// They are one of its bindings.
+    Exact,
+    /// They begin one, and are none themselves.
+    Prefix,
+    Unbound,
+}
+
 /// All bindings.
 #[derive(Clone, Debug, Default)]
 pub struct Keymap {
@@ -629,6 +639,19 @@ impl Keymap {
         self.binds.iter().any(|(s, a)| *a == action && s.as_slice() == std::slice::from_ref(stroke))
     }
 
+    /// How `strokes` stand to the bindings of `action`, for a mode that reads its sequences itself. A whole
+    /// binding is `Exact` even when a longer one starts with it.
+    pub fn sequence(&self, strokes: &[Stroke], action: Action) -> Sequence {
+        let mut starting = self.binds.iter().filter(|(s, a)| *a == action && s.starts_with(strokes)).peekable();
+        if starting.peek().is_none() {
+            Sequence::Unbound
+        } else if starting.any(|(s, _)| s.len() == strokes.len()) {
+            Sequence::Exact
+        } else {
+            Sequence::Prefix
+        }
+    }
+
     /// The characters that one printable stroke alone, bound to any of `actions`, types.
     pub fn typed_by(&self, actions: &[Action]) -> Vec<char> {
         self.binds.iter().filter(|(s, a)| actions.contains(a) && s.len() == 1).filter_map(|(s, _)| s[0].text()).collect()
@@ -654,6 +677,11 @@ impl Keymap {
     }
 }
 
+/// `strokes` as the status bar shows keys typed so far.
+pub fn notation_of(strokes: &[Stroke]) -> String {
+    strokes.iter().map(Stroke::notation).collect()
+}
+
 /// The keys typed so far of a count and a sequence.
 #[derive(Clone, Debug, Default)]
 pub struct Pending {
@@ -670,7 +698,7 @@ impl Pending {
     /// What is typed so far, for the status bar.
     pub fn display(&self) -> String {
         let count = self.count.map(|c| c.to_string()).unwrap_or_default();
-        let keys: String = self.strokes.iter().map(Stroke::notation).collect();
+        let keys = notation_of(&self.strokes);
         format!("{count}{keys}")
     }
 

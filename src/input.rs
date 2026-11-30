@@ -118,7 +118,7 @@ impl App {
             Mode::Bookmarks(_) => self.picker_key(Picker::Bookmarks, &stroke),
             Mode::Annotations(_) => self.picker_key(Picker::Annotations, &stroke),
             Mode::Recent(_) => self.recent_key(ctx, &stroke),
-            Mode::Info(_) => self.info_key(&stroke),
+            Mode::Info(_) => self.info_key(ctx, &stroke),
             Mode::Choice(_) => self.choice_key(&stroke),
             Mode::Sign(_) => self.sign_key(&stroke),
             Mode::Password(_) => self.password_key(ctx, &stroke),

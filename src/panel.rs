@@ -1,11 +1,14 @@
 //! The list panels: the pickers of the bookmarks and the annotations, and the keys, wheel and clicks they share with `:info`.
+use std::ops::Range;
+
 use egui::{CursorIcon, Pos2, Response};
 
 use crate::app::{App, Mode};
 use crate::chrome::{ListLayout, ListView};
 use crate::field::Field;
 use crate::form::{clamp_selected, keep_visible, scrolled, wheel_step};
-use crate::keymap::{Keymap, Stroke};
+use crate::info::Line;
+use crate::keymap::{Action, Keymap, Sequence, Stroke};
 use crate::store;
 use crate::view::Anchor;
 
@@ -129,25 +132,116 @@ pub fn wheel(state: &mut PickerState, layout: &ListLayout, rows: &[usize], pixel
     }
 }
 
+/// Where the `:info` panel is: the highlighted row and the first display line shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InfoPlace {
+    pub selected: usize,
+    pub first: usize,
+}
+
 /// What a key does to the `:info` panel.
 #[derive(Debug, PartialEq)]
 pub enum InfoStep {
     Close,
-    /// The first row shown afterwards.
-    First(usize),
+    /// Copy the highlighted row's value.
+    Yank,
+    /// Where the panel is afterwards.
+    To(InfoPlace),
 }
 
-/// Applies a key to the `:info` panel, which shows `first..first + fits` of `len` rows.
-pub fn info_step(first: usize, fits: usize, len: usize, stroke: &Stroke, keymap: &Keymap) -> InfoStep {
-    if keymap.cancels(stroke) || stroke.is_ctrl("c") || stroke.text() == Some('q') {
-        InfoStep::Close
-    } else if stroke.is_ctrl("n") || stroke.is("down") || stroke.text() == Some('j') {
-        InfoStep::First(scrolled(first, 1, fits, len))
-    } else if stroke.is_ctrl("p") || stroke.is("up") || stroke.text() == Some('k') {
-        InfoStep::First(scrolled(first, -1, fits, len))
-    } else {
-        InfoStep::First(first)
+/// The display lines of a row, which follow one another.
+pub fn row_span(lines: &[Line], row: usize) -> Range<usize> {
+    let start = lines.partition_point(|l| l.row < row);
+    start..lines.partition_point(|l| l.row <= row)
+}
+
+/// The first line shown, moved as little as shows all of a row on the lines `span`. A row taller than the `fits`
+/// lines is entered at its top from above and at its bottom from below.
+pub fn reveal(first: usize, span: Range<usize>, fits: usize, len: usize) -> usize {
+    let bottom = span.end.saturating_sub(fits);
+    first.clamp(span.start.min(bottom), span.start.max(bottom)).min(len.saturating_sub(fits))
+}
+
+/// A step down (or up): through the rest of a highlighted row that is taller than the panel and runs off that
+/// side, else to the next row. At the last (or first) row, what is cut off of it is brought into view.
+fn info_move(place: InfoPlace, down: bool, fits: usize, lines: &[Line]) -> InfoPlace {
+    let span = row_span(lines, place.selected);
+    let hidden = if down { span.end > place.first + fits } else { span.start < place.first };
+    if span.len() > fits && hidden {
+        let by = if down { 1 } else { -1 };
+        return InfoPlace { first: scrolled(place.first, by, fits, lines.len()), ..place };
     }
+    let last = lines.last().map_or(0, |l| l.row);
+    let selected = if down { (place.selected + 1).min(last) } else { place.selected.saturating_sub(1) };
+    InfoPlace { selected, first: reveal(place.first, row_span(lines, selected), fits, lines.len()) }
+}
+
+/// The last row highlighted: shown from its top when it is taller than the panel, else all of it.
+fn info_end(first: usize, fits: usize, lines: &[Line]) -> InfoPlace {
+    let selected = lines.last().map_or(0, |l| l.row);
+    let span = row_span(lines, selected);
+    let first = if span.len() > fits { span.start } else { reveal(first, span, fits, lines.len()) };
+    InfoPlace { selected, first }
+}
+
+/// Feeds a key to the `yank` bindings, after the `pending` ones: whether it completes one (`Exact`), is held as
+/// the start of one (`Prefix`) or is no part of one. A key that does not continue those held drops them and
+/// counts on its own.
+fn yank_keys(pending: &mut Vec<Stroke>, stroke: &Stroke, keymap: &Keymap) -> Sequence {
+    pending.push(stroke.clone());
+    let mut found = keymap.sequence(pending, Action::Yank);
+    if found == Sequence::Unbound {
+        pending.clear();
+        pending.push(stroke.clone());
+        found = keymap.sequence(pending, Action::Yank);
+    }
+    if found != Sequence::Prefix {
+        pending.clear();
+    }
+    found
+}
+
+/// A key that moves in the `:info` panel, applied; any other leaves it where it is.
+fn info_navigate(place: InfoPlace, fits: usize, lines: &[Line], stroke: &Stroke) -> InfoPlace {
+    if stroke.is_ctrl("n") || stroke.is("down") || stroke.text() == Some('j') {
+        info_move(place, true, fits, lines)
+    } else if stroke.is_ctrl("p") || stroke.is("up") || stroke.text() == Some('k') {
+        info_move(place, false, fits, lines)
+    } else if stroke.text() == Some('g') {
+        InfoPlace { selected: 0, first: 0 }
+    } else if stroke.text() == Some('G') {
+        info_end(place.first, fits, lines)
+    } else {
+        place
+    }
+}
+
+/// Applies a key to the `:info` panel, which shows `fits` of the `lines`. The keys that close it come first, even
+/// in the middle of a sequence, then those of the `yank` bindings, held in `pending`, then those that move.
+pub fn info_step(place: InfoPlace, fits: usize, lines: &[Line], pending: &mut Vec<Stroke>, stroke: &Stroke, keymap: &Keymap) -> InfoStep {
+    if keymap.cancels(stroke) || stroke.is_ctrl("c") || stroke.text() == Some('q') {
+        pending.clear();
+        return InfoStep::Close;
+    }
+    match yank_keys(pending, stroke, keymap) {
+        Sequence::Exact => InfoStep::Yank,
+        Sequence::Prefix => InfoStep::To(place),
+        Sequence::Unbound => InfoStep::To(info_navigate(place, fits, lines, stroke)),
+    }
+}
+
+/// The highlight after the wheel scrolled: it stays while any of its row is in view, else it goes to the row of the
+/// nearest line shown.
+pub fn info_follow(place: InfoPlace, fits: usize, lines: &[Line]) -> usize {
+    let span = row_span(lines, place.selected);
+    let nearest = if span.end <= place.first {
+        lines.get(place.first)
+    } else if span.start >= place.first + fits {
+        lines.get((place.first + fits).min(lines.len()).saturating_sub(1))
+    } else {
+        None
+    };
+    nearest.map_or(place.selected, |l| l.row)
 }
 
 /// Where a click on a panel landed.
@@ -344,37 +438,65 @@ impl App {
         }
     }
 
-    pub fn info_key(&mut self, stroke: &Stroke) {
+    pub fn info_key(&mut self, ctx: &egui::Context, stroke: &Stroke) {
         let Mode::Info(state) = &self.mode else { return };
-        let len = state.display().len();
-        let fits = self.info_layout(len, state.first).fits;
-        match info_step(state.first, fits, len, stroke, &self.keymap) {
+        let fits = self.info_layout(state.lines.len(), state.first).fits;
+        let Mode::Info(state) = &mut self.mode else { return };
+        let place = InfoPlace { selected: state.selected, first: state.first };
+        match info_step(place, fits, &state.lines, &mut state.pending, stroke, &self.keymap) {
             InfoStep::Close => self.mode = Mode::Normal,
-            InfoStep::First(first) => {
+            InfoStep::Yank => self.copy_info_value(ctx),
+            InfoStep::To(to) => {
                 if let Mode::Info(state) = &mut self.mode {
-                    state.first = first;
+                    (state.selected, state.first) = (to.selected, to.first);
                 }
             }
         }
     }
 
+    /// Copies the highlighted value; the panel stays open.
+    fn copy_info_value(&mut self, ctx: &egui::Context) {
+        let Mode::Info(state) = &self.mode else { return };
+        let Some(text) = state.selected_value().map(str::to_owned) else { return };
+        let chars = text.chars().count();
+        ctx.copy_text(text);
+        self.say(format!("copied {chars} characters"));
+    }
+
+    /// The wheel scrolls the panel, and when it moved, the highlight is moved into view.
     pub fn info_wheel(&mut self, pixels_y: f32) {
         let Mode::Info(state) = &self.mode else { return };
-        let layout = self.info_layout(state.display().len(), state.first);
+        let layout = self.info_layout(state.lines.len(), state.first);
         if let Mode::Info(state) = &mut self.mode {
-            (state.first, state.wheel_rest) = scroll_wheel(&layout, state.wheel_rest, pixels_y, state.display().len());
+            (state.first, state.wheel_rest) = scroll_wheel(&layout, state.wheel_rest, pixels_y, state.lines.len());
+            if state.first != layout.first {
+                state.pending.clear();
+                let place = InfoPlace { selected: state.selected, first: state.first };
+                state.selected = info_follow(place, layout.fits, &state.lines);
+            }
         }
     }
 
-    /// A click outside the panel closes it. The page gets no clicks meanwhile.
+    /// A click on a row highlights it; one outside the panel closes it. The page gets no clicks meanwhile.
     pub fn info_pointer(&mut self, ctx: &egui::Context, response: &Response) {
         ctx.set_cursor_icon(CursorIcon::Default);
         let Some(at) = response.interact_pointer_pos().filter(|_| response.clicked()) else { return };
+        if let Mode::Info(state) = &mut self.mode {
+            state.pending.clear();
+        }
         let Mode::Info(state) = &self.mode else { return };
-        let layout = self.info_layout(state.display().len(), state.first);
-        if click(&layout, 0, at) == Click::Outside {
-            self.mode = Mode::Normal;
-            self.choice_closed = Some((ctx.input(|i| i.time), at));
+        let layout = self.info_layout(state.lines.len(), state.first);
+        match click(&layout, state.lines.len(), at) {
+            Click::Outside => {
+                self.mode = Mode::Normal;
+                self.choice_closed = Some((ctx.input(|i| i.time), at));
+            }
+            Click::Row(i) => {
+                if let Mode::Info(state) = &mut self.mode {
+                    state.selected = state.lines.get(i).map_or(state.selected, |l| l.row);
+                }
+            }
+            Click::Inside => {}
         }
     }
 }
@@ -434,21 +556,151 @@ mod tests {
         assert_eq!(state.wheel_rest, 0.0, "stopped at the top: no rest kept");
     }
 
-    #[test]
-    fn info_keys_close_or_scroll_by_a_row() {
+    /// Display lines for rows taking these many lines each.
+    fn info_lines(heights: &[usize]) -> Vec<Line> {
+        let line = |row| Line { row, name: String::new(), value: String::new() };
+        heights.iter().enumerate().flat_map(|(row, &height)| std::iter::repeat_n(row, height).map(line)).collect()
+    }
+
+    fn at(selected: usize, first: usize) -> InfoPlace {
+        InfoPlace { selected, first }
+    }
+
+    /// Presses `name` over and over, returning the place after each press.
+    fn pressed(mut place: InfoPlace, lines: &[Line], name: &str, times: usize) -> Vec<(usize, usize)> {
         let k = keymap();
+        let press = |_| {
+            let InfoStep::To(to) = info_step(place, 3, lines, &mut Vec::new(), &key(name), &k) else { panic!("{name} did not move") };
+            place = to;
+            (to.selected, to.first)
+        };
+        (0..times).map(press).collect()
+    }
+
+    /// One key on its own, with no sequence held.
+    fn step(place: InfoPlace, fits: usize, lines: &[Line], name: &str, keymap: &Keymap) -> InfoStep {
+        info_step(place, fits, lines, &mut Vec::new(), &key(name), keymap)
+    }
+
+    #[test]
+    fn info_keys_close_or_move_the_highlight() {
+        let k = keymap();
+        let lines = info_lines(&[1; 10]);
         for name in ["<esc>", "<c-c>", "q"] {
-            assert_eq!(info_step(2, 3, 10, &key(name), &k), InfoStep::Close, "{name}");
+            assert_eq!(step(at(2, 2), 3, &lines, name, &k), InfoStep::Close, "{name}");
         }
         for name in ["j", "<c-n>", "<down>"] {
-            assert_eq!(info_step(2, 3, 10, &key(name), &k), InfoStep::First(3), "{name}");
+            assert_eq!(step(at(4, 2), 3, &lines, name, &k), InfoStep::To(at(5, 3)), "{name}");
+            assert_eq!(step(at(2, 2), 3, &lines, name, &k), InfoStep::To(at(3, 2)), "{name}: in view, no scroll");
         }
         for name in ["k", "<c-p>", "<up>"] {
-            assert_eq!(info_step(2, 3, 10, &key(name), &k), InfoStep::First(1), "{name}");
+            assert_eq!(step(at(2, 2), 3, &lines, name, &k), InfoStep::To(at(1, 1)), "{name}");
+            assert_eq!(step(at(4, 2), 3, &lines, name, &k), InfoStep::To(at(3, 2)), "{name}: in view, no scroll");
         }
-        assert_eq!(info_step(0, 3, 10, &key("k"), &k), InfoStep::First(0));
-        assert_eq!(info_step(7, 3, 10, &key("j"), &k), InfoStep::First(7));
-        assert_eq!(info_step(2, 3, 10, &key("x"), &k), InfoStep::First(2));
+        assert_eq!(step(at(4, 2), 3, &lines, "g", &k), InfoStep::To(at(0, 0)));
+        assert_eq!(step(at(4, 2), 3, &lines, "G", &k), InfoStep::To(at(9, 7)));
+        assert_eq!(step(at(2, 2), 3, &lines, "x", &k), InfoStep::To(at(2, 2)));
+    }
+
+    #[test]
+    fn a_tall_value_is_scrolled_through_line_by_line_before_the_next_row() {
+        // Row 1 takes lines 1..6, and three fit.
+        let lines = info_lines(&[1, 5, 1, 1]);
+        assert_eq!(pressed(at(0, 0), &lines, "j", 5), [(1, 1), (1, 2), (1, 3), (2, 4), (3, 5)]);
+        assert_eq!(pressed(at(3, 5), &lines, "k", 5), [(2, 5), (1, 3), (1, 2), (1, 1), (0, 0)]);
+    }
+
+    #[test]
+    fn tall_first_and_last_rows_are_scrolled_to_their_far_ends() {
+        // Two rows of four lines, and three fit: there is no row beyond either to move on to.
+        let lines = info_lines(&[4, 4]);
+        assert_eq!(pressed(at(0, 0), &lines, "j", 4), [(0, 1), (1, 4), (1, 5), (1, 5)]);
+        assert_eq!(pressed(at(1, 5), &lines, "k", 4), [(1, 4), (0, 1), (0, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn g_and_shift_g_show_the_top_of_a_tall_row() {
+        let k = keymap();
+        let lines = info_lines(&[5, 1, 6]);
+        assert_eq!(step(at(1, 4), 3, &lines, "G", &k), InfoStep::To(at(2, 6)));
+        assert_eq!(step(at(2, 9), 3, &lines, "g", &k), InfoStep::To(at(0, 0)));
+    }
+
+    #[test]
+    fn revealing_shows_a_short_row_whole_and_keeps_the_place_inside_a_tall_one() {
+        // Fewer lines fit than before: the row at the bottom comes back into view.
+        assert_eq!(reveal(0, 4..6, 3, 10), 3);
+        assert_eq!(reveal(4, 2..9, 3, 10), 4);
+        // More lines fit: no blank space is left past the end.
+        assert_eq!(reveal(7, 8..9, 6, 10), 4);
+    }
+
+    #[test]
+    fn the_info_highlight_follows_the_wheel_only_once_its_row_is_out_of_view() {
+        let lines = info_lines(&[1, 4, 1, 1, 1, 1]);
+        // Some line of row 1 (lines 1..5) is shown.
+        assert_eq!(info_follow(at(1, 4), 3, &lines), 1);
+        // Scrolled past it: the row on the first line shown.
+        assert_eq!(info_follow(at(1, 5), 3, &lines), 2);
+        // Scrolled back above row 5: the row on the last line shown, here the tall one.
+        assert_eq!(info_follow(at(5, 0), 3, &lines), 1);
+    }
+
+    #[test]
+    fn a_short_row_cut_off_by_the_wheel_is_not_scrolled_through_first() {
+        // Row 2 (lines 2..4) is cut off below: down goes on to row 3.
+        let lines = info_lines(&[1, 1, 2, 1, 1]);
+        assert_eq!(pressed(at(2, 0), &lines, "j", 1), [(3, 2)]);
+        // Row 1 (lines 1..3) is cut off above: up goes on to row 0.
+        let lines = info_lines(&[1, 2, 1, 1]);
+        assert_eq!(pressed(at(1, 2), &lines, "k", 1), [(0, 0)]);
+        // With no row further on, the one cut off comes into view whole.
+        assert_eq!(pressed(at(3, 1), &info_lines(&[1, 1, 1, 2]), "j", 1), [(3, 2)]);
+        assert_eq!(pressed(at(0, 1), &info_lines(&[2, 1, 1, 1]), "k", 1), [(0, 0)]);
+    }
+
+    /// Types `keys` into `:info` on row 1 of four, with `config` merged over the defaults.
+    fn typed(config: &str, keys: &str) -> Vec<InfoStep> {
+        let (k, errors) = Keymap::new(&Config::load_str(config).unwrap().keys, &Default::default());
+        assert!(errors.is_empty(), "{errors:?}");
+        let (lines, mut pending) = (info_lines(&[1; 4]), Vec::new());
+        let strokes = crate::keymap::parse_sequence(keys).unwrap();
+        strokes.iter().map(|s| info_step(at(1, 0), 4, &lines, &mut pending, s, &k)).collect()
+    }
+
+    /// A key that left the highlight where it was, or moved it to `row`.
+    fn to(row: usize) -> InfoStep {
+        InfoStep::To(at(row, 0))
+    }
+
+    #[test]
+    fn info_copies_with_the_yank_binding() {
+        assert_eq!(typed("", "y"), [InfoStep::Yank]);
+        assert_eq!(typed("[keys]\nyank = [\"x\"]", "yx"), [to(1), InfoStep::Yank]);
+        assert_eq!(typed("[keys]\nyank = []", "y"), [to(1)]);
+    }
+
+    #[test]
+    fn a_yank_sequence_is_held_until_it_completes_or_breaks() {
+        let yy = "[keys]\nyank = [\"yy\"]";
+        assert_eq!(typed(yy, "yyyy"), [to(1), InfoStep::Yank, to(1), InfoStep::Yank]);
+        // The key that breaks it moves, and nothing of the sequence is left.
+        assert_eq!(typed(yy, "yjy"), [to(1), to(2), to(1)]);
+        // The key that breaks it can start the sequence again.
+        assert_eq!(typed("[keys]\nyank = [\"ab\"]", "aab"), [to(1), to(1), InfoStep::Yank]);
+        // A whole binding copies at once, though a longer one starts with it.
+        assert_eq!(typed("[keys]\nyank = [\"y\", \"yy\"]", "yy"), [InfoStep::Yank, InfoStep::Yank]);
+    }
+
+    #[test]
+    fn in_info_closing_beats_yanking_which_beats_moving() {
+        for name in ["q", "<c-c>", "<esc>"] {
+            assert_eq!(typed(&format!("[keys]\nyank = [\"{name}\"]"), name), [InfoStep::Close], "{name}");
+            assert_eq!(typed(&format!("[keys]\nyank = [\"y{name}\"]"), &format!("y{name}")), [to(1), InfoStep::Close], "{name}");
+        }
+        assert_eq!(typed("[keys]\nyank = [\"j\"]", "j<down>"), [InfoStep::Yank, to(2)]);
+        // `g` begins the binding, so it no longer goes to the first row.
+        assert_eq!(typed("[keys]\nyank = [\"gy\"]", "gy"), [to(1), InfoStep::Yank]);
     }
 
     #[test]
@@ -577,24 +829,28 @@ mod tests {
     #[test]
     fn info_keys_that_mean_nothing_leave_the_panel_as_it_was() {
         let k = keymap();
-        for name in ["g", "G", "<cr>", "<c-d>"] {
-            assert_eq!(info_step(4, 3, 10, &key(name), &k), InfoStep::First(4), "{name}");
+        let lines = info_lines(&[1; 10]);
+        for name in ["<cr>", "<c-d>"] {
+            assert_eq!(step(at(4, 4), 3, &lines, name, &k), InfoStep::To(at(4, 4)), "{name}");
         }
         // Closing keys close wherever the panel is scrolled to.
         for name in ["<c-c>", "q", "<esc>"] {
-            assert_eq!(info_step(0, 3, 3, &key(name), &k), InfoStep::Close, "{name}");
+            assert_eq!(step(at(0, 0), 3, &info_lines(&[1; 3]), name, &k), InfoStep::Close, "{name}");
         }
     }
 
     #[test]
-    fn info_scrolling_stops_at_both_ends() {
+    fn info_moving_stops_at_both_ends() {
         let k = keymap();
-        assert_eq!(info_step(0, 3, 10, &key("<up>"), &k), InfoStep::First(0));
-        assert_eq!(info_step(0, 3, 10, &key("<c-p>"), &k), InfoStep::First(0));
-        assert_eq!(info_step(7, 3, 10, &key("<down>"), &k), InfoStep::First(7));
-        assert_eq!(info_step(6, 3, 10, &key("<c-n>"), &k), InfoStep::First(7));
-        // Everything fits: nowhere to scroll.
-        assert_eq!(info_step(0, 5, 3, &key("j"), &k), InfoStep::First(0));
-        assert_eq!(info_step(0, 5, 0, &key("j"), &k), InfoStep::First(0));
+        let lines = info_lines(&[1; 10]);
+        for name in ["<up>", "<c-p>"] {
+            assert_eq!(step(at(0, 0), 3, &lines, name, &k), InfoStep::To(at(0, 0)), "{name}");
+        }
+        for name in ["<down>", "<c-n>"] {
+            assert_eq!(step(at(9, 7), 3, &lines, name, &k), InfoStep::To(at(9, 7)), "{name}");
+        }
+        // Everything fits: the highlight moves without scrolling.
+        assert_eq!(step(at(0, 0), 5, &info_lines(&[1; 3]), "j", &k), InfoStep::To(at(1, 0)));
+        assert_eq!(step(at(0, 0), 5, &[], "j", &k), InfoStep::To(at(0, 0)));
     }
 }
