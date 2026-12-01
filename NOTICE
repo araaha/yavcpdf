@@ -3,6 +3,11 @@ Copyright (c) 2026 ArtCraft Team and the PdfCraft contributors.
 Licensed under the MIT License or the Apache License, Version 2.0, at your option
 (LICENSE-MIT, LICENSE-APACHE).
 
+craft-libs (craft-pdf, used by PdfCraft)
+Copyright (c) 2026 ArtCraft Team and the craft-libs contributors.
+Licensed under the MIT License or the Apache License, Version 2.0, at your option
+(LICENSE-MIT, LICENSE-APACHE).
+
 yavcpdf is based on PdfCraft by the ArtCraft team. It is not made, sponsored or endorsed by them.
 The ArtCraft name, wordmark and logos are trademarks of the ArtCraft Team and are not covered by the
 license above. The logos have been removed from this modified version.
@@ -12,7 +17,7 @@ Third-party material
 This binary bundles third-party material under its own licenses, listed below. The list (author,
 source, license) is in ATTRIBUTION.md. Only what is compiled into the binary is listed here.
 
-- hayro (rendering, from PdfCraft's vendor/ directory) — Apache-2.0 OR MIT. Its `embed-fonts` feature bundles the
+- hayro (rendering, from the vendor/ directory of craft-libs) — Apache-2.0 OR MIT. Its `embed-fonts` feature bundles the
   Foxit standard-14 Type 1 fonts under BSD-3-Clause ("Copyright 2014 PDFium Authors"; licenses/Foxit-LICENSE.txt), and its
   `embed-cmaps` feature, through hayro-cmap, bundles Adobe CMap resources under BSD-3-Clause (licenses/CMap-LICENSE.txt).
 - lopdf (document inspection, from PdfCraft's vendor/ directory) — MIT.
@@ -32,7 +37,7 @@ Required notices:
     in licenses/CMap-LICENSE.txt (https://github.com/adobe-type-tools/cmap-resources/blob/master/LICENSE.txt). Neither the name of
     Adobe nor the names of its contributors are used to endorse or promote this product.
 
-Vendored by PdfCraft (vendor/ in https://github.com/storytold/pdfcraft, patched):
+Vendored by craft-libs (vendor/ in https://github.com/storytold/craft-libs, patched):
 - hayro 0.7.1 — Apache-2.0 OR MIT, Copyright the hayro authors.
 - hayro-interpret 0.7.0 — Apache-2.0 OR MIT, Copyright the hayro authors.
 

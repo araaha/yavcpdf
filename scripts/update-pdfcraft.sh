@@ -19,7 +19,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 
 # Crates upstream patches that this viewer does not depend on, so it leaves them out of its own list.
-ignored="egui_demo_lib egui_extras egui_inspection egui_kittest egui_system_font_provider"
+ignored="egui_demo_lib egui_extras egui_inspection egui_kittest egui_system_font_provider krilla linesweeper"
 
 rev=${1:-}
 if [ -z "$rev" ]; then

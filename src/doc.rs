@@ -723,7 +723,7 @@ mod tests {
         let mut doc = Document::open(Arc::new(placeholder_pdf())).unwrap();
         let encryption =
             NewEncryption { algorithm, user_password: user, owner_password: owner, permissions: -4, encrypt_metadata: true, seed: [7; 32] };
-        doc.set_encryption(&encryption).unwrap();
+        doc.set_encryption_legacy(&encryption).unwrap();
         write_full(&doc, &SaveOptions::default()).unwrap()
     }
 
