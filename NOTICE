@@ -25,6 +25,8 @@ source, license) is in ATTRIBUTION.md. Only what is compiled into the binary is 
   licenses/egui-UFL.txt), Hack (MIT / Bitstream Vera licence, licenses/egui-Hack-Regular.txt), and the
   egui-icons subset of emoji-icon-font (MIT, licenses/egui-emoji-icon-font-mit-license.txt).
 - Colour profile in hayro-interpret — CGATS001Compat-v2-micro.icc (CC0-1.0, Clinton Ingram; licenses/CGATS-CC0-LICENSE.txt).
+- Inter Regular (via pdfcraft-fonts) — Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),
+  SIL Open Font License 1.1, licenses/Inter-OFL.txt.
 
 Required notices:
 
