@@ -32,6 +32,7 @@ mod search;
 mod smart;
 mod store;
 mod view;
+mod visual;
 mod websearch;
 
 use std::path::{Path, PathBuf};

@@ -219,6 +219,10 @@ pub struct Target {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Select,
+    /// A word to start visual mode on.
+    Visual,
+    /// A line to start line-wise visual mode on.
+    VisualLine,
     Link,
     DeleteAnnotation,
     /// A reference to jump to its definition.
@@ -238,7 +242,10 @@ pub enum Purpose {
 impl Purpose {
     /// Whether the labels are made from the text of the pages, so they wait for it.
     pub fn needs_text(self) -> bool {
-        matches!(self, Purpose::Select | Purpose::Place | Purpose::Smart | Purpose::Overview | Purpose::References)
+        matches!(
+            self,
+            Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::Place | Purpose::Smart | Purpose::Overview | Purpose::References
+        )
     }
 }
 

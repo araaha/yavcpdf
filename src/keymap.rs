@@ -48,6 +48,8 @@ pub enum Action {
     JumpForward,
     Command,
     HintSelect,
+    Visual,
+    VisualLine,
     HintLink,
     HintForm,
     Yank,
@@ -123,11 +125,22 @@ pub enum Action {
     PlaceRight,
     PlaceUp,
     PlaceDown,
+    VisualLeft,
+    VisualRight,
+    VisualDown,
+    VisualUp,
+    VisualWord,
+    VisualBack,
+    VisualEnd,
+    VisualLineStart,
+    VisualLineEnd,
+    VisualSwap,
+    VisualHighlight,
 }
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 110] = [
+    pub const ALL: [Self; 123] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -163,6 +176,8 @@ impl Action {
         Self::JumpForward,
         Self::Command,
         Self::HintSelect,
+        Self::Visual,
+        Self::VisualLine,
         Self::HintLink,
         Self::HintForm,
         Self::Yank,
@@ -238,6 +253,17 @@ impl Action {
         Self::PlaceRight,
         Self::PlaceUp,
         Self::PlaceDown,
+        Self::VisualLeft,
+        Self::VisualRight,
+        Self::VisualDown,
+        Self::VisualUp,
+        Self::VisualWord,
+        Self::VisualBack,
+        Self::VisualEnd,
+        Self::VisualLineStart,
+        Self::VisualLineEnd,
+        Self::VisualSwap,
+        Self::VisualHighlight,
     ];
 
     /// The name under `[keys]`, which is also what `:name` runs. The match has no catch-all, so a
@@ -279,6 +305,8 @@ impl Action {
             Self::JumpForward => "jump_forward",
             Self::Command => "command",
             Self::HintSelect => "hint_select",
+            Self::Visual => "visual",
+            Self::VisualLine => "visual_line",
             Self::HintLink => "hint_link",
             Self::HintForm => "hint_form",
             Self::Yank => "yank",
@@ -354,6 +382,17 @@ impl Action {
             Self::PlaceRight => "place_right",
             Self::PlaceUp => "place_up",
             Self::PlaceDown => "place_down",
+            Self::VisualLeft => "visual_left",
+            Self::VisualRight => "visual_right",
+            Self::VisualDown => "visual_down",
+            Self::VisualUp => "visual_up",
+            Self::VisualWord => "visual_word",
+            Self::VisualBack => "visual_back",
+            Self::VisualEnd => "visual_end",
+            Self::VisualLineStart => "visual_line_start",
+            Self::VisualLineEnd => "visual_line_end",
+            Self::VisualSwap => "visual_swap",
+            Self::VisualHighlight => "visual_highlight",
         }
     }
 
@@ -368,10 +407,28 @@ impl Action {
         !matches!(self, Self::Command | Self::Cancel) && !self.scoped()
     }
 
-    /// Whether this works in one mode alone, the text fields or the placing of an item, so it can
+    /// Whether this works in one mode alone, the text fields the placing of an item or visual mode, so it can
     /// share keys with what the same keys do in normal mode.
     pub fn scoped(self) -> bool {
-        self.edit().is_some() || matches!(self, Self::PlaceLeft | Self::PlaceRight | Self::PlaceUp | Self::PlaceDown)
+        self.edit().is_some() || matches!(self, Self::PlaceLeft | Self::PlaceRight | Self::PlaceUp | Self::PlaceDown) || self.visual_only()
+    }
+
+    /// Whether this works in visual mode alone.
+    fn visual_only(self) -> bool {
+        matches!(
+            self,
+            Self::VisualLeft
+                | Self::VisualRight
+                | Self::VisualDown
+                | Self::VisualUp
+                | Self::VisualWord
+                | Self::VisualBack
+                | Self::VisualEnd
+                | Self::VisualLineStart
+                | Self::VisualLineEnd
+                | Self::VisualSwap
+                | Self::VisualHighlight
+        )
     }
 
     /// What this does to a text field, if it is one of the `edit_*` actions. Those work in a text
@@ -652,6 +709,16 @@ impl Keymap {
         }
     }
 
+    /// How `strokes` stand to the keys of the web searches, for visual mode, which reads its sequences itself, and the
+    /// site they are all of.
+    pub fn web_sequence(&self, strokes: &[Stroke]) -> (Sequence, Option<&str>) {
+        if let Some((_, name)) = self.sites.iter().find(|(s, _)| s == strokes) {
+            return (Sequence::Exact, Some(name));
+        }
+        let longer = self.sites.iter().any(|(s, _)| s.len() > strokes.len() && s.starts_with(strokes));
+        (if longer { Sequence::Prefix } else { Sequence::Unbound }, None)
+    }
+
     /// The characters that one printable stroke alone, bound to any of `actions`, types.
     pub fn typed_by(&self, actions: &[Action]) -> Vec<char> {
         self.binds.iter().filter(|(s, a)| actions.contains(a) && s.len() == 1).filter_map(|(s, _)| s[0].text()).collect()
@@ -846,7 +913,7 @@ mod tests {
         let mut found: Vec<(String, Action)> = map
             .binds
             .iter()
-            .filter(|(seq, _)| seq[0] == stroke("P") || seq[0] == stroke("e"))
+            .filter(|(seq, a)| !a.scoped() && (seq[0] == stroke("P") || seq[0] == stroke("e")))
             .map(|(seq, a)| (seq.iter().map(Stroke::notation).collect::<String>(), *a))
             .collect();
         found.sort();
@@ -1042,7 +1109,7 @@ mod tests {
         }
         // The last variant's discriminant is the number of variants less one, and `name` has no
         // catch-all, so the compiler makes sure that the variant is named.
-        assert_eq!(Action::PlaceDown as usize + 1, Action::ALL.len());
+        assert_eq!(Action::VisualHighlight as usize + 1, Action::ALL.len());
         let source = include_str!("keymap.rs");
         let body = source.split_once("pub enum Action {").and_then(|(_, rest)| rest.split_once("\n}")).map_or("", |(body, _)| body);
         let declared = body.lines().map(str::trim).filter(|l| l.ends_with(',') && !l.starts_with(['#', '/'])).count();
@@ -1055,7 +1122,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 11);
     }
 
     #[test]
@@ -1225,6 +1292,28 @@ mod tests {
         ] {
             assert!(map.is(&stroke(key), place), "{key}");
             assert_eq!(map.exact(&[stroke(key)]), Some(Bound::Action(scroll)), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_visual_keys_share_normal_keys_without_taking_them() {
+        let map = default_keymap();
+        assert_eq!(map.exact(&[stroke("f")]), Some(Bound::Action(Action::HintSelect)));
+        assert_eq!(map.exact(&[stroke("v")]), Some(Bound::Action(Action::Visual)));
+        assert_eq!(map.exact(&[stroke("V")]), Some(Bound::Action(Action::VisualLine)));
+        for (key, visual) in [
+            ("h", Action::VisualLeft),
+            ("j", Action::VisualDown),
+            ("w", Action::VisualWord),
+            ("b", Action::VisualBack),
+            ("e", Action::VisualEnd),
+            ("0", Action::VisualLineStart),
+            ("$", Action::VisualLineEnd),
+            ("o", Action::VisualSwap),
+            ("H", Action::VisualHighlight),
+        ] {
+            assert!(map.is(&stroke(key), visual), "{key}");
+            assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == visual), "{key} leaks into normal mode");
         }
     }
 

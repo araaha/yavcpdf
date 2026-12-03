@@ -75,6 +75,14 @@ a sequence, so it can always be closed; then `yank` and the keys that begin it; 
 With `yank = ["j"]`, <kbd>j</kbd> copies and the arrows still move; with `yank = ["gy"]`, <kbd>g</kbd>
 waits for the <kbd>y</kbd> and no longer goes to the first row.
 
+`hint_select` (select by hint) is on <kbd>f</kbd> by default; <kbd>v</kbd> is `visual` and
+<kbd>V</kbd> is `visual_line`. The `visual_*` actions (`visual_left`, `visual_right`, `visual_down`,
+`visual_up`, `visual_word`, `visual_back`, `visual_end`, `visual_line_start`, `visual_line_end`,
+`visual_swap`, `visual_highlight`) work only in [visual mode](features.md#visual-mode), like the
+`place_*` actions while placing, so they can share keys with normal mode.
+In visual mode keys are matched one at a time, so a multi-key binding (such as `yy` for `yank`, or for a
+`visual_*` action) has no effect there, and a web search whose keys start with a visual-mode key can't be used in it.
+
 ## Themes
 
 Colours are in the themes, and one key is enough to change one. `dark` and

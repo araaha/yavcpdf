@@ -389,6 +389,17 @@ impl App {
                 self.fill_rects(painter, view, page, &text.line_rects(range), theme.selection);
             }
         }
+        if let Mode::Visual(state) = &self.mode
+            && let (page, glyph) = state.caret
+            && shown.contains(&page)
+            && let Some(g) = self.doc.text.get(page).and_then(Option::as_ref).and_then(|t| t.glyphs.get(glyph))
+        {
+            // A bar on the edge of the caret's glyph across the writing direction: after it when the caret is at or past the anchor, else before it.
+            let q = g.quad;
+            let (from, to) = if state.caret >= state.anchor { (q[1], q[2]) } else { (q[3], q[0]) };
+            let t = view.transform(&self.doc.layout, page);
+            painter.line_segment([t.point(from), t.point(to)], egui::Stroke::new(2.0, theme.page_text.egui()));
+        }
     }
 
     /// Whether the signature `id` is being replaced by the preview of a new one in its field.

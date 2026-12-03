@@ -91,6 +91,21 @@ impl PlaceItem {
     }
 }
 
+/// The caret of visual mode, and what it keeps between keys. While it lasts, `App::selection` is what it selects.
+#[derive(Clone, Debug)]
+pub struct VisualState {
+    /// The glyph the selection started at, and the one the caret is on, which is part of it.
+    pub anchor: crate::visual::Pos,
+    pub caret: crate::visual::Pos,
+    pub linewise: bool,
+    /// The column up and down aim for.
+    pub goal_x: Option<f32>,
+    /// The count typed so far.
+    pub count: Option<u32>,
+    /// The keys typed so far of a web search.
+    pub pending: Vec<crate::keymap::Stroke>,
+}
+
 /// An item being placed with the keys: where its preview is, in page points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaceState {
@@ -251,6 +266,7 @@ pub enum Mode {
     Bar(Bar),
     Hint(HintState),
     Place(PlaceState),
+    Visual(VisualState),
     Toc(TocState),
     Bookmarks(crate::panel::PickerState),
     /// The list of annotations, which shares `PickerState` with the bookmarks.
@@ -1054,7 +1070,7 @@ impl App {
         }
         // A reload keeps the rotation it had, even if it was not saved yet.
         let rotation = if same_file { self.doc.layout.rotation } else { self.side.rotation };
-        self.selection = None;
+        self.clear_selection();
         self.smart = None;
         self.shown_note = None;
         self.shown_own_note = None;

@@ -197,6 +197,8 @@ impl App {
             return match (state.purpose, state.start) {
                 (Purpose::Select, None) => "HINT: first word".to_owned(),
                 (Purpose::Select, Some(_)) => "HINT: last word, or enter for this one".to_owned(),
+                (Purpose::Visual, _) => "HINT: word".to_owned(),
+                (Purpose::VisualLine, _) => "HINT: line".to_owned(),
                 (Purpose::Link, _) => "HINT: link".to_owned(),
                 (Purpose::DeleteAnnotation, _) => "HINT: delete".to_owned(),
                 (Purpose::Smart, _) => "HINT: jump to".to_owned(),
@@ -206,6 +208,10 @@ impl App {
                 (Purpose::Form, _) => "HINT: form field".to_owned(),
                 (Purpose::Grid(_), _) => "HINT: place at".to_owned(),
             };
+        }
+        if let Mode::Visual(state) = &self.mode {
+            let kind = if state.linewise { "VISUAL LINE" } else { "VISUAL" };
+            return format!("{kind}: {} characters", self.selection_text().chars().count());
         }
         if matches!(self.mode, Mode::Place(_)) {
             return "PLACE: move, enter places, esc cancels".to_owned();
@@ -232,12 +238,16 @@ impl App {
         {
             return crate::keymap::notation_of(&state.pending);
         }
+        if let Mode::Visual(state) = &self.mode {
+            return format!("{}{}", state.count.map(|c| c.to_string()).unwrap_or_default(), crate::keymap::notation_of(&state.pending));
+        }
         let keys = self.pending.display();
         if keys.is_empty() && self.pending_portal.is_some() { "portal: go to the target, press p".to_owned() } else { keys }
     }
 
     fn selection_status(&self) -> String {
-        if self.selection.is_none() {
+        // Visual mode counts them in its own name.
+        if self.selection.is_none() || matches!(self.mode, Mode::Visual(_)) {
             return String::new();
         }
         format!("{} characters, y copies", self.selection_text().chars().count())
@@ -783,7 +793,7 @@ impl App {
             let cell = Rect::from_min_size(at, size);
             at += if vertical { vec2(0.0, height) } else { vec2(width, 0.0) };
             let response = ui.interact(cell, ui.scope_id().with(("hotbar", index)), Sense::click());
-            if response.clicked() {
+            if response.clicked() && !matches!(self.mode, Mode::Visual(_)) {
                 clicked = Some(*item);
             }
             self.paint_item(painter, *item, cell, response.hovered());

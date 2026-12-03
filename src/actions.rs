@@ -261,7 +261,7 @@ impl App {
             search.restart_jump((anchor.page, anchor.y));
         }
         // What was picked out or being drawn is where the page was.
-        self.selection = None;
+        self.clear_selection();
         self.stroke = None;
         self.hover = None;
         self.overview = None;
@@ -344,7 +344,7 @@ impl App {
         }
         self.view.go_to(&self.doc.layout, Anchor { x: self.view.x, ..anchor });
         // What was picked out or being drawn is where the page was.
-        self.selection = None;
+        self.clear_selection();
         self.stroke = None;
         self.hover = None;
         self.overview = None;
@@ -523,6 +523,8 @@ impl App {
             // With something to place, hints choose where.
             Action::HintSelect if matches!(self.tool, Some(Tool::Note | Tool::Fill)) => self.mode = Mode::Hint(HintState::new(Purpose::Place)),
             Action::HintSelect => self.mode = Mode::Hint(HintState::new(Purpose::Select)),
+            Action::Visual => self.start_visual(false),
+            Action::VisualLine => self.start_visual(true),
             Action::SmartJump => self.mode = Mode::Hint(HintState::new(Purpose::Smart)),
             Action::SmartReferences => self.mode = Mode::Hint(HintState::new(Purpose::References)),
             Action::Overview => self.mode = Mode::Hint(HintState::new(Purpose::Overview)),
@@ -631,12 +633,13 @@ impl App {
     fn yank(&mut self, ctx: &egui::Context) {
         let text = self.copied_selection();
         if text.is_empty() {
+            self.clear_selection();
             self.say("nothing selected");
             return;
         }
         let chars = text.chars().count();
         ctx.copy_text(text);
-        self.selection = None;
+        self.clear_selection();
         self.say(format!("copied {chars} characters"));
     }
 
@@ -681,7 +684,7 @@ impl App {
                 added.push(Annotation::Highlight { id: self.side.take_id(), page, rects, color, text: text.text_of(range) });
             }
         }
-        self.selection = None;
+        self.clear_selection();
         self.add_annotations(added);
     }
 
@@ -1390,6 +1393,12 @@ impl App {
         areas.iter().filter_map(text_of).flatten().collect()
     }
 
+    /// The lines of the text in view, to start line-wise visual mode on one.
+    fn line_targets(&self, areas: &[(usize, [f32; 4])]) -> Vec<Target> {
+        let text_of = |&(page, area): &(usize, [f32; 4])| self.doc.text[page].as_ref().map(|t| crate::visual::line_targets(t, page, area));
+        areas.iter().filter_map(text_of).flatten().collect()
+    }
+
     /// Where a tool can put things: by the words, and on the notes it can edit.
     fn place_targets(&self, areas: &[(usize, [f32; 4])]) -> Vec<Target> {
         let mut targets = self.word_targets(areas);
@@ -1501,7 +1510,8 @@ impl App {
             self.message = None;
         }
         let targets = match purpose {
-            Purpose::Select => self.word_targets(&areas),
+            Purpose::Select | Purpose::Visual => self.word_targets(&areas),
+            Purpose::VisualLine => self.line_targets(&areas),
             Purpose::Place => self.place_targets(&areas),
             Purpose::Grid(_) => self.grid_targets(&areas),
             Purpose::Link => self.link_targets(&areas),
@@ -1516,7 +1526,7 @@ impl App {
         if targets.is_empty() {
             self.mode = Mode::Normal;
             self.say(match purpose {
-                Purpose::Select | Purpose::Place => "no text here",
+                Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::Place => "no text here",
                 Purpose::Link => "no links or notes here",
                 Purpose::Form => "no form fields here",
                 Purpose::DeleteAnnotation => "no annotations here",
@@ -1550,6 +1560,10 @@ impl App {
         let placing = purpose == Purpose::Place;
         if let (Purpose::Grid(item), TargetKind::Cell) = (purpose, target.kind) {
             self.mode = Mode::Place(PlaceState { page: target.page, at: hint::centre(target.rect), item, field: None });
+            return;
+        }
+        if let (Purpose::Visual | Purpose::VisualLine, TargetKind::Word(first, last)) = (purpose, target.kind) {
+            self.enter_visual((target.page, first), (target.page, last), purpose == Purpose::VisualLine);
             return;
         }
         let landing = if purpose == Purpose::Overview { Landing::Overview } else { Landing::Jump };

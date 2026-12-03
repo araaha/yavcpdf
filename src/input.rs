@@ -1,15 +1,17 @@
 //! Keyboard and pointer input.
 use egui::{CursorIcon, Event, MouseWheelUnit, PointerButton, Pos2, Response, Sense};
 
-use crate::app::{App, Bar, BarKind, ChoiceState, Landing, Mode, Selection, TocState, Tool};
+use crate::app::{App, Bar, BarKind, ChoiceState, Landing, Mode, Selection, TocState, Tool, VisualState};
 use crate::chrome::ListLayout;
 use crate::field::{Edit, Field};
 use crate::form::{Move, clamp_selected, keep_visible, wheel_step};
-use crate::keymap::{Action, Stroke};
+use crate::hint::{HintState, Purpose};
+use crate::keymap::{Action, Sequence, Stroke};
 use crate::menu::{Menu, Outcome};
 use crate::panel::Picker;
 use crate::search::Search;
 use crate::view::Anchor;
+use crate::visual::{self, Motion, Pos};
 
 /// How long after a click another one is its double click, and how far from it: egui's own.
 const DOUBLE_CLICK_DELAY: f64 = 0.3;
@@ -19,6 +21,47 @@ const DOUBLE_CLICK_DISTANCE: f32 = 6.0;
 fn typed_char(stroke: &Stroke) -> Option<char> {
     stroke.text().filter(|c| *c != ' ')
 }
+
+/// The count after a stroke, if the stroke is a digit of one: 1 to 9 start or extend it, and 0 only extends it, being
+/// a key of its own at the start.
+fn counted(count: Option<u32>, stroke: &Stroke) -> Option<u32> {
+    let digit = stroke.text()?.to_digit(10).filter(|d| *d != 0 || count.is_some())?;
+    Some(count.unwrap_or(0).saturating_mul(10).saturating_add(digit))
+}
+
+/// The motion of a visual-mode action.
+fn visual_motion(action: Action) -> Option<Motion> {
+    Some(match action {
+        Action::VisualLeft => Motion::Left,
+        Action::VisualRight => Motion::Right,
+        Action::VisualDown => Motion::Down,
+        Action::VisualUp => Motion::Up,
+        Action::VisualWord => Motion::WordForward,
+        Action::VisualBack => Motion::WordBack,
+        Action::VisualEnd => Motion::WordEnd,
+        Action::VisualLineStart => Motion::LineStart,
+        Action::VisualLineEnd => Motion::LineEnd,
+        _ => return None,
+    })
+}
+
+/// The actions that mean something in visual mode.
+const VISUAL_ACTIONS: [Action; 14] = [
+    Action::VisualLeft,
+    Action::VisualRight,
+    Action::VisualDown,
+    Action::VisualUp,
+    Action::VisualWord,
+    Action::VisualBack,
+    Action::VisualEnd,
+    Action::VisualLineStart,
+    Action::VisualLineEnd,
+    Action::VisualSwap,
+    Action::VisualHighlight,
+    Action::Yank,
+    Action::Visual,
+    Action::VisualLine,
+];
 
 /// How the menu's highlight moves for a key: Up and Ctrl-p back, Down and Ctrl-n forward.
 fn menu_move(stroke: &Stroke) -> Option<isize> {
@@ -114,6 +157,7 @@ impl App {
             Mode::Bar(_) => self.bar_key(ctx, &stroke),
             Mode::Hint(_) => self.hint_key(ctx, &stroke),
             Mode::Place(_) => self.place_key(&stroke),
+            Mode::Visual(_) => self.visual_key(ctx, &stroke),
             Mode::Toc(_) => self.toc_key(&stroke),
             Mode::Bookmarks(_) => self.picker_key(Picker::Bookmarks, &stroke),
             Mode::Annotations(_) => self.picker_key(Picker::Annotations, &stroke),
@@ -394,6 +438,105 @@ impl App {
             .into_iter()
             .find(|(action, _)| self.keymap.is(stroke, *action))
             .map(|(_, dir)| dir)
+    }
+
+    // Visual mode.
+
+    /// Forgets the selection, and visual mode with it, which would point at glyphs that are not there.
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+        if matches!(self.mode, Mode::Visual(_)) {
+            self.mode = Mode::Normal;
+        }
+    }
+
+    /// `visual` and `visual_line`: from the selection there is, else from a word or a line picked with hints.
+    pub fn start_visual(&mut self, linewise: bool) {
+        if let Some(selection) = self.selection {
+            self.enter_visual(selection.start, selection.end, linewise);
+        } else {
+            let purpose = if linewise { Purpose::VisualLine } else { Purpose::Visual };
+            self.mode = Mode::Hint(HintState::new(purpose));
+        }
+    }
+
+    pub fn enter_visual(&mut self, anchor: Pos, caret: Pos, linewise: bool) {
+        self.mode = Mode::Visual(VisualState { anchor, caret, linewise, goal_x: None, count: None, pending: Vec::new() });
+        self.sync_visual();
+    }
+
+    fn leave_visual(&mut self) {
+        self.mode = Mode::Normal;
+        self.selection = None;
+    }
+
+    /// Makes the selection what the caret and the anchor span, and scrolls to the caret.
+    fn sync_visual(&mut self) {
+        let Mode::Visual(state) = &self.mode else { return };
+        self.selection = Some(visual::selection(&self.doc.text, state.anchor, state.caret, state.linewise));
+        let (page, glyph) = state.caret;
+        let rect = self.doc.text.get(page).and_then(Option::as_ref).and_then(|t| t.glyphs.get(glyph)).map(|g| g.rect);
+        if let Some(rect) = rect.filter(|_| page < self.doc.layout.len()) {
+            self.view.reveal(&self.doc.layout, page, rect);
+        }
+    }
+
+    fn visual_key(&mut self, ctx: &egui::Context, stroke: &Stroke) {
+        let Mode::Visual(state) = &mut self.mode else { return };
+        if self.keymap.cancels(stroke) {
+            self.leave_visual();
+        } else if !state.pending.is_empty() {
+            self.visual_web(stroke);
+        } else if let Some(count) = counted(state.count, stroke) {
+            state.count = Some(count);
+        } else {
+            let count = state.count.take();
+            match VISUAL_ACTIONS.into_iter().find(|a| self.keymap.is(stroke, *a)) {
+                Some(action) => self.visual_act(ctx, action, count),
+                None => self.visual_web(stroke),
+            }
+        }
+    }
+
+    /// A key of a web search's sequence: the search runs on the selection, which stays.
+    fn visual_web(&mut self, stroke: &Stroke) {
+        let Mode::Visual(state) = &mut self.mode else { return };
+        state.pending.push(stroke.clone());
+        let (found, site) = self.keymap.web_sequence(&state.pending);
+        let site = site.map(str::to_owned);
+        if found == Sequence::Prefix {
+            return;
+        }
+        let typed = crate::keymap::notation_of(&state.pending);
+        state.pending.clear();
+        match site {
+            Some(site) => self.web_search(&site),
+            None => self.say(format!("{typed} is not a visual-mode key")),
+        }
+    }
+
+    fn visual_act(&mut self, ctx: &egui::Context, action: Action, count: Option<u32>) {
+        let Mode::Visual(state) = &mut self.mode else { return };
+        match action {
+            Action::Yank => self.run(ctx, Action::Yank, None),
+            Action::VisualHighlight => self.highlight_selection(),
+            Action::Visual if !state.linewise => self.leave_visual(),
+            Action::VisualLine if state.linewise => self.leave_visual(),
+            Action::Visual | Action::VisualLine => {
+                state.linewise = !state.linewise;
+                self.sync_visual();
+            }
+            Action::VisualSwap => {
+                (state.anchor, state.caret) = (state.caret, state.anchor);
+                state.goal_x = None;
+                self.sync_visual();
+            }
+            _ => {
+                let Some(motion) = visual_motion(action) else { return };
+                (state.caret, state.goal_x) = visual::step_n(&self.doc.text, state.caret, motion, state.goal_x, count.unwrap_or(1));
+                self.sync_visual();
+            }
+        }
     }
 
     // Hints.
@@ -795,8 +938,8 @@ impl App {
             ui.ctx().set_cursor_icon(CursorIcon::Default);
             return;
         }
-        if matches!(self.mode, Mode::Place(_)) {
-            // The keys place the item; the pointer does nothing meanwhile.
+        if matches!(self.mode, Mode::Place(_) | Mode::Visual(_)) {
+            // The keys place the item, or move the caret; the pointer does nothing meanwhile.
             self.hover = None;
             return;
         }
@@ -1020,11 +1163,20 @@ fn click_target(widget: Option<(usize, usize)>, link: Option<usize>, note: Optio
 
 #[cfg(test)]
 mod tests {
-    use super::{ClickTarget, click_target, clipboard_stroke, edit_applies, menu_page, menu_page_wins};
+    use super::{ClickTarget, click_target, clipboard_stroke, counted, edit_applies, menu_page, menu_page_wins};
     use crate::app::BarKind;
     use crate::field::Edit;
     use crate::keymap::parse_sequence;
     use egui::Event;
+
+    #[test]
+    fn zero_is_a_key_until_a_count_has_started() {
+        let key = |k: &str| crate::keymap::Stroke::plain(k);
+        assert_eq!(counted(None, &key("0")), None);
+        assert_eq!(counted(None, &key("3")), Some(3));
+        assert_eq!(counted(Some(3), &key("0")), Some(30));
+        assert_eq!(counted(Some(3), &key("w")), None);
+    }
 
     #[test]
     fn a_click_prefers_a_widget_then_a_link_then_a_note() {

@@ -308,6 +308,7 @@ where a window goes, so `+X+Y` may be ignored.
 | <kbd>Tab</kbd> | Table of contents |
 | <kbd>g</kbd> <kbd>d</kbd> / <kbd>g</kbd> <kbd>o</kbd> | Smart jump / overview, by hint |
 | <kbd>F</kbd> / <kbd>f</kbd> / <kbd>i</kbd> | Follow a link / select text / fill in a form field, by hint |
+| <kbd>v</kbd> / <kbd>V</kbd> | Visual mode: select and extend text by character / by line from the keyboard |
 | <kbd>Alt</kbd>+<kbd>O</kbd> / <kbd>Alt</kbd>+<kbd>I</kbd> | Jump back / forward |
 | <kbd>t</kbd> <kbd>h</kbd> / <kbd>t</kbd> <kbd>n</kbd> / <kbd>t</kbd> <kbd>f</kbd> | Highlight, sticky note, fill & sign tool |
 | <kbd>u</kbd> / <kbd>U</kbd> | Undo / redo |
@@ -454,6 +455,7 @@ Not supported
 - More than one document per window
 - Printing
 - Reloading a document read from standard input
+- Rectangular (block) selection; a selection follows the PDF's text order, so across columns it goes in that order
 - Text in scanned documents; there is no OCR, and smart jump needs text
 
 VS

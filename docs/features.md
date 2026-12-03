@@ -30,6 +30,26 @@ goes to the top of the page last shown (or back to where the view was, if still 
 the page it started on). The jump history gets at most one entry for the whole
 presentation.
 
+## Visual mode
+
+<kbd>v</kbd> starts character-wise visual mode and <kbd>V</kbd> line-wise. If something is
+already selected (with <kbd>f</kbd> or the mouse), the mode starts on that selection with the caret at
+its end; a line-wise start grows it to whole lines. Otherwise word hints appear once (one per line
+for <kbd>V</kbd>) and the picked word or line becomes the selection.
+
+Only the visual keys work in the mode; any other key is ignored and the status bar says so. They
+are actions you can rebind under `[keys]`, and as with the `place_*` keys they work only in visual
+mode, so they can share keys with normal mode. Motions take a count (<kbd>3</kbd> <kbd>w</kbd>) and
+cross page boundaries, and the view scrolls to keep the caret in sight. <kbd>y</kbd> copies the
+selection (joined as `view.copy_reflow` says) and leaves; the web search keys search it and stay in
+the mode; <kbd>H</kbd> highlights it in the current hotbar colour and leaves; <kbd>Esc</kbd> or
+<kbd>Ctrl</kbd>+<kbd>C</kbd> leaves and clears the selection. The status bar shows `VISUAL` or
+`VISUAL LINE` and the number of characters selected, and the caret is drawn as a bar, so it does not
+rely on colour alone. The selection follows the PDF's text order, so across columns it goes in that order.
+
+Two limits: keys are matched one at a time in the mode, so a multi-key binding (such as `yy` for yank)
+has no effect there, and a web search whose keys start with a visual-mode key can't be used in it.
+
 ## Hints
 
 Hints cover the current page only (the one the status bar shows), the part of
