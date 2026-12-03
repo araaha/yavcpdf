@@ -67,6 +67,7 @@ pub const COMMANDS: &[Command] = &[
     plain("toc"),
     plain("recent"),
     plain("info"),
+    plain("messages"),
     takes("bookmark", Of::Name, "{name}", true),
     takes("bm", Of::Name, "{name}", true),
     plain("bookmarks"),

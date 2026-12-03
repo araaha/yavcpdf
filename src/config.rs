@@ -325,7 +325,7 @@ impl Config {
         };
         match Self::load_str(&text) {
             Ok(config) => (config, None),
-            Err(e) => (Self::builtin(), Some(format!("config: {}", first_line(&e)))),
+            Err(e) => (Self::builtin(), Some(format!("config: {}", e.trim()))),
         }
     }
 
@@ -340,8 +340,35 @@ impl Config {
     }
 }
 
-fn first_line(text: &str) -> &str {
-    text.lines().find(|l| !l.trim().is_empty()).unwrap_or(text)
+/// The status-bar form of a config problem: an unknown key becomes `config: unknown key "view.nice"`, an unknown action under `[keys]`
+/// `config: unknown action "nice"`, another unknown value `config: unknown value "x" in view.caret`. Any other problem is its first line,
+/// with its path when toml gives one, and a pointer to `:messages` when there is more to read.
+/// The full text, with the list of valid names, stays in `:messages`.
+pub fn short_problem(problem: &str) -> String {
+    const MORE: &str = " \u{2014} :messages";
+    let first = problem.lines().next().unwrap_or_default();
+    let body = first.strip_prefix("config: ").unwrap_or(first);
+    // toml puts the path of anything below the top level on the last line, as "in `view`".
+    let path = match problem.lines().count() {
+        0 | 1 => None,
+        _ => problem.lines().last().and_then(|l| l.strip_prefix("in `")?.strip_suffix('`')),
+    };
+    // serde always follows the name with "`, expected"; the name itself may hold backticks.
+    let name = |prefix| body.strip_prefix(prefix).and_then(|rest| rest.split_once("`, expected")).map(|(name, _)| name);
+    if let Some(key) = name("unknown field `") {
+        return match path {
+            Some(path) => format!("config: unknown key \"{path}.{key}\"{MORE}"),
+            None => format!("config: unknown key \"{key}\"{MORE}"),
+        };
+    }
+    match (name("unknown variant `"), path) {
+        (Some(name), Some("keys")) => format!("config: unknown action \"{name}\"{MORE}"),
+        (Some(value), Some(path)) => format!("config: unknown value \"{value}\" in {path}{MORE}"),
+        (Some(value), None) => format!("config: unknown value \"{value}\"{MORE}"),
+        (None, _) if problem.lines().count() < 2 => first.to_owned(),
+        (None, Some(path)) => format!("{first} in {path}{MORE}"),
+        (None, None) => format!("{first}{MORE}"),
+    }
 }
 
 #[cfg(not(windows))]
@@ -737,5 +764,50 @@ mod port_tests {
         assert_eq!(user_dir(unset, ".local/share"), home().join(".local/share/yavcpdf"));
         // user_dir reads the environment itself and takes no values, so the set and empty
         // cases are covered by the binary runs, not here.
+    }
+
+    #[test]
+    fn an_unknown_key_is_short_in_the_status_bar() {
+        for (text, key) in [("nice = \"cool\"", "nice"), ("[view]\nnice = 1", "view.nice")] {
+            let full = format!("config: {}", Config::load_str(text).unwrap_err().trim());
+            let short = short_problem(&full);
+            assert!(short.contains(key) && short.contains(":messages"), "{short}");
+            assert!(short.len() * 3 < full.len(), "{short}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_action_or_value_is_short_in_the_status_bar() {
+        for (text, name, bad) in [("[keys]\nnice = \"x\"", "unknown action", "\"nice\""), ("[view]\ncaret = \"zzz\"", "view.caret", "\"zzz\"")] {
+            let full = format!("config: {}", Config::load_str(text).unwrap_err().trim());
+            let short = short_problem(&full);
+            assert!(short.contains(name) && short.contains(bad) && short.contains(":messages") && !short.contains('\n'), "{short}");
+            assert!(short.len() * 3 < full.len() || name.contains('.'), "{short}");
+        }
+    }
+
+    #[test]
+    fn a_key_with_a_backtick_is_named_whole() {
+        let full = format!("config: {}", Config::load_str("[view]\n\"a`b\" = 1").unwrap_err().trim());
+        let short = short_problem(&full);
+        assert!(short.contains("a`b") && short.contains("view"), "{short}");
+    }
+
+    #[test]
+    fn a_wrong_type_shows_its_path_and_points_to_the_messages() {
+        let full = format!("config: {}", Config::load_str("[view]\nzoom = \"abc\"").unwrap_err().trim());
+        let short = short_problem(&full);
+        assert!(short.contains("view.zoom") && short.contains(":messages") && !short.contains('\n'), "{short}");
+    }
+
+    #[test]
+    fn short_problem_names_the_whole_path_of_a_nested_unknown_key_and_not_a_wrong_type() {
+        let short = |text: &str| short_problem(&format!("config: {}", Config::load_str(text).unwrap_err().trim()));
+        assert!(short("[themes.dark]\nnice = \"#fff\"").contains("\"themes.dark.nice\""));
+        assert!(short("[web_search.scholar]\nnice = 1").contains("\"web_search.scholar.nice\""));
+        for wrong_type in ["[view]\nzoom_step = \"abc\"", "[themes.dark]\nbackground = 5", "[web_search.scholar]\nkeys = 5"] {
+            let short = short(wrong_type);
+            assert!(!short.contains("unknown key") && !short.contains('\n'), "{short}");
+        }
     }
 }

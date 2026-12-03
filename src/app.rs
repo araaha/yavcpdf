@@ -35,6 +35,43 @@ const ZOOM_FOLLOW: Duration = Duration::from_millis(60);
 const SLOW_MILLIS: u32 = 500;
 /// How long saved state may lag behind.
 const SAVE_EVERY: Duration = Duration::from_secs(2);
+/// How many messages the session log keeps.
+const MESSAGE_LOG: usize = 300;
+
+/// Every config and key-binding problem found at start-up, each as an entry of its own.
+fn startup_problems(warning: Option<String>, key_errors: Vec<String>) -> Vec<String> {
+    warning.into_iter().chain(key_errors).collect()
+}
+
+/// What the status bar shows at start-up: the reason the document did not load cleanly, then the summary of the config problems.
+fn startup_status(load_warning: Option<&str>, problems: &[String]) -> Option<String> {
+    let load = load_warning.map(|w| w.lines().next().unwrap_or_default().to_owned());
+    match (load, problems_summary(problems)) {
+        (Some(load), Some(summary)) => Some(format!("{load} \u{b7} {summary}")),
+        (load, summary) => load.or(summary),
+    }
+}
+
+/// Adds a message to `log`: the same text as the newest entry only renews its time. Keeps at most `cap` entries.
+fn push_message(log: &mut Vec<(String, String)>, time: String, text: &str, cap: usize) {
+    match log.last_mut() {
+        Some(last) if last.1 == text => last.0 = time,
+        _ => log.push((time, text.to_owned())),
+    }
+    if log.len() > cap {
+        log.remove(0);
+    }
+}
+
+/// What the status bar shows of `problems`: the one problem's short form, or their count and where to read them.
+fn problems_summary(problems: &[String]) -> Option<String> {
+    match problems {
+        [] => None,
+        [one] => Some(crate::config::short_problem(one)),
+        many => Some(format!("config: {} problems \u{2014} :messages", many.len())),
+    }
+}
+
 /// How long a message stays in the status bar.
 const MESSAGE_FOR: Duration = Duration::from_secs(6);
 /// Time per frame for searching pages whose text has arrived.
@@ -686,6 +723,8 @@ pub struct App {
     /// What `:info` reads from the file itself, for the document whose bytes come with it: the dates and the signature count.
     pub info_extra: Option<(Arc<Vec<u8>>, crate::info::FileFacts)>,
     pub message: Option<(String, Instant)>,
+    /// Every message of this session with its time, oldest first, for `:messages`.
+    pub message_log: Vec<(String, String)>,
     watcher: Watcher,
 }
 
@@ -853,6 +892,7 @@ impl App {
             return_to: None,
             info_extra: None,
             message: None,
+            message_log: Vec::new(),
             watcher,
             config,
         };
@@ -863,20 +903,34 @@ impl App {
                 app.mode = Mode::Recent(app.recent_state(recent));
             }
         }
-        let problem = match (load_warning, warning) {
-            (Some(load), Some(warning)) => Some(format!("{load} · {warning}")),
-            (load, warning) => load.or(warning),
+        let problems = startup_problems(warning, key_errors);
+        if let Some(load) = &load_warning {
+            app.log_message(load);
         }
-        .or_else(|| key_errors.into_iter().next());
-        if let Some(problem) = problem {
-            app.say(problem);
-        }
+        app.report_problems(load_warning.as_deref(), &problems);
         app
     }
 
     /// Shows a message in the status bar for a while.
     pub fn say(&mut self, text: impl Into<String>) {
-        self.message = Some((text.into(), Instant::now()));
+        let text = text.into();
+        self.log_message(&text);
+        self.message = Some((text, Instant::now()));
+    }
+
+    /// Adds a message to the session log that `:messages` shows, dropping the oldest ones past `MESSAGE_LOG`.
+    fn log_message(&mut self, text: &str) {
+        push_message(&mut self.message_log, chrono::Local::now().format("%H:%M:%S").to_string(), text, MESSAGE_LOG);
+    }
+
+    /// Logs every problem and shows the summary of them in the status bar, after the already logged `load_warning`.
+    fn report_problems(&mut self, load_warning: Option<&str>, problems: &[String]) {
+        for problem in problems {
+            self.log_message(problem);
+        }
+        if let Some(summary) = startup_status(load_warning, problems) {
+            self.message = Some((summary, Instant::now()));
+        }
     }
 
     pub fn message(&self) -> &str {
@@ -1119,8 +1173,8 @@ impl App {
     /// Picks up a changed config file.
     fn reload_config(&mut self, ctx: &egui::Context) {
         let (mut config, warning) = Config::load();
-        if warning.is_some() {
-            self.say(warning.unwrap_or_default());
+        if let Some(warning) = warning {
+            self.report_problems(None, &[warning]);
             return;
         }
         // A theme picked by key survives a reload that doesn't change the theme in the file.
@@ -1150,7 +1204,11 @@ impl App {
             self.reset_rendering();
         }
         self.color = self.color.min(self.config.hotbar.colors.len() - 1);
-        self.say(errors.into_iter().next().unwrap_or_else(|| "config reloaded".to_owned()));
+        if errors.is_empty() {
+            self.say("config reloaded");
+        } else {
+            self.report_problems(None, &errors);
+        }
     }
 
     fn poll_watcher(&mut self, ctx: &egui::Context) {
@@ -1946,5 +2004,70 @@ mod text_order_tests {
         println!("text_order on 5000 pages: {each:?} per call");
         assert_eq!(total, 5000 * 100);
         assert!(each < std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod problem_tests {
+    use super::{problems_summary, push_message, startup_problems, startup_status};
+    use crate::config::Config;
+    use crate::keymap::Keymap;
+
+    #[test]
+    fn the_status_bar_summarises_problems_it_cannot_fit() {
+        assert_eq!(problems_summary(&[]), None);
+        let one = problems_summary(&["config: bad\nline 2".to_owned()]).unwrap();
+        assert!(
+            one.starts_with("config: bad") && one.contains(":messages") && !one.contains('\n') && one.len() < "config: bad\nline 2".len() + 20,
+            "{one}"
+        );
+        assert_eq!(problems_summary(&["config: bad".to_owned()]).as_deref(), Some("config: bad"));
+        let many = problems_summary(&["a".to_owned(), "b".to_owned(), "c".to_owned()]).unwrap();
+        assert!(many.contains('3') && many.contains(":messages"), "{many}");
+    }
+
+    #[test]
+    fn every_key_error_is_kept_not_only_the_first() {
+        let config = Config::load_str("[keys]\nquit = [\"<nokey>\"]\nyank = [\"<alsonot>\"]").unwrap();
+        let (_, errors) = Keymap::new(&config.keys, &Default::default());
+        assert!(errors.len() >= 2, "{errors:?}");
+        let all = startup_problems(Some("warn".to_owned()), errors.clone());
+        assert_eq!(all.len(), errors.len() + 1);
+        assert!(errors.iter().all(|e| all.contains(e)));
+    }
+
+    #[test]
+    fn a_multi_line_config_error_is_logged_whole_and_shown_as_one_line() {
+        let error = Config::load_str("[view\nzoom = ").unwrap_err();
+        assert!(error.trim().lines().count() > 1, "need a multi-line error: {error:?}");
+        let problem = format!("config: {}", error.trim());
+        let logged = startup_problems(Some(problem.clone()), Vec::new());
+        assert_eq!(logged, vec![problem.clone()]);
+        let shown = problems_summary(&logged).unwrap();
+        let first = problem.lines().next().unwrap();
+        assert!(!shown.contains('\n') && shown.starts_with(first) && shown.len() < problem.len(), "{shown:?}");
+    }
+
+    #[test]
+    fn the_load_reason_stays_in_the_status_bar_beside_config_problems() {
+        let problems = vec!["a".to_owned(), "b".to_owned()];
+        let shown = startup_status(Some("cannot open x.pdf\nmore"), &problems).unwrap();
+        assert!(shown.starts_with("cannot open x.pdf") && shown.contains(":messages") && !shown.contains('\n'), "{shown}");
+        assert_eq!(startup_status(Some("load"), &[]).as_deref(), Some("load"));
+        assert_eq!(startup_status(None, &[]), None);
+    }
+
+    #[test]
+    fn repeated_messages_do_not_flood_the_log() {
+        let mut log = Vec::new();
+        for i in 0..50 {
+            push_message(&mut log, i.to_string(), "reading", 3);
+        }
+        assert_eq!(log.len(), 1);
+        for text in ["a", "b", "c"] {
+            push_message(&mut log, "t".to_owned(), text, 3);
+        }
+        assert_eq!(log.len(), 3);
+        assert!(log.iter().all(|(_, t)| t != "reading"));
     }
 }

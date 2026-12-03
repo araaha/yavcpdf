@@ -1784,6 +1784,7 @@ impl App {
             "recent" => self.open_recent(),
             "info" if self.blank => self.say("no document open"),
             "info" => self.open_info(),
+            "messages" => self.open_messages(),
             "bookmark" | "bm" => self.command_bookmark(argument),
             "bookmarks" => self.open_bookmarks(),
             "annotations" => self.open_annotations(),

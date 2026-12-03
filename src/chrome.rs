@@ -561,7 +561,7 @@ impl App {
         painter.rect_stroke(rect, 0.0, egui::Stroke::new(self.config.view.border, theme.ui_accent.egui()), egui::StrokeKind::Inside);
         let clipped = painter.with_clip_rect(rect.shrink(PADDING / 2.0));
         let header = pos2(rect.left() + PADDING, rect.top() + PADDING + layout.row_height / 2.0);
-        text_line(&clipped, &self.config, header, Align2::LEFT_CENTER, "Info", theme.ui_accent.egui());
+        text_line(&clipped, &self.config, header, Align2::LEFT_CENTER, state.title, theme.ui_accent.egui());
         let column = self.info_column(painter, state);
         for i in (layout.first..lines.len()).take(layout.fits) {
             let line = Self::list_row_rect(&layout, i);

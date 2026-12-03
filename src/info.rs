@@ -44,6 +44,8 @@ pub struct Line {
 
 #[derive(Clone, Debug)]
 pub struct InfoState {
+    /// The panel's heading.
+    pub title: &'static str,
     pub rows: Vec<(String, String)>,
     /// The highlighted row, as an index into `rows`.
     pub selected: usize,
@@ -64,7 +66,7 @@ pub struct InfoState {
 impl InfoState {
     pub fn new(rows: Vec<(String, String)>) -> Self {
         let lines = rows.iter().enumerate().map(|(row, (name, value))| Line { row, name: name.clone(), value: value.clone() }).collect();
-        Self { rows, selected: 0, first: 0, pending: Vec::new(), wheel_rest: 0.0, lines, wrap_width: None, fits: 0 }
+        Self { title: "Info", rows, selected: 0, first: 0, pending: Vec::new(), wheel_rest: 0.0, lines, wrap_width: None, fits: 0 }
     }
 
     /// The whole value of the highlighted row, as it was before wrapping.
@@ -291,6 +293,18 @@ fn info_dates(bytes: Arc<Vec<u8>>, password: Option<&str>) -> (Option<String>, O
 }
 
 impl App {
+    /// `:messages`: the session's messages, oldest first, in the panel `:info` uses: the time is the row's name.
+    pub fn open_messages(&mut self) {
+        if self.message_log.is_empty() {
+            self.say("no messages yet");
+            return;
+        }
+        let mut state = InfoState::new(self.message_log.clone());
+        state.title = "Messages";
+        state.selected = state.rows.len().saturating_sub(1);
+        self.mode = Mode::Info(state);
+    }
+
     pub fn open_info(&mut self) {
         let doc = &self.doc;
         let page = self.view.current_page(&doc.layout);

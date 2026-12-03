@@ -108,6 +108,14 @@ itself is not counted. It needs the text of every page, so it waits until
 that has been read, saying `reading the text of the pages…`; <kbd>Esc</kbd> stops
 the wait. Reloading the document drops the highlighted references.
 
+## Messages
+
+`:messages` lists every status message of the session, with its time, in a panel
+that scrolls and wraps like `:info`, so a long message such as a config error can be
+read in full; <kbd>y</kbd> copies the highlighted one. When the config has one problem the status bar shows it on one line: an unknown key, `[keys]` action or value is named on its own, such as `unknown key "view.nice"`, without the list of valid names, and a longer problem points to `:messages`. With several problems it says how many. `:messages` keeps each in full.
+A message
+repeated in a row is listed once. With nothing logged yet it says `no messages yet`.
+
 ## Overview
 
 Shows what a reference points at in a window over the page, so you can read a
