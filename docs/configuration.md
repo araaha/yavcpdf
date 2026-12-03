@@ -31,6 +31,8 @@ jump puts its target, as a percentage of the window height from the bottom (0)
 to the top (100); the default is 50, the middle.
 Destinations at the very top of a page, common in LaTeX/hyperref chapter and section links, show the page top at that height, so at 50 the end of the previous page fills the upper half of the window; set 100 for the old top-of-window behaviour.
 At values near 0 the target sits at the bottom edge, so what follows it is below the window.
+`view.caret` is the look of the visual-mode caret: `"bar"` (default) is a line on the edge of the
+character, `"block"` fills the whole character and `"outline"` draws its box. An unknown value is reported as a config error.
 `view.two_page` (default false) shows pages side by side in pairs, and `view.cover_alone` (default true) keeps
 the first page alone on the right of the spine, as in a printed book; the second applies only in two-page mode.
 A lone cover or a trailing page is fit with the width of a full spread, so it keeps its place beside the spine.
@@ -95,6 +97,11 @@ document's own colours.
 no key by default: bind it under `[keys]`, e.g. `toggle_recolor = ["gR"]`. The
 choice holds across `T` and `:theme` switches and until the next toggle; it is
 not saved in the PDF or the sidecar, and a new session starts from the theme again.
+
+`caret` is the colour of the visual-mode caret and is optional. A colour the theme gives is used as
+written for every `view.caret` type. Without it the caret uses `page_text`, and a block uses `page_text`
+at about 40% opacity so the letter under it stays visible. For a block, a colour with transparency,
+e.g. `caret = "#ebdbb288"`, keeps the letter readable.
 
 ## What is stored where
 

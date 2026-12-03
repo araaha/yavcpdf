@@ -44,8 +44,8 @@ cross page boundaries, and the view scrolls to keep the caret in sight. <kbd>y</
 selection (joined as `view.copy_reflow` says) and leaves; the web search keys search it and stay in
 the mode; <kbd>H</kbd> highlights it in the current hotbar colour and leaves; <kbd>Esc</kbd> or
 <kbd>Ctrl</kbd>+<kbd>C</kbd> leaves and clears the selection. The status bar shows `VISUAL` or
-`VISUAL LINE` and the number of characters selected, and the caret is drawn as a bar, so it does not
-rely on colour alone. The selection follows the PDF's text order, so across columns it goes in that order.
+`VISUAL LINE` and the number of characters selected, and the caret is drawn as a bar by default, so it does not
+rely on colour alone; `view.caret` ([Configuration](configuration.md)) sets its shape and the theme's `caret` colour ([Themes](configuration.md#themes)) its colour. The selection follows the PDF's text order, so across columns it goes in that order.
 
 Two limits: keys are matched one at a time in the mode, so a multi-key binding (such as `yy` for yank)
 has no effect there, and a web search whose keys start with a visual-mode key can't be used in it.

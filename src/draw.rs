@@ -7,7 +7,7 @@ use pdfcraft_render::{RenderRequest, Tile, device_pixels, effective_scale};
 
 use crate::app::{App, FieldSign, FillItem, Mode, PlaceItem, PlaceState, SignPlace, Tool, ZOOM_SETTLE};
 use crate::cache::TileKey;
-use crate::config::Color;
+use crate::config::{CaretType, Color};
 use crate::hint::{HintState, LabelLayout, Metrics, PAD, Purpose, Target, fitted_size, ink_extent, label_chars, label_layout, next_and_later};
 use crate::present::{PREFETCH_AHEAD, PREFETCH_BEHIND};
 use crate::store::{Annotation, MarkKind, NOTE_SIDE, Portal, mark_rect};
@@ -33,6 +33,40 @@ fn clamp_into(area: Rect, bounds: Rect) -> Rect {
     let dx = (bounds.right() - area.right()).min(0.0).max(bounds.left() - area.left());
     let dy = (bounds.bottom() - area.bottom()).min(0.0).max(bounds.top() - area.top());
     area.translate(vec2(dx, dy))
+}
+
+/// The page-space shape of the caret on a glyph.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CaretPoints {
+    Bar([[f32; 2]; 2]),
+    Quad([[f32; 2]; 4]),
+}
+
+/// The caret on a glyph with `quad`. A bar is the edge across the writing direction, after the glyph when `trailing` and before it
+/// otherwise; a block and an outline are the whole quad, whichever side. A quad with no area (which would give the polygon
+/// degenerate vertices) gets the bar, as its edge across the writing direction still has length.
+fn caret_points(quad: [[f32; 2]; 4], kind: CaretType, trailing: bool) -> CaretPoints {
+    let [q0, q1, q2, q3] = quad;
+    let (u, v) = ([q1[0] - q0[0], q1[1] - q0[1]], [q3[0] - q0[0], q3[1] - q0[1]]);
+    let area = (u[0] * v[1] - u[1] * v[0]).abs();
+    match kind {
+        CaretType::Bar => CaretPoints::Bar(if trailing { [q1, q2] } else { [q3, q0] }),
+        _ if area <= 1e-3 => CaretPoints::Bar(if trailing { [q1, q2] } else { [q3, q0] }),
+        CaretType::Block | CaretType::Outline => CaretPoints::Quad(quad),
+    }
+}
+
+fn caret_shape(points: CaretPoints, kind: CaretType, color: Color32, to_screen: impl Fn([f32; 2]) -> Pos2) -> Shape {
+    match points {
+        CaretPoints::Bar([a, b]) => Shape::line_segment([to_screen(a), to_screen(b)], Stroke::new(2.0, color)),
+        CaretPoints::Quad(quad) => {
+            let points = quad.iter().map(|&p| to_screen(p)).collect();
+            match kind {
+                CaretType::Outline => Shape::closed_line(points, Stroke::new(2.0, color)),
+                _ => Shape::convex_polygon(points, color, Stroke::NONE),
+            }
+        }
+    }
 }
 
 fn translucent(color: [u8; 3], alpha: u8) -> Color32 {
@@ -394,11 +428,10 @@ impl App {
             && shown.contains(&page)
             && let Some(g) = self.doc.text.get(page).and_then(Option::as_ref).and_then(|t| t.glyphs.get(glyph))
         {
-            // A bar on the edge of the caret's glyph across the writing direction: after it when the caret is at or past the anchor, else before it.
-            let q = g.quad;
-            let (from, to) = if state.caret >= state.anchor { (q[1], q[2]) } else { (q[3], q[0]) };
+            let kind = self.config.view.caret;
             let t = view.transform(&self.doc.layout, page);
-            painter.line_segment([t.point(from), t.point(to)], egui::Stroke::new(2.0, theme.page_text.egui()));
+            let points = caret_points(g.quad, kind, state.caret >= state.anchor);
+            painter.add(caret_shape(points, kind, theme.caret_color(kind).egui(), |p| t.point(p)));
         }
     }
 
@@ -721,6 +754,34 @@ mod tests {
         assert_eq!(rect, [10.0, 20.0, 50.0, 32.0]);
         let [from, to] = super::caret_segment(rect, 1.0);
         assert_eq!([from, to], [[11.0, 20.0], [11.0, 32.0]]);
+    }
+
+    #[test]
+    fn the_caret_bar_lies_across_the_writing_direction_and_trails_the_glyph() {
+        use super::CaretPoints::Bar;
+        use crate::config::CaretType;
+        let quad = [[0.0, 0.0], [4.0, 0.0], [4.0, 9.0], [0.0, 9.0]];
+        let (Bar([a1, a2]), Bar([b1, b2])) = (super::caret_points(quad, CaretType::Bar, true), super::caret_points(quad, CaretType::Bar, false))
+        else {
+            panic!("a bar is two points");
+        };
+        assert_eq!(a1[0], a2[0]);
+        assert_ne!(a1[1], a2[1]);
+        assert_eq!(b1[0], b2[0]);
+        assert_ne!(b1[1], b2[1]);
+        assert!(a1[0] > b1[0]);
+    }
+
+    #[test]
+    fn a_block_or_outline_on_a_glyph_without_area_falls_back_to_the_bar() {
+        use super::CaretPoints::{Bar, Quad};
+        use crate::config::CaretType;
+        let flat = [[1.0, 0.0], [1.0, 0.0], [1.0, 9.0], [1.0, 9.0]];
+        let solid = [[0.0, 0.0], [4.0, 0.0], [4.0, 9.0], [0.0, 9.0]];
+        for kind in [CaretType::Block, CaretType::Outline] {
+            assert!(matches!(super::caret_points(flat, kind, true), Bar(_)));
+            assert!(matches!(super::caret_points(solid, kind, true), Quad(_)));
+        }
     }
 
     use super::{clamp_into, clear_of, next_on_line};

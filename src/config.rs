@@ -69,6 +69,38 @@ pub struct Theme {
     /// Optional, so a theme written before fields were tinted still loads.
     #[serde(default = "default_field")]
     pub field: Color,
+    /// The visual-mode caret. Optional, so a theme written before it still loads; without it `Theme::caret_color` falls back on `page_text`.
+    #[serde(default)]
+    pub caret: Option<Color>,
+}
+
+/// How much of `page_text` a block caret keeps when the theme gives no `caret`, so the letter under it stays visible.
+const BLOCK_CARET_ALPHA: u8 = 100;
+
+impl Theme {
+    /// The caret's colour for `kind`: the theme's `caret` as given, else `page_text`, partly transparent for a block.
+    pub fn caret_color(&self, kind: CaretType) -> Color {
+        self.caret.unwrap_or_else(|| {
+            let [r, g, b] = self.page_text.rgb();
+            match kind {
+                CaretType::Block => Color([r, g, b, BLOCK_CARET_ALPHA]),
+                CaretType::Bar | CaretType::Outline => self.page_text,
+            }
+        })
+    }
+}
+
+/// How the visual-mode caret is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaretType {
+    /// A line on the edge of the caret's glyph.
+    #[default]
+    Bar,
+    /// The glyph's whole box, filled.
+    Block,
+    /// The glyph's box, outlined.
+    Outline,
 }
 
 fn default_hint_link() -> Color {
@@ -100,6 +132,8 @@ pub struct ViewConfig {
     pub restore_position: bool,
     pub highlight_links: bool,
     pub highlight_fields: bool,
+    /// The visual-mode caret: `bar`, `block` or `outline`.
+    pub caret: CaretType,
     pub fullscreen: bool,
     pub border: f32,
     /// Where a jump puts its target: percent of the window height, 0 at the bottom to 100 at the top.
@@ -487,6 +521,38 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_colour_falls_back_on_the_text_colour_and_a_given_one_is_kept() {
+        let config = Config::load_str("").unwrap();
+        let mut theme = config.active_theme().clone();
+        theme.caret = None;
+        let bar = theme.caret_color(CaretType::Bar);
+        let block = theme.caret_color(CaretType::Block);
+        assert_eq!(bar, theme.page_text);
+        assert_eq!(block.rgb(), theme.page_text.rgb());
+        assert!(block.0[3] < bar.0[3]);
+        theme.caret = Some(Color([1, 2, 3, 4]));
+        for kind in [CaretType::Bar, CaretType::Block, CaretType::Outline] {
+            assert_eq!(theme.caret_color(kind), Color([1, 2, 3, 4]));
+        }
+    }
+
+    #[test]
+    fn the_caret_type_is_read_and_an_unknown_one_is_an_error() {
+        assert_eq!(Config::load_str("").unwrap().view.caret, CaretType::Bar);
+        assert_eq!(Config::load_str("[view]\ncaret = \"block\"").unwrap().view.caret, CaretType::Block);
+        assert!(Config::load_str("[view]\ncaret = \"star\"").is_err());
+    }
+
+    #[test]
+    fn a_theme_caret_colour_keeps_its_alpha_and_can_be_set_on_a_built_in_theme() {
+        let config = Config::load_str("theme = \"dark\"\n[themes.dark]\ncaret = \"#11223344\"").unwrap();
+        let theme = config.active_theme();
+        assert_eq!(theme.caret, Some(Color([0x11, 0x22, 0x33, 0x44])));
+        assert_eq!(theme.caret_color(CaretType::Block), Color([0x11, 0x22, 0x33, 0x44]));
+        assert!(Config::load_str("[themes.dark]\ncaret = \"nope\"").is_err());
+    }
+
+    #[test]
     fn a_theme_without_a_field_colour_gets_the_default() {
         let theme = "background = \"#000000\"\npage = \"#000000\"\npage_text = \"#ffffff\"\nrecolor = false\n\
             ui_background = \"#000000\"\nui_text = \"#ffffff\"\nui_accent = \"#ffffff\"\n\
@@ -496,6 +562,7 @@ mod tests {
         let config = Config::load_str(&format!("theme = \"mine\"\n[themes.mine]\n{theme}")).unwrap();
         let mine = config.active_theme();
         assert_eq!(mine.field.0, [250, 189, 47, 51]);
+        assert_eq!(mine.caret, None);
         assert_eq!(mine.link.0, [0, 0, 255, 85]);
         assert_eq!(mine.hint_link.0, [250, 189, 47, 102]);
         let old = theme.replace("hint_key1_background", "hint_background");
