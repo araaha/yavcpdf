@@ -33,7 +33,7 @@ presentation.
 ## Hints
 
 Hints cover the current page only (the one the status bar shows), the part of
-it showing, however far out you zoom. <kbd>v</kbd> labels every word there. Type a label for the first word, then
+it showing, however far out you zoom. <kbd>f</kbd> labels every word there. Type a label for the first word, then
 one for the last word, or <kbd>Enter</kbd> for just the first. With the
 highlight tool on, the selection is highlighted directly; without it,
 <kbd>y</kbd> copies it.
@@ -137,7 +137,7 @@ statuses are shown in the popup of the note they answer. They are never written 
 sidecar or exported again; the hover popups are not drawn while the draw, erase, note or
 fill tool is in hand.
 
-**Fill & sign.** Pick an item and click where it goes, or press <kbd>v</kbd>
+**Fill & sign.** Pick an item and click where it goes, or press <kbd>f</kbd>
 and pick a word to put it just after that word. The first signature asks you to
 draw one on a pad and is kept for every document in
 `signature.json` in the data folder (see the

@@ -37,7 +37,7 @@ A lone cover or a trailing page is fit with the width of a full spread, so it ke
 
 ## Searching the web
 
-Select text (for example with <kbd>v</kbd>) and press <kbd>s</kbd> <kbd>s</kbd> to
+Select text (for example with <kbd>f</kbd>) and press <kbd>s</kbd> <kbd>s</kbd> to
 search it on Google Scholar. The text is read as for copying, with its lines joined, and
 opens in your browser. A count is ignored, and the selection is kept so that
 you can search it elsewhere too. The sites are under `[web_search]`:

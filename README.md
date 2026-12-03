@@ -307,7 +307,7 @@ where a window goes, so `+X+Y` may be ignored.
 | <kbd>/</kbd> / <kbd>?</kbd>, <kbd>n</kbd> / <kbd>N</kbd> | Search forward / backward, next / previous match |
 | <kbd>Tab</kbd> | Table of contents |
 | <kbd>g</kbd> <kbd>d</kbd> / <kbd>g</kbd> <kbd>o</kbd> | Smart jump / overview, by hint |
-| <kbd>F</kbd> / <kbd>v</kbd> / <kbd>i</kbd> | Follow a link / select text / fill in a form field, by hint |
+| <kbd>F</kbd> / <kbd>f</kbd> / <kbd>i</kbd> | Follow a link / select text / fill in a form field, by hint |
 | <kbd>Alt</kbd>+<kbd>O</kbd> / <kbd>Alt</kbd>+<kbd>I</kbd> | Jump back / forward |
 | <kbd>t</kbd> <kbd>h</kbd> / <kbd>t</kbd> <kbd>n</kbd> / <kbd>t</kbd> <kbd>f</kbd> | Highlight, sticky note, fill & sign tool |
 | <kbd>u</kbd> / <kbd>U</kbd> | Undo / redo |
