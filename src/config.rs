@@ -187,6 +187,8 @@ pub struct Config {
     pub theme: String,
     pub font: String,
     pub font_size: f32,
+    /// How many steps each of the undo and redo stacks keeps between sessions.
+    pub undo_history: usize,
     pub view: ViewConfig,
     pub statusbar: StatusConfig,
     pub hints: HintConfig,

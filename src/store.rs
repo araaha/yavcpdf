@@ -1,10 +1,11 @@
-//! What is kept per document, outside the PDF: position, marks, bookmarks, jump history, portals and annotations.
+//! What is kept per document, outside the PDF: position, marks, bookmarks, jump history, portals, annotations and undo history.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::app::Edit;
 use crate::config::user_dir;
 use crate::form::{FormValue, Hidden};
 use crate::view::{Anchor, normalize_rotation};
@@ -267,6 +268,12 @@ pub struct Sidecar {
     /// document are here.
     pub hidden: Hidden,
     pub next_id: u64,
+    /// The undo and redo stacks, oldest first. A history that can't be read is dropped, so it
+    /// never costs the annotations it would undo.
+    #[serde(deserialize_with = "lenient_edits")]
+    pub undo: Vec<Edit>,
+    #[serde(deserialize_with = "lenient_edits")]
+    pub redo: Vec<Edit>,
 }
 
 impl Sidecar {
@@ -274,6 +281,18 @@ impl Sidecar {
         self.next_id += 1;
         self.next_id
     }
+}
+
+/// A damaged file is still an error, set aside with the rest of the sidecar; only steps of an
+/// unknown shape are dropped.
+fn lenient_edits<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Edit>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// The newest `max` steps of an undo or redo stack.
+pub fn capped_edits(edits: &[Edit], max: usize) -> Vec<Edit> {
+    edits[edits.len().saturating_sub(max)..].to_vec()
 }
 
 /// How many places the jump history keeps.
@@ -1393,6 +1412,42 @@ c   d  "
         let (back, warning) = store.load(Some(Path::new("/a.pdf")));
         assert!(warning.is_none());
         assert_eq!(back.form, side.form);
+    }
+
+    #[test]
+    fn the_undo_history_survives_save_and_load() {
+        let dir = Scratch::new("vundo");
+        let store = Store::new(dir.0.clone(), "k".to_owned());
+        let note = Annotation::Note { id: 1, page: 0, at: [1.0, 2.0], color: [0; 3], text: "n".to_owned() };
+        let form = crate::form::FormChange { name: "a".into(), before: None, after: Some(FormValue::Check(true)) };
+        let mut side = Sidecar { path: "/a.pdf".into(), annotations: vec![note.clone()], ..Default::default() };
+        side.undo = vec![Edit::Added(vec![note.clone()]), Edit::Group(vec![Edit::Form(vec![form]), Edit::Removed(vec![note])])];
+        side.redo = vec![Edit::Hidden(vec![crate::form::HideChange { name: "b".into(), widget: 1, before: None, after: Some(true) }])];
+        store.save(&side).unwrap();
+        let (back, warning) = store.load(Some(Path::new("/a.pdf")));
+        assert!(warning.is_none());
+        assert_eq!((back.undo, back.redo), (side.undo, side.redo));
+    }
+
+    #[test]
+    fn a_capped_undo_history_keeps_the_newest_steps() {
+        let note = |id| Edit::Added(vec![Annotation::Note { id, page: 0, at: [0.0; 2], color: [0; 3], text: String::new() }]);
+        let edits: Vec<Edit> = (1..=5).map(note).collect();
+        assert_eq!(capped_edits(&edits, 2), edits[3..], "the oldest go first");
+        assert_eq!(capped_edits(&edits, 9), edits);
+        assert!(capped_edits(&edits, 0).is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_undo_history_is_dropped_and_the_annotations_kept() {
+        let dir = Scratch::new("vundobad");
+        let store = Store::new(dir.0.clone(), "k".to_owned());
+        let text = r#"{"path":"/a.pdf","annotations":[{"kind":"note","id":1,"page":0,"at":[1,2],"color":[0,0,0],"text":"n"}],"undo":[{"future":1}]}"#;
+        std::fs::write(dir.0.join("k.json"), text).unwrap();
+        let (side, warning) = store.load(Some(Path::new("/a.pdf")));
+        assert!(warning.is_none());
+        assert!(side.undo.is_empty());
+        assert_eq!(side.annotations.len(), 1);
     }
 
     #[test]

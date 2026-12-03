@@ -846,7 +846,7 @@ impl FormState {
 }
 
 /// A change to one field's stored value, for undo.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FormChange {
     pub name: String,
     pub before: Option<FormValue>,
@@ -854,7 +854,7 @@ pub struct FormChange {
 }
 
 /// A change to whether one widget shows, for undo: `None` is as the document has it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HideChange {
     pub name: String,
     pub widget: usize,

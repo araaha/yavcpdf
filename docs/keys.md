@@ -44,7 +44,7 @@ choose a colour instead, so counts such as `42G` don't work then.
 | <kbd>a</kbd> <kbd>n</kbd> / <kbd>T</kbd> / <kbd>D</kbd> / <kbd>C</kbd> / <kbd>X</kbd> / <kbd>O</kbd> / <kbd>L</kbd> / <kbd>S</kbd> | Place a sticky note, text, date, check, cross, dot, line or signature by grid hint |
 | <kbd>1</kbd>-<kbd>5</kbd>, <kbd>[</kbd> <kbd>]</kbd> | With a tool: colour, thinner, thicker (fill & sign: smaller, larger) |
 | <kbd>d</kbd> <kbd>h</kbd> | Delete an annotation by hint |
-| <kbd>u</kbd> / <kbd>U</kbd> | Undo / redo |
+| <kbd>u</kbd> / <kbd>U</kbd> | Undo / redo; the last 100 steps of each are kept per document between sessions (`undo_history`) |
 | <kbd>T</kbd> | Next theme |
 | <kbd>g</kbd> <kbd>l</kbd> / <kbd>g</kbd> <kbd>i</kbd> / <kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Alt</kbd>+<kbd>F</kbd> | Tint on links / form fields / status line / fullscreen |
 | <kbd>></kbd> / <kbd><</kbd> | Turn the pages a quarter turn clockwise / counter-clockwise (a count turns more); [kept for the document](configuration.md#what-is-stored-where) |
@@ -90,7 +90,7 @@ Some actions have more default keys than shown, such as the arrow keys,
 | `:export [FILE]`, `:export! [FILE]` | Write a copy with the annotations and the filled-in form; `!` replaces an existing file |
 | `:protect [FILE]`, `:protect! [FILE]` | Write a copy with a password; `!` replaces an existing file |
 | `:unprotect [FILE]`, `:unprotect! [FILE]` | Write a copy without its password; `!` replaces an existing file |
-| `:clearform` | Forget everything filled into the form (undoable) |
+| `:clearform` | Clear everything filled into the form (undoable) |
 
 `:` also opens a menu of the commands and of nearly every action, each with its
 keys on the right.

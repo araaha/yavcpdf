@@ -457,8 +457,9 @@ pub enum Landing {
     Overview,
 }
 
-/// One undoable change to the annotations.
-#[derive(Clone, Debug)]
+/// One undoable change to the annotations. The undo and redo stacks are kept in the sidecar.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Edit {
     Added(Vec<Annotation>),
     Removed(Vec<Annotation>),
@@ -752,7 +753,7 @@ impl App {
         start_page: Option<usize>,
         warning: Option<String>,
     ) -> Self {
-        let Opened { mut doc, store, side, load_warning, locked, blank } = opened;
+        let Opened { mut doc, store, mut side, load_warning, locked, blank } = opened;
         doc.layout.set_rotation(side.rotation.into());
         doc.layout.set_two_page(side.two_page.unwrap_or(config.view.two_page), side.cover_alone.unwrap_or(config.view.cover_alone));
         if locked.is_none()
@@ -767,6 +768,7 @@ impl App {
         crate::chrome::apply_font_bytes(&cc.egui_ctx, font);
         let now = Instant::now();
         let (jumps, jump_index) = store::restored_jumps(&side.jumps, side.jump_index, doc.layout.len());
+        let (undo, redo) = (std::mem::take(&mut side.undo), std::mem::take(&mut side.redo));
         let mut app = Self {
             statusbar_visible: config.statusbar.visible,
             stroke_width: config.hotbar.stroke_width,
@@ -817,8 +819,8 @@ impl App {
             chooser: None,
             overview: None,
             hint_references: Vec::new(),
-            undo: Vec::new(),
-            redo: Vec::new(),
+            undo,
+            redo,
             form: FormState::fresh(),
             jumps,
             jump_index,
@@ -873,7 +875,7 @@ impl App {
         self.last_save = Instant::now();
     }
 
-    /// The sidecar as it is now: the saved one with the current place, zoom and jump history.
+    /// The sidecar as it is now: the saved one with the current place, zoom, jump and undo history.
     pub fn live_side(&self) -> Sidecar {
         let mut side = self.side.clone();
         let (anchor, zoom) = match &self.presentation {
@@ -884,6 +886,8 @@ impl App {
         side.zoom = Some(zoom);
         side.rotation = self.doc.layout.rotation;
         (side.jumps, side.jump_index) = store::capped_jumps(&self.jumps, self.jump_index);
+        side.undo = store::capped_edits(&self.undo, self.config.undo_history);
+        side.redo = store::capped_edits(&self.redo, self.config.undo_history);
         side
     }
 
@@ -1031,8 +1035,8 @@ impl App {
             self.side = side;
             self.search = None;
             (self.jumps, self.jump_index) = store::restored_jumps(&self.side.jumps, self.side.jump_index, doc.layout.len());
-            self.undo.clear();
-            self.redo.clear();
+            self.undo = std::mem::take(&mut self.side.undo);
+            self.redo = std::mem::take(&mut self.side.redo);
             self.started = false;
             self.fit = Some(Fit::Width);
             // A document with no saved place starts at the top, not where the last one was.

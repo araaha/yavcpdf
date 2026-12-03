@@ -23,6 +23,9 @@ quit = ["q"]              # ZQ, ZZ and Ctrl-W no longer quit
 ```
 
 `view.border` sets the width of every interface outline, 0 to 8.
+`undo_history` (default 100) is how many undo steps, and as many redo steps, are kept for each
+document between sessions; the oldest go first. Undo within a session has no limit. With 0 the
+history is forgotten when the document is closed.
 `view.jump_position` is where a
 jump puts its target, as a percentage of the window height from the bottom (0)
 to the top (100); the default is 50, the middle.
@@ -87,7 +90,7 @@ not saved in the PDF or the sidecar, and a new session starts from the theme aga
 
 ## What is stored where
 
-Position, marks, bookmarks, the jump history, the rotation, the two-page layout and cover setting, portals, annotations and the values filled into a form are kept in
+Position, marks, bookmarks, the jump history, the rotation, the two-page layout and cover setting, portals, annotations, the values filled into a form and the undo and redo history are kept in
 `{hash}.json` in the data folder (`~/.local/share/yavcpdf/` on Linux, other
 systems: see the [Settings folders table](../README.md#installation) under Installation).
 The PDF itself is never changed, so other viewers don't show them. A file keeps

@@ -121,7 +121,8 @@ colour, the kind and the text: a highlight's text with its lines joined and
 its hyphenation undone, as copying does, a note's text, or the text of fill & sign text and dates;
 ink and other marks show just the kind. <kbd>/</kbd> filters by that text. Enter, <kbd>l</kbd> or a
 click jumps there, at `view.jump_position`, through the jump history. <kbd>d</kbd> or <kbd>Delete</kbd>
-deletes the highlighted one, as one step that <kbd>u</kbd> takes back.
+deletes the highlighted one, as one step that <kbd>u</kbd> takes back. Undo and redo carry on
+after the document is reopened: the last `undo_history` steps (100 by default) are kept with it.
 
 **Sticky notes.** With <kbd>t</kbd> <kbd>n</kbd>, click a place and type the
 note in the bar. Its text shows when the pointer is on it, and all of them show
@@ -209,12 +210,14 @@ one with no tool in hand, and then:
 Fields that calculate their value from others with Acrobat's built-in
 calculations (sum, product, average, minimum, maximum) update when those fields
 change. A calculation written as a script does not. Undo (<kbd>u</kbd>) and redo
-(<kbd>U</kbd>) go through the changes you made, and `:clearform` forgets all of
-them at once, putting back the fields a button showed or hid.
+(<kbd>U</kbd>) go through the changes you made, and `:clearform` clears the form
+in one step that undo takes back, putting back the fields a button showed or hid.
 
 What you fill in is kept beside the PDF, like annotations, and the PDF is never
 changed. What you fill in can be personal, so that file is readable only by you
-(mode 0600). The pages are drawn from a copy filled in memory, which is why a
+(mode 0600). The undo history is kept in it too, so a value you cleared or
+changed stays there until newer steps push it out; set `undo_history = 0` to
+keep no history between sessions. The pages are drawn from a copy filled in memory, which is why a
 page may take a moment to refresh after a change.
 
 > [!NOTE]
