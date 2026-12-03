@@ -698,11 +698,11 @@ impl App {
 
     fn hotbar_items(&self) -> Vec<Item> {
         let mut items = vec![
-            Item::Tool(Tool::Highlight, "highlight"),
-            Item::Tool(Tool::Draw, "draw"),
-            Item::Tool(Tool::Erase, "erase"),
-            Item::Tool(Tool::Note, "note"),
-            Item::Tool(Tool::Fill, "fill & sign"),
+            Item::Tool(Tool::Highlight, "Highlight"),
+            Item::Tool(Tool::Draw, "Draw"),
+            Item::Tool(Tool::Erase, "Erase"),
+            Item::Tool(Tool::Note, "Note"),
+            Item::Tool(Tool::Fill, "Fill & Sign"),
         ];
         // What fill & sign writes has no colour, so its choices take the colours' place.
         if self.tool == Some(Tool::Fill) {
@@ -717,12 +717,15 @@ impl App {
     fn item_label(&self, item: Item) -> String {
         match item {
             Item::Tool(_, label) => label.to_owned(),
-            Item::Fill(fill) => fill.label().to_owned(),
+            Item::Fill(fill) => {
+                let label = fill.label();
+                label[..1].to_uppercase() + &label[1..]
+            }
             Item::Color(i) => (i + 1).to_string(),
             Item::Thinner => "-".to_owned(),
             Item::Thicker => "+".to_owned(),
-            Item::Undo => "undo".to_owned(),
-            Item::Redo => "redo".to_owned(),
+            Item::Undo => "Undo".to_owned(),
+            Item::Redo => "Redo".to_owned(),
         }
     }
 
