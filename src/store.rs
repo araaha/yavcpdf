@@ -21,6 +21,17 @@ pub struct Portal {
 /// Side of a sticky note's icon, in page points.
 pub const NOTE_SIDE: f32 = 20.0;
 
+/// How far the exported note icon's ink lies in from the left, top, right and bottom of its `NOTE_SIDE` box, in page
+/// points: PdfCraft's icon is not drawn to the box's edges. The icon is drawn on screen with the same insets, so what
+/// is seen is what the export writes, and the clamp keeps that ink, not the box, on the page.
+pub const NOTE_INK: [f32; 4] = [1.1, 1.1, 1.1, 1.6];
+
+/// The box a note's icon shows, in page points, for a note whose `NOTE_SIDE` box has its top left at `corner`.
+pub fn note_ink(corner: [f32; 2]) -> [f32; 4] {
+    let [l, t, r, b] = NOTE_INK;
+    [corner[0] + l, corner[1] + t, corner[0] + NOTE_SIDE - r, corner[1] + NOTE_SIDE - b]
+}
+
 /// Pen strokes.
 pub type Strokes = Vec<Vec<[f32; 2]>>;
 
@@ -34,10 +45,131 @@ pub enum MarkKind {
     Line,
 }
 
+/// How wide `text` is when written at `size`, never less than it really is in the interface font or
+/// the Helvetica the export uses: a rough bound by the width of each letter's kind. The clamp uses `fitted_width`;
+/// this is for picking (the bounds) and, with the Helvetica width, for the exported box, so see `wide_text_width`.
+pub fn text_width(text: &str, size: f32) -> f32 {
+    let em: f32 = text
+        .chars()
+        .map(|c| match c {
+            'i' | 'j' | 'l' | 't' | 'f' | 'I' | 'r' | ' ' | '.' | ',' | ':' | ';' | '!' | '|' | '\'' | '"' | '(' | ')' | '-' => 0.4,
+            'm' | 'w' | 'M' | 'W' | '@' | '%' => 1.0,
+            c if c.is_uppercase() => 0.8,
+            _ => 0.65,
+        })
+        .sum();
+    (em + 0.3) * size
+}
+
+/// The wider of `text_width` and the Helvetica width the export writes, which the heuristic misses for some
+/// characters (such as monospace or WinAnsi ones like an em dash).
+pub fn wide_text_width(text: &str, size: f32) -> f32 {
+    let helvetica = pdfcraft_annot::appearance::text_width(text, f64::from(size)) as f32;
+    text_width(text, size).max(helvetica)
+}
+
+/// How wide text must be taken to be to keep it on the page: the wider of `screen`, its measured width
+/// in the interface font at `size`, and its width in the Helvetica the export writes (PdfCraft's metrics).
+pub fn fitted_width(text: &str, size: f32, screen: f32) -> f32 {
+    let helvetica = pdfcraft_annot::appearance::text_width(text, f64::from(size)) as f32;
+    helvetica.max(screen)
+}
+
+/// Where text of `lines` lines, each `size * 1.2` tall, put with its top left at `at`, starts on a page of `page` size: its
+/// start is moved left only so a box `4 * size` wide fits (`text_layout` moves it further for the text's width), and one that would end below the page is moved up, pinned to the top if
+/// it is taller than the page.
+pub fn text_origin(at: [f32; 2], lines: usize, size: f32, page: [f32; 2]) -> [f32; 2] {
+    crate::hint::keep_inside(at, [0.0, 0.0, size * 4.0, text_height(lines, size)], page)
+}
+
+/// How tall `lines` lines of text of `size` are, as the export lays them out.
+pub fn text_height(lines: usize, size: f32) -> f32 {
+    lines.max(1) as f32 * size * 1.2
+}
+
+/// How much wider than its box a line may measure and still be taken to fit: rounding in `page - x` must not break a line
+/// that was clamped to the edge for exactly its width.
+const FIT_SLACK: f32 = 1e-3;
+
+/// Where `text` put with its top left at `at` starts on a page of `page` size, and the lines it is in. It grows right from
+/// the start; once it would pass the page's right edge it moves left to stay on the page; only when a line is as wide as the
+/// whole page does it start at the left edge and wrap, at the page's width. See `text_origin` for the rest of the clamp.
+pub fn text_layout(at: [f32; 2], text: &str, size: f32, page: [f32; 2], measure: impl Fn(&str) -> f32) -> ([f32; 2], Vec<String>) {
+    let lines = wrap_lines(text, page[0], &measure);
+    let paragraphs = text.replace("\r\n", "\n").split(['\n', '\r']).count();
+    let widest = lines.iter().map(|l| measure(l)).fold(0.0, f32::max);
+    let start = text_origin(at, 1, size, page)[0];
+    let x = if lines.len() > paragraphs { 0.0 } else { start.min(page[0] - widest).max(0.0) };
+    (text_origin([x, at[1]], lines.len(), size, page), lines)
+}
+
+/// `text` broken into lines no wider than `width` as `measure` says (the width of a piece of text in page points): at
+/// spaces, a word wider than a line by characters, and at a newline in the text. Every line holds at least one character,
+/// so a `width` too narrow for a letter still ends. Pieces are measured whole, so what `measure` knows of the neighbours
+/// (kerning) counts. Joining the lines with spaces gives the words of `text` back, except where a word was broken.
+pub fn wrap_lines(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.replace("\r\n", "\n").split(['\n', '\r']) {
+        let mut line = String::new();
+        for word in paragraph.split(' ') {
+            let joined = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+            if measure(&joined) <= width + FIT_SLACK {
+                line = joined;
+                continue;
+            }
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            for c in word.chars() {
+                let grown = format!("{line}{c}");
+                if !line.is_empty() && measure(&grown) > width + FIT_SLACK {
+                    lines.push(std::mem::replace(&mut line, c.to_string()));
+                } else {
+                    line = grown;
+                }
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// The lines a text annotation shows: the ones it was wrapped into, or for one saved before text wrapped, the text.
+pub fn text_lines<'a>(text: &'a str, lines: &'a [String]) -> Vec<&'a str> {
+    if lines.is_empty() { vec![text] } else { lines.iter().map(String::as_str).collect() }
+}
+
+/// The widest of `lines`, as the export measures them.
+pub fn widest(lines: &[&str], size: f32) -> f32 {
+    lines.iter().map(|l| wide_text_width(l, size)).fold(0.0, f32::max)
+}
+
 /// The box of a mark `size` points tall, centred on `at`. A line is long and thin.
 pub fn mark_rect(mark: MarkKind, at: [f32; 2], size: f32) -> [f32; 4] {
     let (w, h) = if mark == MarkKind::Line { (size * 3.0, size / 3.0) } else { (size, size) };
     [at[0] - w / 2.0, at[1] - h / 2.0, at[0] + w / 2.0, at[1] + h / 2.0]
+}
+
+/// How thick the pen of a mark `size` points tall is, as the export draws it (with round ends and joins, which the screen
+/// draws the same way).
+pub fn mark_pen(mark: MarkKind, size: f32) -> f32 {
+    let [l, t, r, b] = mark_rect(mark, [0.0, 0.0], size);
+    let (w, h) = (r - l, b - t);
+    if mark == MarkKind::Line { h.clamp(0.5, 2.0) } else { w.min(h) * 0.12 }
+}
+
+/// The box a mark shows, relative to the point it is centred on: where its strokes and their pen reach, which is inside
+/// `mark_rect` for a check, a cross and a dot, as PdfCraft draws them in part of it, and beyond it for the ends of a line.
+pub fn mark_ink(mark: MarkKind, size: f32) -> [f32; 4] {
+    let [l, t, r, b] = mark_rect(mark, [0.0, 0.0], size);
+    let (w, h) = (r - l, b - t);
+    let pen = mark_pen(mark, size) / 2.0;
+    match mark {
+        MarkKind::Check => [l + w * 0.15 - pen, t + h * 0.15 - pen, l + w * 0.88 + pen, t + h * 0.8 + pen],
+        MarkKind::Cross => [l + w * 0.18 - pen, t + h * 0.18 - pen, r - w * 0.18 + pen, b - h * 0.18 + pen],
+        MarkKind::Dot => [l + w * 0.2, t + h * 0.2, r - w * 0.2, b - h * 0.2],
+        MarkKind::Line => [l - pen, -pen, r + pen, pen],
+    }
 }
 
 /// A mark made on a page, in page points. What fill & sign adds has no colour of its own: it is
@@ -67,13 +199,17 @@ pub enum Annotation {
         color: [u8; 3],
         text: String,
     },
-    /// Text typed onto the page, `at` being its top-left corner.
+    /// Text typed onto the page, `at` being its top-left corner. `lines` is the text broken where it wrapped at the
+    /// page's right edge when it was put there, so the screen and the export break it alike; empty in a sidecar saved
+    /// before text wrapped, which shows the text as one line.
     Text {
         id: u64,
         page: usize,
         at: [f32; 2],
         size: f32,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<String>,
     },
     /// A mark centred on `at`.
     Mark {
@@ -121,8 +257,12 @@ impl Annotation {
             Self::Highlight { rects, .. } => rects.iter().copied().fold(start, crate::hint::union),
             Self::Stroke { points, .. } => points.iter().map(|p| [p[0], p[1], p[0], p[1]]).fold(start, crate::hint::union),
             Self::Note { at, .. } => [at[0], at[1], at[0] + NOTE_SIDE, at[1] + NOTE_SIDE],
-            // Near enough for picking it: what it is drawn with is up to the interface font.
-            Self::Text { at, size, text, .. } => [at[0], at[1], at[0] + text.chars().count() as f32 * size * 0.55, at[1] + size * 1.2],
+            // Near enough for picking it: the lines are those stored, and the interface font, which the screen breaks them for and
+            // which `bounds` cannot see, may give more of them and move the text up.
+            Self::Text { at, size, text, lines, .. } => {
+                let shown = text_lines(text, lines);
+                [at[0], at[1], at[0] + widest(&shown, *size), at[1] + text_height(shown.len(), *size)]
+            }
             Self::Mark { at, size, mark, .. } => mark_rect(*mark, *at, *size),
             Self::Signature { strokes, .. } => strokes.iter().flatten().map(|p| [p[0], p[1], p[0], p[1]]).fold(start, crate::hint::union),
         }
@@ -667,6 +807,119 @@ fn pushed(mut list: Vec<PathBuf>, path: &Path) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
+    fn helvetica(text: &str) -> f32 {
+        fitted_width(text, 12.0, 0.0)
+    }
+
+    #[test]
+    fn wrapped_lines_fit_and_hold_the_words_of_the_text() {
+        let text = "The quick brown fox jumps over the lazy dog";
+        for width in [30.0, 60.0, 100.0, 200.0] {
+            let lines = wrap_lines(text, width, helvetica);
+            for line in &lines {
+                assert!(helvetica(line) <= width, "{line:?} at {width}");
+            }
+            // Words are whole unless one is wider than a line.
+            if width >= 60.0 {
+                assert_eq!(lines.join(" "), text, "at {width}");
+            }
+        }
+        // Wide enough, it stays one line; narrower, it wraps.
+        assert_eq!(wrap_lines(text, helvetica(text), helvetica).len(), 1);
+        assert!(wrap_lines(text, helvetica(text) - 1.0, helvetica).len() > 1);
+    }
+
+    #[test]
+    fn a_word_wider_than_a_line_is_broken_by_characters_and_a_narrow_width_still_ends() {
+        let lines = wrap_lines("abcdefghijklmnopqrstuvwxyz", 40.0, helvetica);
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| helvetica(l) <= 40.0));
+        assert_eq!(lines.concat(), "abcdefghijklmnopqrstuvwxyz");
+        assert_eq!(wrap_lines("abc", 0.0, helvetica).concat(), "abc");
+        assert_eq!(wrap_lines("one\ntwo", 1000.0, helvetica), ["one", "two"]);
+    }
+
+    #[test]
+    fn text_grows_right_then_shifts_left_and_wraps_only_when_wider_than_the_page() {
+        let (page, size) = ([200.0, 300.0], 12.0);
+        let layout = |at: [f32; 2], text: &str| text_layout(at, text, size, page, helvetica);
+        // Room to grow: it stays put on one line.
+        assert_eq!(layout([20.0, 50.0], "Hi"), ([20.0, 50.0], vec!["Hi".to_owned()]));
+        // Past the right edge but narrower than the page: one line, moved left by just enough.
+        let text = "Hello world, and more";
+        let width = helvetica(text);
+        assert!(width < page[0] && 150.0 + width > page[0]);
+        let (at, lines) = layout([150.0, 50.0], text);
+        assert_eq!(lines.len(), 1);
+        assert!(at[0] < 150.0 && (at[0] + width - page[0]).abs() < 0.01);
+        // Wider than the page: it starts at the left edge and every line fits the page.
+        let long = "Hello world, and more and more and more and more words";
+        let (at, lines) = layout([150.0, 50.0], long);
+        assert!(lines.len() > 1 && at[0] == 0.0);
+        assert!(lines.iter().all(|l| helvetica(l) <= page[0] + 0.01));
+        // Near the edge the start still leaves room for a box four sizes wide.
+        assert!(layout([199.0, 50.0], "").0[0] + size * 4.0 <= page[0]);
+        // Lines that would pass the bottom move up; too many are pinned to the top.
+        assert!(text_origin([10.0, 290.0], 3, size, page)[1] + text_height(3, size) <= page[1] + 0.001);
+        assert_eq!(text_origin([10.0, 290.0], 100, size, page)[1], 0.0);
+        assert_eq!(layout([0.0, 290.0], &"word ".repeat(200)).0[1], 0.0);
+    }
+
+    #[test]
+    fn a_text_clamped_to_the_right_edge_stays_one_line() {
+        let (page, size) = ([200.0, 300.0], 12.0);
+        for text in ["2026-12-03", "03/12/2026", "Hello there"] {
+            let width = helvetica(text);
+            // Wrapped at the width it was clamped to, which rounding may leave a hair short of `width`.
+            let mut short = width;
+            for _ in 0..8 {
+                short = short.next_down();
+            }
+            assert_eq!(wrap_lines(text, short, helvetica).len(), 1, "{text}");
+            let (at, lines) = text_layout([page[0] - 1.0, 50.0], text, size, page, helvetica);
+            assert_eq!(lines, [text], "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_saved_before_wrapping_loads_as_one_line_and_its_bounds_cover_all_lines() {
+        let old = r#"{"kind":"text","id":1,"page":0,"at":[1.0,2.0],"size":12.0,"text":"hi"}"#;
+        let Ok(Annotation::Text { text, lines, .. }) = serde_json::from_str::<Annotation>(old) else { panic!("not a text") };
+        assert!(lines.is_empty());
+        assert_eq!(text_lines(&text, &lines), ["hi"]);
+        let one = Annotation::Text { id: 1, page: 0, at: [0.0, 0.0], size: 12.0, text: "a b".to_owned(), lines: vec![] };
+        let two =
+            Annotation::Text { id: 1, page: 0, at: [0.0, 0.0], size: 12.0, text: "a b".to_owned(), lines: vec!["a".to_owned(), "b".to_owned()] };
+        assert!(two.bounds()[3] > one.bounds()[3]);
+        assert!(two.bounds()[2] < one.bounds()[2]);
+    }
+
+    #[test]
+    fn a_marks_ink_reaches_its_clamp_box_and_lies_around_its_centre() {
+        for mark in [MarkKind::Check, MarkKind::Cross, MarkKind::Dot, MarkKind::Line] {
+            let ink = mark_ink(mark, 20.0);
+            assert!(ink[0] < 0.0 && ink[2] > 0.0 && ink[1] < 0.0 && ink[3] > 0.0, "{mark:?}");
+            let page = [100.0, 100.0];
+            let at = crate::hint::keep_inside([500.0, 500.0], ink, page);
+            assert!((at[0] + ink[2] - page[0]).abs() < 0.001 && (at[1] + ink[3] - page[1]).abs() < 0.001, "{mark:?}");
+        }
+        // The dot's circle is smaller than its box, so it may sit closer to the edge than its box.
+        assert!(mark_ink(MarkKind::Dot, 20.0)[2] < mark_rect(MarkKind::Dot, [0.0, 0.0], 20.0)[2]);
+    }
+
+    #[test]
+    fn a_note_icon_shows_inside_its_box_and_a_clamped_note_reaches_the_page_edge() {
+        let ink = note_ink([0.0, 0.0]);
+        assert!(ink[0] >= 0.0 && ink[1] >= 0.0 && ink[2] <= NOTE_SIDE && ink[3] <= NOTE_SIDE);
+        // Clamped by the ink, a note pushed right and down shows right up to the edges.
+        let page = [100.0, 100.0];
+        let half = NOTE_SIDE / 2.0;
+        let extent = [ink[0] - half, ink[1] - half, ink[2] - half, ink[3] - half];
+        let at = crate::hint::keep_inside([500.0, 500.0], extent, page);
+        let shown = note_ink([at[0] - half, at[1] - half]);
+        assert!((shown[2] - page[0]).abs() < 0.001 && (shown[3] - page[1]).abs() < 0.001);
+    }
+
     /// A scratch directory removed at the end of the test.
     struct Scratch(PathBuf);
 
@@ -1099,7 +1352,7 @@ mod tests {
     fn every_kind_of_annotation_round_trips() {
         let all = [
             Annotation::Note { id: 1, page: 0, at: [1.0, 2.0], color: [1, 2, 3], text: "n".to_owned() },
-            Annotation::Text { id: 2, page: 0, at: [1.0, 2.0], size: 12.0, text: "t".to_owned() },
+            Annotation::Text { id: 2, page: 0, at: [1.0, 2.0], size: 12.0, text: "t".to_owned(), lines: vec![] },
             Annotation::Mark { id: 3, page: 0, at: [1.0, 2.0], size: 12.0, mark: MarkKind::Dot },
             Annotation::Signature { id: 4, page: 0, strokes: vec![vec![[1.0, 2.0]]], width: 1.0 },
         ];

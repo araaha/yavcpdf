@@ -5,7 +5,7 @@ use egui::epaint::{TextShape, Vertex};
 use egui::{Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, ViewportBuilder, ViewportId, pos2, vec2};
 use pdfcraft_render::{RenderRequest, Tile, device_pixels, effective_scale};
 
-use crate::app::{App, FieldSign, FillItem, Mode, PlaceItem, PlaceState, SignPlace, Tool, ZOOM_SETTLE};
+use crate::app::{App, Bar, BarKind, Entry, EntryKind, FieldSign, FillItem, Mode, PlaceItem, PlaceState, SignPlace, Tool, ZOOM_SETTLE};
 use crate::cache::TileKey;
 use crate::config::{CaretType, Color};
 use crate::hint::{HintState, LabelLayout, Metrics, PAD, Purpose, Target, fitted_size, ink_extent, label_chars, label_layout, next_and_later};
@@ -22,10 +22,63 @@ const BACKDROP_SIDE: f32 = 2048.0;
 /// How wide a note's text may get on screen.
 const NOTE_WIDTH: f32 = 280.0;
 
-/// Text in the document scales with it, and a font is rasterised anew at each size: whole pixels,
-/// and coarser steps when large, bound how many sizes zooming goes through.
-fn font_pixels(size: f32) -> f32 {
-    if size < 48.0 { size.round().max(4.0) } else { ((size / 8.0).round() * 8.0).min(512.0) }
+/// Text in the document scales with it, and a font is rasterised anew at each size: whole pixels, and coarser steps when large, bound
+/// how many sizes zooming goes through. Rounded down, so the text is never wider on screen than `size` makes it
+/// (the width kept on the page is measured from `size`). Below 4 px it goes in quarter pixels, as a 4 px floor would be wider; under a
+/// quarter pixel it is 0, which is not drawn at all (nothing shows, and each size would be a font of its own). Above 48 px it goes in
+/// steps of 4, losing at most a twelfth.
+fn text_pixels(size: f32) -> f32 {
+    if size < 4.0 {
+        if size < 0.25 { 0.0 } else { (size * 4.0).floor() / 4.0 }
+    } else if size < 48.0 {
+        size.floor()
+    } else {
+        ((size / 4.0).floor() * 4.0).min(512.0)
+    }
+}
+
+/// The ink of a mark as a colour with no transparency, what it makes of a page of `page` colour: strokes that overlap then do not
+/// show darker where they do.
+fn opaque_over(ink: Color32, page: Color32) -> Color32 {
+    let [r, g, b, a] = ink.to_array();
+    let under = |p: u8| (u16::from(p) * u16::from(255 - a) / 255) as u8;
+    Color32::from_rgb(r.saturating_add(under(page.r())), g.saturating_add(under(page.g())), b.saturating_add(under(page.b())))
+}
+
+/// Lines of typed text broken for the interface font, kept from one frame to the next: breaking runs over the text again and again.
+#[derive(Default)]
+pub struct WrapCache {
+    entries: std::collections::HashMap<u64, WrapEntry>,
+}
+
+struct WrapEntry {
+    text: String,
+    size: f32,
+    wide: f32,
+    measured: bool,
+    lines: Vec<String>,
+}
+
+impl WrapCache {
+    /// Forgets everything, as when the interface font changes.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// The lines of annotation `id`, from `wrap` unless it was asked of the same text, size, width and font state before.
+    fn lines(&mut self, id: u64, text: &str, size: f32, wide: f32, measured: bool, wrap: impl FnOnce() -> Vec<String>) -> &[String] {
+        let entry = self.entries.entry(id).or_insert_with(|| WrapEntry {
+            text: String::new(),
+            size: -1.0,
+            wide: -1.0,
+            measured: !measured,
+            lines: Vec::new(),
+        });
+        if (entry.text.as_str(), entry.size, entry.wide, entry.measured) != (text, size, wide, measured) {
+            *entry = WrapEntry { text: text.to_owned(), size, wide, measured, lines: wrap() };
+        }
+        &entry.lines
+    }
 }
 
 /// `area` moved the least that puts it inside `bounds` (as far as it fits).
@@ -316,7 +369,60 @@ impl App {
         if let Mode::Place(state) = &self.mode {
             self.draw_place_preview(&painter, &view, state);
         }
+        if let Mode::Bar(Bar { kind: BarKind::Entry(entry), field, .. }) = &self.mode
+            && entry.kind == EntryKind::Text
+        {
+            self.draw_text_entry(&painter, &view, entry, &field.text);
+        }
         self.draw_overview(ui);
+    }
+
+    /// Lines of text, the first with its top left at `top`, each below the last as the export lays them out. Returns how wide
+    /// the widest is, in page points, and how tall they are all together.
+    fn draw_text_lines(&self, painter: &Painter, view: &View, page: usize, top: [f32; 2], size: f32, lines: &[&str]) -> [f32; 2] {
+        let t = view.transform(&self.doc.layout, page);
+        // Turned with the page, as the export writes it.
+        let angle = f32::from(self.doc.layout.rotation).to_radians();
+        let pixels = text_pixels(size * view.zoom);
+        if pixels <= 0.0 {
+            return [crate::store::widest(lines, size), crate::store::text_height(lines.len(), size)];
+        }
+        let font = FontId::proportional(pixels);
+        let (mut width, mut last) = (0.0_f32, 0.0_f32);
+        for (i, line) in lines.iter().enumerate() {
+            let galley = painter.layout_no_wrap((*line).to_owned(), font.clone(), self.ink());
+            width = width.max(galley.size().x / view.zoom);
+            last = galley.size().y / view.zoom;
+            let start = [top[0], top[1] + i as f32 * size * 1.2];
+            painter.add(TextShape::new(t.point(start), galley, self.ink()).with_angle(angle));
+        }
+        [width, lines.len().saturating_sub(1) as f32 * size * 1.2 + last]
+    }
+
+    /// Text with its top left at `top`, outlined in the accent colour.
+    fn draw_text_preview(&self, painter: &Painter, view: &View, page: usize, top: [f32; 2], lines: &[&str]) {
+        let t = view.transform(&self.doc.layout, page);
+        let accent = self.config.active_theme().ui_accent.egui();
+        let extent = self.draw_text_lines(painter, view, page, top, self.fill_size, lines);
+        painter.rect_stroke(t.rect(text_preview_rect(top, extent)), 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Outside);
+    }
+
+    /// The text being typed for the page, where it will land.
+    fn draw_text_entry(&self, painter: &Painter, view: &View, entry: &Entry, typed: &str) {
+        let text = typed.trim();
+        if text.is_empty() {
+            let (size, t) = (self.fill_size, view.transform(&self.doc.layout, entry.page));
+            let page_width = self.doc.layout.page_sizes.get(entry.page).map_or(f32::MAX, |p| p[0]);
+            let at = [entry.at[0].min(page_width - size * 4.0).max(0.0), entry.at[1]];
+            let rect = text_preview_rect(at, [size * 4.0, size]);
+            let [from, to] = caret_segment(rect, size * 0.1);
+            painter.line_segment([t.point(from), t.point(to)], Stroke::new(1.5, self.ink()));
+            let accent = self.config.active_theme().ui_accent.egui();
+            painter.rect_stroke(t.rect(rect), 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Outside);
+            return;
+        }
+        let (top, lines) = self.text_layout(entry.page, entry.at, text);
+        self.draw_text_preview(painter, view, entry.page, top, &lines.iter().map(String::as_str).collect::<Vec<_>>());
     }
 
     /// Where the item being placed will go: the item itself, outlined in the accent colour.
@@ -333,16 +439,13 @@ impl App {
                 let color = self.config.hotbar.colors[self.color.min(self.config.hotbar.colors.len() - 1)].rgb();
                 let corner = [at[0] - NOTE_SIDE / 2.0, at[1] - NOTE_SIDE / 2.0];
                 self.draw_note(painter, view, page, corner, color);
-                outline([corner[0], corner[1], corner[0] + NOTE_SIDE, corner[1] + NOTE_SIDE]);
+                outline(crate::store::note_ink(corner));
             }
             PlaceItem::Fill(FillItem::Text | FillItem::Date) => {
                 let top = self.text_top(at);
                 if state.item == PlaceItem::Fill(FillItem::Date) {
-                    let galley = painter.layout_no_wrap(self.date_text(), FontId::proportional(font_pixels(size * view.zoom)), self.ink());
-                    let rect = text_preview_rect(top, [galley.size().x / view.zoom, galley.size().y / view.zoom]);
-                    let angle = f32::from(self.doc.layout.rotation).to_radians();
-                    painter.add(TextShape::new(t.point(top), galley, self.ink()).with_angle(angle));
-                    outline(rect);
+                    let (top, lines) = self.text_layout(page, top, &self.date_text());
+                    self.draw_text_preview(painter, view, page, top, &lines.iter().map(String::as_str).collect::<Vec<_>>());
                 } else {
                     let rect = text_preview_rect(top, [size * 4.0, size]);
                     let [from, to] = caret_segment(rect, size * 0.1);
@@ -370,7 +473,8 @@ impl App {
             item => {
                 if let Some(mark) = item.mark() {
                     self.draw_mark(painter, view, page, at, size, mark);
-                    outline(mark_rect(mark, at, size));
+                    let [l, t, r, b] = crate::store::mark_ink(mark, size);
+                    outline([at[0] + l, at[1] + t, at[0] + r, at[1] + b]);
                 }
             }
         }
@@ -450,13 +554,22 @@ impl App {
             }
             Annotation::Stroke { page, points, color, width, .. } => self.draw_stroke(painter, view, *page, points, *color, *width),
             Annotation::Note { page, at, color, .. } => self.draw_note(painter, view, *page, *at, *color),
-            Annotation::Text { page, at, size, text, .. } => {
-                let font = FontId::proportional(font_pixels(size * view.zoom));
-                // Turned with the page, as the export writes it.
-                let point = view.transform(&self.doc.layout, *page).point(*at);
-                let galley = painter.layout_no_wrap(text.clone(), font, self.ink());
-                let angle = f32::from(self.doc.layout.rotation).to_radians();
-                painter.add(TextShape::new(point, galley, self.ink()).with_angle(angle));
+            Annotation::Text { id, page, at, size, text, lines, .. } => {
+                // Broken again for the interface font in use now, from the stored start (which stays) to the page's edge; the stored
+                // lines are those of the export's Helvetica, which the interface font may not match.
+                // More lines than were stored move it up, as `text_origin` does, so they stay on the page.
+                let page_size = self.doc.layout.page_sizes.get(*page);
+                let wide = page_size.map_or(f32::MAX, |p| p[0] - at[0]);
+                let measured = self.ctx.cumulative_pass_nr() != 0;
+                let mut cache = self.wrap_cache.borrow_mut();
+                let shown: Vec<&str> = if lines.is_empty() {
+                    vec![text.as_str()]
+                } else {
+                    let wrap = || crate::store::wrap_lines(text, wide, |s| self.text_page_width(s, *size));
+                    cache.lines(*id, text, *size, wide, measured, wrap).iter().map(String::as_str).collect()
+                };
+                let top = page_size.map_or(*at, |p| [at[0], crate::store::text_origin(*at, shown.len(), *size, *p)[1]]);
+                self.draw_text_lines(painter, view, *page, top, *size, &shown);
             }
             Annotation::Mark { page, at, size, mark, .. } => self.draw_mark(painter, view, *page, *at, *size, *mark),
             Annotation::Signature { id, .. } if self.previewed_over(*id) => {}
@@ -477,7 +590,8 @@ impl App {
 
     fn draw_note(&self, painter: &Painter, view: &View, page: usize, at: [f32; 2], color: [u8; 3]) {
         let t = view.transform(&self.doc.layout, page);
-        let icon = t.rect([at[0], at[1], at[0] + NOTE_SIDE, at[1] + NOTE_SIDE]);
+        // Only what the export's icon inks: the clamp keeps this, not the whole box, on the page.
+        let icon = t.rect(crate::store::note_ink(at));
         painter.rect_filled(icon, 0.0, Color32::from_rgb(color[0], color[1], color[2]));
         let line = Stroke::new(1.5 * view.zoom, Color32::from_black_alpha(150));
         for row in [0.3, 0.5, 0.7] {
@@ -536,10 +650,18 @@ impl App {
         if mark == MarkKind::Dot {
             painter.circle_filled(t.point(at), w.min(h) * 0.3 * view.zoom, self.ink());
         }
-        let pen = Stroke::new(size * 0.1 * view.zoom, self.ink());
+        // The pen of the export, with its round ends and joins: a disc at each vertex. Drawn in a colour with no transparency, as
+        // the discs and the lines overlap.
+        let page_color = if self.recolor_on() { self.config.active_theme().page.egui() } else { Color32::WHITE };
+        let ink = opaque_over(self.ink(), page_color);
+        let width = crate::store::mark_pen(mark, size) * view.zoom;
+        let pen = Stroke::new(width, ink);
         // The strokes come in a box with y going up, as in a PDF.
         for stroke in mark.fill_mark().strokes([0.0, 0.0, 1.0, 1.0]) {
-            let points = stroke.iter().map(|p| t.point([x0 + p[0] as f32 * w, y1 - p[1] as f32 * h])).collect();
+            let points: Vec<Pos2> = stroke.iter().map(|p| t.point([x0 + p[0] as f32 * w, y1 - p[1] as f32 * h])).collect();
+            for point in &points {
+                painter.circle_filled(*point, width / 2.0, ink);
+            }
             painter.add(Shape::line(points, pen));
         }
     }
@@ -802,10 +924,64 @@ mod tests {
 
     #[test]
     fn text_sizes_are_few_and_bounded() {
-        assert_eq!(super::font_pixels(13.4), 13.0);
-        assert_eq!(super::font_pixels(0.2), 4.0);
-        assert_eq!(super::font_pixels(101.0), 104.0);
-        assert_eq!(super::font_pixels(9000.0), 512.0);
+        let sizes: std::collections::BTreeSet<u32> = (1..=2000).map(|i| (super::text_pixels(i as f32 * 0.05) * 100.0) as u32).collect();
+        // 2000 sizes between 0.05 and 100 px come to far fewer distinct fonts.
+        assert!(sizes.len() < 200, "{} sizes", sizes.len());
+        assert!(super::text_pixels(13.4) <= 13.4 && super::text_pixels(13.4) > 12.0);
+        assert!(super::text_pixels(101.0) <= 101.0 && super::text_pixels(101.0) > 90.0);
+        assert!(super::text_pixels(9000.0) <= 512.0);
+    }
+
+    #[test]
+    fn text_too_small_to_show_is_not_drawn_and_large_text_loses_little() {
+        assert_eq!(super::text_pixels(0.001), 0.0);
+        assert_eq!(super::text_pixels(0.2), super::text_pixels(0.05));
+        for i in 480..5000 {
+            let wanted = i as f32 * 0.1;
+            let drawn = super::text_pixels(wanted);
+            assert!(drawn <= wanted && drawn >= wanted * 0.9 || wanted > 512.0, "{wanted} drawn at {drawn}");
+        }
+    }
+
+    #[test]
+    fn translucent_ink_becomes_opaque_between_the_ink_and_the_page() {
+        let ink = egui::Color32::from_rgba_unmultiplied(0, 0, 0, 128);
+        let shown = super::opaque_over(ink, egui::Color32::WHITE);
+        assert_eq!(shown.a(), 255);
+        assert!(shown.r() > 0 && shown.r() < 255);
+        assert_eq!(super::opaque_over(egui::Color32::BLACK, egui::Color32::WHITE), egui::Color32::BLACK);
+    }
+
+    #[test]
+    fn wrapped_lines_are_kept_until_the_text_or_the_width_changes() {
+        let mut cache = super::WrapCache::default();
+        let calls = std::cell::Cell::new(0);
+        let ask = |cache: &mut super::WrapCache, text: &str, wide: f32| {
+            cache.lines(1, text, 12.0, wide, true, || {
+                calls.set(calls.get() + 1);
+                vec![text.to_owned()]
+            });
+        };
+        ask(&mut cache, "a b", 50.0);
+        ask(&mut cache, "a b", 50.0);
+        assert_eq!(calls.get(), 1);
+        ask(&mut cache, "a b", 40.0);
+        ask(&mut cache, "a b c", 40.0);
+        assert_eq!(calls.get(), 3);
+        cache.clear();
+        ask(&mut cache, "a b c", 40.0);
+        assert_eq!(calls.get(), 4);
+    }
+
+    #[test]
+    fn typed_text_is_never_drawn_larger_than_its_size() {
+        for size in [1.0, 6.0, 9.0, 12.0, 13.0, 24.0] {
+            for zoom in [0.05, 0.1, 0.25, 0.33, 0.5, 0.77, 1.0, 1.3, 1.9, 2.5, 4.0, 8.0, 16.0, 40.0] {
+                let wanted: f32 = size * zoom;
+                let drawn = super::text_pixels(wanted);
+                assert!(drawn <= wanted, "{size} at {zoom} drawn at {drawn}");
+            }
+        }
     }
 
     #[test]

@@ -60,10 +60,11 @@ fn rgb(color: [u8; 3]) -> [f64; 3] {
     color.map(|c| f64::from(c) / 255.0)
 }
 
-/// The box that holds typed text: wider than any font needs, as text wraps at its edge.
-fn text_box(at: [f32; 2], size: f32, text: &str) -> [f32; 4] {
-    let (pad, width) = (2.0, text.chars().count() as f32 * size * 0.75 + 8.0);
-    [at[0] - pad, at[1] - pad, at[0] - pad + width, at[1] + size * 1.2 + 2.0 * pad]
+/// The box that holds typed text: wider than its widest line by a little, so PdfCraft's own wrapping at the box's edge
+/// finds nothing to break, and tall enough for all the lines.
+fn text_box(at: [f32; 2], size: f32, lines: &[&str]) -> [f32; 4] {
+    let (pad, width) = (2.0, crate::store::widest(lines, size) + 8.0);
+    [at[0] - pad, at[1] - pad, at[0] - pad + width, at[1] + crate::store::text_height(lines.len(), size) + 2.0 * pad]
 }
 
 /// What an annotation is in the PDF: its shape, colour, line width and text.
@@ -82,9 +83,11 @@ fn pdf_form(annotation: &Annotation, page: &PageInfo) -> (Shape, Option<[f64; 3]
             let r = user_rect(page, [at[0], at[1], at[0] + NOTE_SIDE, at[1] + NOTE_SIDE]);
             (Shape::Note { at: [r[0], r[3]], icon: NoteIcon::Comment }, Some(rgb(*color)), None, text.clone())
         }
-        Annotation::Text { at, size, text, .. } => {
-            let rect = user_rect(page, text_box(*at, *size, text));
-            (Shape::Typewriter { rect, font_size: f64::from(*size) }, Some(BLACK), Some(0.0), text.clone())
+        Annotation::Text { at, size, text, lines, .. } => {
+            let shown = crate::store::text_lines(text, lines);
+            let rect = user_rect(page, text_box(*at, *size, &shown));
+            // The lines break as on screen: PdfCraft starts a new line at each newline.
+            (Shape::Typewriter { rect, font_size: f64::from(*size) }, Some(BLACK), Some(0.0), shown.join("\n"))
         }
         Annotation::Mark { at, size, mark, .. } => {
             let rect = user_rect(page, mark_rect(*mark, *at, *size));
@@ -250,7 +253,7 @@ mod tests {
             Annotation::Stroke { id: 2, page: 0, points: vec![[72.0, 200.0], [150.0, 210.0]], color: [1, 2, 3], width: 2.0 },
             Annotation::Stroke { id: 3, page: 0, points: vec![[72.0, 220.0]], color: [1, 2, 3], width: 2.0 },
             Annotation::Note { id: 4, page: 0, at: [300.0, 300.0], color: [250, 189, 47], text: "note".to_owned() },
-            Annotation::Text { id: 5, page: 0, at: [72.0, 400.0], size: 12.0, text: "Ada Lovelace".to_owned() },
+            Annotation::Text { id: 5, page: 0, at: [72.0, 400.0], size: 12.0, text: "Ada Lovelace".to_owned(), lines: vec![] },
             Annotation::Mark { id: 6, page: 0, at: [72.0, 440.0], size: 12.0, mark: MarkKind::Check },
             Annotation::Mark { id: 7, page: 0, at: [100.0, 440.0], size: 12.0, mark: MarkKind::Dot },
             Annotation::Signature { id: 8, page: 0, strokes: vec![vec![[72.0, 500.0], [200.0, 480.0]], vec![[90.0, 490.0]]], width: 1.2 },
@@ -282,6 +285,31 @@ mod tests {
         }
         out.extend_from_slice(format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
         out
+    }
+
+    #[test]
+    fn the_exported_text_box_keeps_each_stored_line_on_one_line_for_pdfcraft() {
+        let size = 12.0;
+        for line in ["WWWW MMMM", "2026-12-03", "a \u{2014} b \u{2026}", "iiiiiiiiii"] {
+            let [l, _, r, _] = text_box([10.0, 10.0], size, &[line]);
+            // The box's inner width, less the padding PdfCraft keeps on each side, still holds the line.
+            let wrapped = pdfcraft_annot::appearance::wrap(line, f64::from(size), f64::from(r - l - 4.0));
+            assert_eq!(wrapped.len(), 1, "{line:?}: {wrapped:?}");
+        }
+    }
+
+    #[test]
+    fn a_wrapped_text_goes_into_the_copy_with_each_of_its_lines() {
+        let lines = ["first line".to_owned(), "second line".to_owned()];
+        let text =
+            Annotation::Text { id: 1, page: 0, at: [72.0, 400.0], size: 12.0, text: "first line second line".to_owned(), lines: lines.to_vec() };
+        let written = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &[text], &BTreeMap::new(), &Hidden::new()).unwrap().0;
+        let copy = Document::open(Arc::new(written)).unwrap();
+        let summaries = pdfcraft_annot::summaries(&copy);
+        let contents = summaries.iter().find_map(|s| s.contents.clone()).unwrap_or_default();
+        let first = contents.find(&lines[0]);
+        let second = contents.find(&lines[1]);
+        assert!(first.is_some() && second.is_some() && first < second && contents.contains('\n'), "{contents:?}");
     }
 
     #[test]

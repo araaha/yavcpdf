@@ -288,6 +288,9 @@ impl Config {
         if !self.view.jump_position.is_finite() || !(0.0..=100.0).contains(&self.view.jump_position) {
             return Err(format!("view.jump_position = {} is out of range: use 0 to 100", self.view.jump_position));
         }
+        if !self.hotbar.fill_size.is_finite() || !(4.0..=72.0).contains(&self.hotbar.fill_size) {
+            return Err(format!("hotbar.fill_size = {} is out of range: use 4 to 72", self.hotbar.fill_size));
+        }
         for (name, site) in &self.web_search {
             crate::websearch::check(name, site)?;
         }
@@ -580,6 +583,9 @@ mod tests {
         assert!(Config::load_str("[hints]\nscale_factor = 2.5").is_ok());
         assert!(Config::load_str("[hints]\nscale_factor = 0").is_err());
         assert!(Config::load_str("[hints]\nscale = false").is_ok());
+        assert!(Config::load_str("[hotbar]\nfill_size = 3.0").is_err());
+        assert!(Config::load_str("[hotbar]\nfill_size = 400.0").is_err());
+        assert!(Config::load_str("[hotbar]\nfill_size = 72.0").is_ok());
         assert!(Config::load_str("[hints]\nfont_size = 0").is_err());
         assert!(Config::load_str("[hints]\nfont_size = -3.0").is_err());
         assert!(Config::load_str("[hints]\nmin_font_size = 0").is_err());

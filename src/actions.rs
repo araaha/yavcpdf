@@ -795,7 +795,21 @@ impl App {
     /// Makes what fill & sign writes, and so the preview of what is being placed, smaller or larger.
     pub fn resize_fill(&mut self, larger: bool) {
         self.fill_size = (self.fill_size + if larger { 1.0 } else { -1.0 }).clamp(4.0, 72.0);
+        self.keep_preview_on_page();
         self.say(format!("size {}", self.fill_size));
+    }
+
+    /// Moves the preview of the item being placed in from the page edges, so what is shown is where Enter places it.
+    /// A signature for a field stays in its field's reach instead.
+    fn keep_preview_on_page(&mut self) {
+        let Mode::Place(state) = &self.mode else { return };
+        if state.field.is_some() {
+            return;
+        }
+        let at = self.keep_on_page(state.page, state.at, self.place_extent(state.item));
+        if let Mode::Place(state) = &mut self.mode {
+            state.at = at;
+        }
     }
 
     /// Makes the tool's line, or what fill & sign writes, thinner or thicker.
@@ -869,8 +883,9 @@ impl App {
     }
 
     fn add_text(&mut self, page: usize, at: [f32; 2], text: String) {
+        let (at, lines) = self.text_layout(page, at, &text);
         let id = self.side.take_id();
-        self.add_annotations(vec![Annotation::Text { id, page, at, size: self.fill_size, text }]);
+        self.add_annotations(vec![Annotation::Text { id, page, at, size: self.fill_size, text, lines }]);
     }
 
     /// Signs at the place, or asks for a signature first. `signed` is whether the PDF itself has
@@ -879,6 +894,13 @@ impl App {
         if self.locked {
             return;
         }
+        // Without a saved signature its extent is only a guess: the place is kept as it is (also in the pad) and moved in once it is drawn.
+        let place = match (place, &self.signature) {
+            (SignPlace::At(page, at), Some(_)) => {
+                SignPlace::At(page, self.keep_on_page(page, at, self.place_extent(PlaceItem::Fill(FillItem::Sign))))
+            }
+            (place, _) => place,
+        };
         let old = match place {
             SignPlace::Field(page, rect) => store::signature_in(&self.side.annotations, page, rect),
             SignPlace::At(..) => None,
@@ -913,6 +935,57 @@ impl App {
         self.mark_dirty();
     }
 
+    /// How wide `text` is on the page at the size in hand, as it is drawn on screen and as the export writes it.
+    pub fn text_page_width(&self, text: &str, size: f32) -> f32 {
+        // Measured large and scaled, so the answer does not depend on the zoom.
+        const PROBE: f32 = 16.0;
+        // egui has no fonts before its first pass; the Helvetica width alone stands until then.
+        let measured = if self.ctx.cumulative_pass_nr() == 0 {
+            0.0
+        } else {
+            self.ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), egui::FontId::proportional(PROBE), egui::Color32::WHITE).size().x)
+        };
+        store::fitted_width(text, size, measured / PROBE * size)
+    }
+
+    /// Where `text` put at `at` on `page` starts, and the lines it is in: see `store::text_layout`.
+    pub fn text_layout(&self, page: usize, at: [f32; 2], text: &str) -> ([f32; 2], Vec<String>) {
+        let size = self.fill_size;
+        let Some(page_size) = self.doc.layout.page_sizes.get(page) else { return (at, vec![text.to_owned()]) };
+        store::text_layout(at, text, size, *page_size, |piece| self.text_page_width(piece, size))
+    }
+
+    /// `at` moved so the box `extent` (relative to it) lies on the page.
+    fn keep_on_page(&self, page: usize, at: [f32; 2], extent: [f32; 4]) -> [f32; 2] {
+        match self.doc.layout.page_sizes.get(page) {
+            Some(size) => hint::keep_inside(at, extent, *size),
+            None => at,
+        }
+    }
+
+    /// The box an item covers, relative to the place `place_item` is given for it.
+    fn place_extent(&self, item: PlaceItem) -> [f32; 4] {
+        let size = self.fill_size;
+        let half = NOTE_SIDE / 2.0;
+        if let Some(mark) = item.mark() {
+            return store::mark_ink(mark, size);
+        }
+        match item {
+            PlaceItem::Note => store::note_ink([-half, -half]),
+            // Its width is not known until it is typed, and it moves left, then wraps, at the page's edge: room for a short start.
+            PlaceItem::Fill(FillItem::Text) => [0.0, -size * 0.6, size * 4.0, size * 0.6],
+            PlaceItem::Fill(FillItem::Date) => [0.0, -size * 0.6, self.text_page_width(&self.date_text(), size), size * 0.6],
+            PlaceItem::Fill(FillItem::Sign) => {
+                let free = |signature| sign_strokes(signature, SignPlace::At(0, [0.0, 0.0]), size, [0.0, 0.0]).1;
+                // The pen is wider than the points it follows: half of it shows beyond them.
+                let pen = size / 10.0 / 2.0;
+                let grown = |[l, t, r, b]: [f32; 4]| [l - pen, t - pen, r + pen, b + pen];
+                self.signature.as_ref().and_then(|s| store::signature_extent(&free(s))).map_or([0.0, -size, size * 12.5, size], grown)
+            }
+            PlaceItem::Fill(_) => [0.0; 4],
+        }
+    }
+
     /// Text starts level with the place it was put at, rather than below it.
     pub fn text_top(&self, at: [f32; 2]) -> [f32; 2] {
         [at[0], at[1] - self.fill_size * 0.6]
@@ -937,22 +1010,25 @@ impl App {
         if self.locked {
             return;
         }
+        let kept = |app: &Self| app.keep_on_page(page, at, app.place_extent(item));
         if let Some(mark) = item.mark() {
-            return self.add_mark(page, at, mark);
+            return self.add_mark(page, kept(self), mark);
         }
         match item {
             PlaceItem::Note => match self.note_at(page, at) {
                 Some(id) => self.edit_note(id),
                 None => {
+                    let at = kept(self);
                     let corner = [at[0] - NOTE_SIDE / 2.0, at[1] - NOTE_SIDE / 2.0];
                     self.open_entry(Entry { kind: EntryKind::Note, page, at: corner, editing: None }, String::new());
                 }
             },
             PlaceItem::Fill(FillItem::Text) => {
+                let at = kept(self);
                 let top = self.text_top(at);
                 self.open_entry(Entry { kind: EntryKind::Text, page, at: top, editing: None }, String::new());
             }
-            PlaceItem::Fill(FillItem::Date) => self.add_text(page, self.text_top(at), self.date_text()),
+            PlaceItem::Fill(FillItem::Date) => self.add_text(page, self.text_top(kept(self)), self.date_text()),
             PlaceItem::Fill(FillItem::Sign) => self.add_signature(SignPlace::At(page, at), false),
             PlaceItem::Fill(_) => {}
         }
@@ -985,7 +1061,10 @@ impl App {
         let Mode::Place(state) = &mut self.mode else { return };
         let Some(size) = self.doc.layout.page_sizes.get(state.page) else { return };
         let dir = hint::page_direction(self.doc.layout.rotation, *size, dir);
-        state.at = hint::moved(state.at, dir, self.config.hints.place_step, *size);
+        let page_size = *size;
+        state.at = hint::moved(state.at, dir, self.config.hints.place_step, page_size);
+        self.keep_preview_on_page();
+        let Mode::Place(state) = &self.mode else { return };
         let (page, at) = (state.page, state.at);
         let before = (self.view.x, self.view.y);
         self.view.keep_in_view(&self.doc.layout, page, at, PREVIEW_MARGIN);
@@ -1560,6 +1639,7 @@ impl App {
         let placing = purpose == Purpose::Place;
         if let (Purpose::Grid(item), TargetKind::Cell) = (purpose, target.kind) {
             self.mode = Mode::Place(PlaceState { page: target.page, at: hint::centre(target.rect), item, field: None });
+            self.keep_preview_on_page();
             return;
         }
         if let (Purpose::Visual | Purpose::VisualLine, TargetKind::Word(first, last)) = (purpose, target.kind) {

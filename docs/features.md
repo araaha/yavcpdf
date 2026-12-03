@@ -181,6 +181,20 @@ with the same keys elsewhere. <kbd>Enter</kbd> places the item as a click would
 (a note or text asks for its text, a signature for the pad if none is saved yet),
 and <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> leaves without placing.
 
+Placed items stay wholly on their page: the preview and the placed item are moved in from an edge. An item wider or taller than the page is pinned to its left and top edges and still overflows the others.
+A text starts where you put it, except that its start is moved left to leave room for a few letters
+before the right edge. While you type, it is drawn on the page where it will land, in the ink colour
+inside an outline, and grows to the right; at the page's right edge it shifts left to stay on the page.
+Only a text wider than the whole page starts at the left edge and wraps onto new lines at the page's
+width (at spaces, or inside a word longer than a line). A date follows the same rule. The lines are
+broken again for the interface font when a page is drawn, from the stored start, and moved up if the
+new font needs more lines than fit below it, so a changed font keeps the text on the page (picking it
+with the pointer still uses the lines of the export, so it can miss a line the new font added). A text that would run past the bottom of the page is moved up.
+The exported PDF has the same lines, and its comment text (what other viewers show in comment lists,
+copy and search) contains those line breaks, also inside a word that was broken.
+<kbd>Esc</kbd> cancels. A sticky note, a mark and a signature
+are moved in only as far as what shows of them, so they can touch the edge of the page.
+
 ## Forms
 
 A PDF with a form (AcroForm) shows its fields as they are. Press <kbd>i</kbd>

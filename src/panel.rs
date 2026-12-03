@@ -733,7 +733,14 @@ mod tests {
     fn texts(texts: &[(u64, f32, &str)]) -> Vec<crate::store::Annotation> {
         texts
             .iter()
-            .map(|(id, y, text)| crate::store::Annotation::Text { id: *id, page: 0, at: [5.0, *y], size: 12.0, text: (*text).to_owned() })
+            .map(|(id, y, text)| crate::store::Annotation::Text {
+                id: *id,
+                page: 0,
+                at: [5.0, *y],
+                size: 12.0,
+                text: (*text).to_owned(),
+                lines: vec![],
+            })
             .collect()
     }
 

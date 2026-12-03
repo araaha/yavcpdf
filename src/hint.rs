@@ -345,6 +345,13 @@ pub fn moved(at: [f32; 2], dir: [f32; 2], step: f32, size: [f32; 2]) -> [f32; 2]
     [(at[0] + dir[0] * step).clamp(0.0, size[0]), (at[1] + dir[1] * step).clamp(0.0, size[1])]
 }
 
+/// `at` moved so that the box `extent` (`[left, top, right, bottom]`, relative to `at`) lies inside a page
+/// of `size`. A box too big for the page is pinned to its left and top edges.
+pub fn keep_inside(at: [f32; 2], extent: [f32; 4], size: [f32; 2]) -> [f32; 2] {
+    let fit = |at: f32, low: f32, high: f32, size: f32| at.min(size - high).max(-low);
+    [fit(at[0], extent[0], extent[2], size[0]), fit(at[1], extent[1], extent[3], size[1])]
+}
+
 /// A step `dir` on screen (x right, y down) as a direction in the points of an unrotated page of `size`
 /// shown turned by `rotation`.
 pub fn page_direction(rotation: u16, size: [f32; 2], dir: [f32; 2]) -> [f32; 2] {
@@ -364,6 +371,18 @@ pub fn intersects(a: [f32; 4], b: [f32; 4]) -> bool {
 mod tests {
     use super::*;
     use pdfcraft_render::TextGlyph;
+
+    #[test]
+    fn an_item_pushed_past_the_right_or_bottom_edge_ends_up_inside_the_page() {
+        let (size, extent) = ([100.0, 200.0], [0.0, -5.0, 40.0, 5.0]);
+        let at = keep_inside(moved([95.0, 199.0], [1.0, 1.0], 10.0, size), extent, size);
+        assert!(at[0] + extent[2] <= size[0] && at[1] + extent[3] <= size[1]);
+        let at = keep_inside([-9.0, -9.0], extent, size);
+        assert!(at[0] + extent[0] >= 0.0 && at[1] + extent[1] >= 0.0);
+        // Too big for the page: pinned to the left edge, no panic.
+        let at = keep_inside([50.0, 50.0], [0.0, 0.0, 300.0, 10.0], size);
+        assert_eq!(at[0], 0.0);
+    }
 
     #[test]
     fn place_keys_move_the_preview_the_way_they_say_on_screen_at_every_rotation() {

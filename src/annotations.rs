@@ -176,7 +176,7 @@ mod tests {
             note(1, 1, [10.0, 10.0], "later"),
             Annotation::Stroke { id: 2, page: 0, points: vec![[1.0, 300.0]], color: [0; 3], width: 2.0 },
             highlight(3, 0, 100.0, "first"),
-            Annotation::Text { id: 4, page: 0, at: [5.0, 50.0], size: 12.0, text: "Ada".to_owned() },
+            Annotation::Text { id: 4, page: 0, at: [5.0, 50.0], size: 12.0, text: "Ada".to_owned(), lines: vec![] },
         ];
         let got: Vec<_> = items(&list).iter().map(|i| (i.id, i.kind, i.text.clone())).collect();
         assert_eq!(
@@ -216,7 +216,7 @@ mod tests {
             highlight(1, 0, 100.0, "quoted\nwords"),
             Annotation::Stroke { id: 2, page: 0, points: vec![[1.0, 1.0]], color: [0; 3], width: 2.0 },
             note(3, 0, [400.0, 500.0], "far note"),
-            Annotation::Text { id: 4, page: 0, at: [5.0, 5.0], size: 12.0, text: "signed".to_owned() },
+            Annotation::Text { id: 4, page: 0, at: [5.0, 5.0], size: 12.0, text: "signed".to_owned(), lines: vec![] },
             highlight(5, 2, 20.0, "on the third"),
         ];
         let md = markdown("Title", &items(&list), &labels()).unwrap();

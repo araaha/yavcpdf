@@ -594,6 +594,10 @@ impl HotbarState {
 }
 
 pub struct App {
+    /// For measuring text in the interface font.
+    pub ctx: egui::Context,
+    /// Typed text broken for the interface font, which `reload_config` empties when the font changes.
+    pub wrap_cache: std::cell::RefCell<crate::draw::WrapCache>,
     pub config: Config,
     /// `toggle_recolor`'s choice, which holds across themes until the next toggle. Not saved.
     pub recolor: Option<bool>,
@@ -786,6 +790,8 @@ impl App {
         let (jumps, jump_index) = store::restored_jumps(&side.jumps, side.jump_index, doc.layout.len());
         let (undo, redo) = (std::mem::take(&mut side.undo), std::mem::take(&mut side.redo));
         let mut app = Self {
+            ctx: cc.egui_ctx.clone(),
+            wrap_cache: Default::default(),
             statusbar_visible: config.statusbar.visible,
             stroke_width: config.hotbar.stroke_width,
             fill_size: config.hotbar.fill_size,
@@ -1137,6 +1143,7 @@ impl App {
         }
         if font_changed {
             crate::chrome::apply_font(ctx, &self.config);
+            self.wrap_cache.get_mut().clear();
         }
         if pages_changed {
             self.doc.apply_theme(&self.render_theme());
