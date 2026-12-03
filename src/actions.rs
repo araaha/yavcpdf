@@ -20,7 +20,7 @@ use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::keymap::{Action, Bound};
 use crate::protect::{Job, Security};
 use crate::search::{Match, Search};
-use crate::smart::{Line, Reference, definitions_on, find_definitions, lines_of, mentions_of, references_in, touches};
+use crate::smart::{Line, Reference, definitions_on, find_definitions, lines_of, mentioned, mentions_of, references_in, touches};
 use crate::store::{self, Annotation, MarkKind, NOTE_SIDE, Portal, Sidecar};
 use crate::view::{Anchor, Layout, normalize_rotation};
 
@@ -1521,10 +1521,11 @@ impl App {
     /// need the text of every page to be told from the bibliography's entries.
     fn definition_targets(&self, areas: &[(usize, [f32; 4])]) -> (Vec<Target>, Vec<Reference>) {
         let pages = self.line_pages();
+        let seen = mentioned(&pages);
         let (mut targets, mut references) = (Vec::new(), Vec::new());
         for (page, area) in areas {
             let Some(text) = self.doc.text[*page].as_ref() else { continue };
-            for definition in definitions_on(&pages, *page) {
+            for definition in definitions_on(&pages, *page).into_iter().filter(|d| seen.contains(&d.reference)) {
                 let Some(rect) = pages[*page].get(definition.line).and_then(|line| span_rect(text, line, definition.range.clone())) else { continue };
                 if hint::intersects(rect, *area) {
                     targets.push(Target { label: String::new(), page: *page, rect, kind: TargetKind::Reference(references.len()) });

@@ -1,10 +1,11 @@
 //! Smart jump: what a reference written as plain text, such as "Figure 3" or "[12]", points at.
+use std::collections::HashSet;
 use std::ops::Range;
 
 use pdfcraft_render::PageText;
 
 /// The kinds of thing a document numbers and refers to by name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Figure,
     Table,
@@ -73,7 +74,7 @@ const NAMES: &[(&str, Kind)] = &[
 ];
 
 /// A reference found in the text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Reference {
     /// `[12]` or `[Knu84]`: a bibliography entry by its key.
     Citation(String),
@@ -248,7 +249,9 @@ fn equation(words: &[Word], i: usize) -> Option<(Found, usize)> {
     let word = words.get(i)?;
     let inner = word.text.trim_end_matches([',', '.', ';', ':']).strip_prefix('(')?.strip_suffix(')')?;
     let numeric = inner.starts_with(|c: char| c.is_ascii_digit()) && inner.len() <= 6 && is_number(inner);
-    (numeric && year_of(inner).is_none()).then(|| {
+    // A value such as `(0.09)` or `(0.5)`: equations are numbered from 1, and never with a leading zero.
+    let valued = inner.split('.').any(|part| part.starts_with('0'));
+    (numeric && !valued && year_of(inner).is_none()).then(|| {
         let reference = Reference::Labelled { kind: Kind::Equation, number: inner.to_owned() };
         (Found { range: word.start..word.end, reference }, 1)
     })
@@ -263,6 +266,14 @@ fn citation_key(item: &str) -> Option<String> {
     let (start, end) = item.split_once(['-', '–']).unwrap_or((item, item));
     let range = start.chars().all(|c| c.is_ascii_digit()) && end.chars().all(|c| c.is_ascii_digit());
     Some(if range { start.to_owned() } else { item.to_owned() })
+}
+
+/// What a bracketed key names: `[3.2]` is a section, as bibliography keys are never numbered so.
+/// Only alone in its brackets, as `[1.2, 3.4]` is an interval and `[12, 3.2]` a place in a cited work.
+fn bracketed(key: String, alone: bool) -> Reference {
+    let valued = key.split('.').any(|part| part.starts_with('0'));
+    let sectioned = alone && !valued && key.contains('.') && key.starts_with(|c: char| c.is_ascii_digit()) && is_number(&key);
+    if sectioned { Reference::Labelled { kind: Kind::Section, number: key } } else { Reference::Citation(key) }
 }
 
 /// The items of `[1, 2]` and `[Knu84]`, each a reference of its own.
@@ -283,7 +294,7 @@ fn brackets(line: &str) -> Vec<Found> {
                 // Alone in its bracket, the brackets count as part of it.
                 let whole = start == at && end == close;
                 let range = if whole { open..close + 1 } else { start + lead..start + lead + item.trim().chars().count() };
-                out.push(Found { range, reference: Reference::Citation(key) });
+                out.push(Found { range, reference: bracketed(key, whole) });
             }
             start = end + 1;
         }
@@ -388,7 +399,9 @@ fn heading_score(text: &str, kind: Kind, number: &str) -> u8 {
     }
     let Some(rest) = text.strip_prefix(number) else { return 0 };
     let rest = rest.strip_prefix('.').unwrap_or(rest);
-    let titled = rest.starts_with(' ') && rest.trim_start().starts_with(|c: char| c.is_uppercase());
+    // A title may come after a separator, as in `3.2 | Estimation`.
+    let title = rest.trim_start().trim_start_matches(['|', '—', '–', ':']).trim_start();
+    let titled = rest.starts_with(' ') && title.starts_with(|c: char| c.is_uppercase());
     match titled {
         true if rest.trim_end().ends_with(|c: char| c.is_ascii_digit()) => 1,
         true => 2,
@@ -547,6 +560,18 @@ fn is_definition(text: &str, found: &Found, listed: bool) -> bool {
         Reference::Citation(key) => found.range.start == lead && opens_entry(text, key),
         Reference::AuthorYear { .. } => listed,
     }
+}
+
+/// Everything the document refers to somewhere other than its own label or entry, so that a
+/// definition nothing refers to need not be offered.
+pub fn mentioned(pages: &[Vec<Line>]) -> HashSet<Reference> {
+    let start = bibliography_start(&all_lines(pages));
+    let lines = pages.iter().flatten().enumerate();
+    let found = lines.flat_map(|(at, line)| {
+        let listed = start.is_some_and(|s| at > s);
+        references_in(&line.text).into_iter().filter(move |f| !is_definition(&line.text, f, listed))
+    });
+    found.map(|f| f.reference).collect()
 }
 
 /// Every place that refers to `reference`, in reading order. The label or
@@ -823,6 +848,35 @@ mod tests {
         let target = definitions_on(&pages, 1).remove(0);
         let found: Vec<(usize, Range<usize>)> = mentions_of(&pages, &target.reference).into_iter().map(|m| (m.page, m.range)).collect();
         assert_eq!(found, [(0, 7..8)]);
+    }
+
+    #[test]
+    fn a_value_in_brackets_is_no_equation() {
+        assert!(refs("0.48 0.05 (0.09) and (0.5)").is_empty());
+        assert_eq!(refs("as (10) gives"), [label(Kind::Equation, "10")]);
+    }
+
+    #[test]
+    fn a_heading_after_a_separator_is_mentioned_by_its_number_in_brackets() {
+        let pages = doc(&[&["3.2 | Estimation", "Some text"], &["by sibling GWAS (see [3.2]) and"]]);
+        let target = definitions_on(&pages, 0).remove(0);
+        assert_eq!(target.reference, label(Kind::Section, "3.2"));
+        assert_eq!(mentions_of(&pages, &target.reference).len(), 1);
+    }
+
+    #[test]
+    fn an_interval_in_brackets_is_no_section() {
+        let sections = |line: &str| refs(line).into_iter().filter(|r| matches!(r, Reference::Labelled { .. })).count();
+        assert_eq!(sections("CI [1.2, 3.4] and [0.09]"), 0);
+        assert_eq!(sections("see [3.2]"), 1);
+    }
+
+    #[test]
+    fn only_what_is_referred_to_elsewhere_is_mentioned() {
+        let pages = doc(&[&["Figure 3: A plot", "Figure 4: Another", "as Figure 3 shows"]]);
+        let seen = mentioned(&pages);
+        assert!(seen.contains(&label(Kind::Figure, "3")));
+        assert!(!seen.contains(&label(Kind::Figure, "4")));
     }
 
     #[test]
