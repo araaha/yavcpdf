@@ -225,6 +225,8 @@ pub enum Purpose {
     VisualLine,
     Link,
     DeleteAnnotation,
+    /// An annotation to edit.
+    EditAnnotation,
     /// A reference to jump to its definition.
     Smart,
     /// A reference to show its definition in the overview.

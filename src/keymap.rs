@@ -79,6 +79,7 @@ pub enum Action {
     ToolWidthDown,
     ToolWidthUp,
     DeleteAnnotation,
+    EditAnnotation,
     Undo,
     Redo,
     ToggleTheme,
@@ -136,11 +137,19 @@ pub enum Action {
     VisualLineEnd,
     VisualSwap,
     VisualHighlight,
+    AnnotationLeft,
+    AnnotationRight,
+    AnnotationUp,
+    AnnotationDown,
+    AnnotationSmaller,
+    AnnotationLarger,
+    AnnotationText,
+    AnnotationDelete,
 }
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 123] = [
+    pub const ALL: [Self; 132] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -207,6 +216,7 @@ impl Action {
         Self::ToolWidthDown,
         Self::ToolWidthUp,
         Self::DeleteAnnotation,
+        Self::EditAnnotation,
         Self::Undo,
         Self::Redo,
         Self::ToggleTheme,
@@ -264,6 +274,14 @@ impl Action {
         Self::VisualLineEnd,
         Self::VisualSwap,
         Self::VisualHighlight,
+        Self::AnnotationLeft,
+        Self::AnnotationRight,
+        Self::AnnotationUp,
+        Self::AnnotationDown,
+        Self::AnnotationSmaller,
+        Self::AnnotationLarger,
+        Self::AnnotationText,
+        Self::AnnotationDelete,
     ];
 
     /// The name under `[keys]`, which is also what `:name` runs. The match has no catch-all, so a
@@ -336,6 +354,7 @@ impl Action {
             Self::ToolWidthDown => "tool_width_down",
             Self::ToolWidthUp => "tool_width_up",
             Self::DeleteAnnotation => "delete_annotation",
+            Self::EditAnnotation => "edit_annotation",
             Self::Undo => "undo",
             Self::Redo => "redo",
             Self::ToggleTheme => "toggle_theme",
@@ -393,6 +412,14 @@ impl Action {
             Self::VisualLineEnd => "visual_line_end",
             Self::VisualSwap => "visual_swap",
             Self::VisualHighlight => "visual_highlight",
+            Self::AnnotationLeft => "annotation_left",
+            Self::AnnotationRight => "annotation_right",
+            Self::AnnotationUp => "annotation_up",
+            Self::AnnotationDown => "annotation_down",
+            Self::AnnotationSmaller => "annotation_smaller",
+            Self::AnnotationLarger => "annotation_larger",
+            Self::AnnotationText => "annotation_text",
+            Self::AnnotationDelete => "annotation_delete",
         }
     }
 
@@ -407,10 +434,28 @@ impl Action {
         !matches!(self, Self::Command | Self::Cancel) && !self.scoped()
     }
 
-    /// Whether this works in one mode alone, the text fields the placing of an item or visual mode, so it can
-    /// share keys with what the same keys do in normal mode.
+    /// Whether this works in one mode alone, the text fields, the placing of an item, visual mode or the editing of an
+    /// annotation, so it can share keys with what the same keys do in normal mode.
     pub fn scoped(self) -> bool {
-        self.edit().is_some() || matches!(self, Self::PlaceLeft | Self::PlaceRight | Self::PlaceUp | Self::PlaceDown) || self.visual_only()
+        self.edit().is_some()
+            || matches!(self, Self::PlaceLeft | Self::PlaceRight | Self::PlaceUp | Self::PlaceDown)
+            || self.visual_only()
+            || self.annotation_only()
+    }
+
+    /// Whether this works while an annotation is being edited alone.
+    pub fn annotation_only(self) -> bool {
+        matches!(
+            self,
+            Self::AnnotationLeft
+                | Self::AnnotationRight
+                | Self::AnnotationUp
+                | Self::AnnotationDown
+                | Self::AnnotationSmaller
+                | Self::AnnotationLarger
+                | Self::AnnotationText
+                | Self::AnnotationDelete
+        )
     }
 
     /// Whether this works in visual mode alone.
@@ -917,7 +962,15 @@ mod tests {
             .map(|(seq, a)| (seq.iter().map(Stroke::notation).collect::<String>(), *a))
             .collect();
         found.sort();
-        assert_eq!(found, vec![("Pp".to_owned(), Action::Protect), ("Pu".to_owned(), Action::Unprotect), ("ep".to_owned(), Action::EditPortal)]);
+        assert_eq!(
+            found,
+            vec![
+                ("Pp".to_owned(), Action::Protect),
+                ("Pu".to_owned(), Action::Unprotect),
+                ("ea".to_owned(), Action::EditAnnotation),
+                ("ep".to_owned(), Action::EditPortal)
+            ]
+        );
         assert_eq!(Action::from_name("protect"), Some(Action::Protect));
         assert_eq!(Action::from_name("unprotect"), Some(Action::Unprotect));
     }
@@ -1109,7 +1162,7 @@ mod tests {
         }
         // The last variant's discriminant is the number of variants less one, and `name` has no
         // catch-all, so the compiler makes sure that the variant is named.
-        assert_eq!(Action::VisualHighlight as usize + 1, Action::ALL.len());
+        assert_eq!(Action::AnnotationDelete as usize + 1, Action::ALL.len());
         let source = include_str!("keymap.rs");
         let body = source.split_once("pub enum Action {").and_then(|(_, rest)| rest.split_once("\n}")).map_or("", |(body, _)| body);
         let declared = body.lines().map(str::trim).filter(|l| l.ends_with(',') && !l.starts_with(['#', '/'])).count();
@@ -1122,7 +1175,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 11);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 11 + 8);
     }
 
     #[test]

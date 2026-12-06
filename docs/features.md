@@ -205,6 +205,29 @@ copy and search) contains those line breaks, also inside a word that was broken.
 <kbd>Esc</kbd> cancels. A sticky note, a mark and a signature
 are moved in only as far as what shows of them, so they can touch the edge of the page.
 
+## Editing annotations
+
+Moving a placed annotation does not need an undo and a new placement. <kbd>e</kbd> <kbd>a</kbd>
+(`edit_annotation`) labels the annotations on the current page like <kbd>d</kbd> <kbd>h</kbd>; type a
+label, or click an annotation with no tool in hand, or press <kbd>e</kbd> on a row of the
+<kbd>g</kbd> <kbd>a</kbd> list. The status bar then reads `EDIT` and the kind (`EDIT highlight`), and the
+annotation is outlined in the theme's accent colour. Only the edit keys work, as in visual mode; they are the
+`annotation_*` actions, which work only here:
+
+- <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> (`annotation_left`, `_down`, `_up`, `_right`) move it by `hints.place_step`
+  page points, times a count, never off the page. A highlight sits on its text and does not move (the status bar says so).
+- <kbd>[</kbd> <kbd>]</kbd> (`annotation_smaller`, `annotation_larger`) change the size of text, a date, a mark or a signature,
+  and the thickness of ink. A note and a highlight have no size.
+- <kbd>1</kbd> to the number of hotbar colours recolour a highlight, ink or a note. Those have no count, as the digits
+  are taken: for the rest of the kinds the digits are the count of the move keys.
+- <kbd>Enter</kbd> (`annotation_text`) opens the bar with the text of a note, text or date; this ends the editing, and the new
+  text joins the session's undo step, so <kbd>u</kbd> takes back both at once.
+- <kbd>d</kbd> (`annotation_delete`) deletes it and leaves.
+- The key that cancels (<kbd>Esc</kbd> by default) leaves, keeping the changes.
+
+The whole session, from picking to leaving, is one undo step: <kbd>u</kbd> puts the annotation back as it was
+(a replacement kept in the sidecar like the other steps), and <kbd>U</kbd> redoes it.
+
 ## Forms
 
 A PDF with a form (AcroForm) shows its fields as they are. Press <kbd>i</kbd>

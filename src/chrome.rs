@@ -201,6 +201,7 @@ impl App {
                 (Purpose::VisualLine, _) => "HINT: line".to_owned(),
                 (Purpose::Link, _) => "HINT: link".to_owned(),
                 (Purpose::DeleteAnnotation, _) => "HINT: delete".to_owned(),
+                (Purpose::EditAnnotation, _) => "HINT: edit".to_owned(),
                 (Purpose::Smart, _) => "HINT: jump to".to_owned(),
                 (Purpose::Overview, _) => "HINT: overview".to_owned(),
                 (Purpose::References, _) => "HINT: what refers to".to_owned(),
@@ -212,6 +213,9 @@ impl App {
         if let Mode::Visual(state) = &self.mode {
             let kind = if state.linewise { "VISUAL LINE" } else { "VISUAL" };
             return format!("{kind}: {} characters", self.selection_text().chars().count());
+        }
+        if let Some(annotation) = self.editing() {
+            return format!("EDIT {}", crate::edit::label(annotation));
         }
         if matches!(self.mode, Mode::Place(_)) {
             return "PLACE: move, enter places, esc cancels".to_owned();
@@ -237,6 +241,9 @@ impl App {
             && !state.pending.is_empty()
         {
             return crate::keymap::notation_of(&state.pending);
+        }
+        if let Mode::Edit(state) = &self.mode {
+            return state.count.map(|c| c.to_string()).unwrap_or_default();
         }
         if let Mode::Visual(state) = &self.mode {
             return format!("{}{}", state.count.map(|c| c.to_string()).unwrap_or_default(), crate::keymap::notation_of(&state.pending));
@@ -796,7 +803,7 @@ impl App {
             let cell = Rect::from_min_size(at, size);
             at += if vertical { vec2(0.0, height) } else { vec2(width, 0.0) };
             let response = ui.interact(cell, ui.scope_id().with(("hotbar", index)), Sense::click());
-            if response.clicked() && !matches!(self.mode, Mode::Visual(_)) {
+            if response.clicked() && !matches!(self.mode, Mode::Visual(_) | Mode::Edit(_)) {
                 clicked = Some(*item);
             }
             self.paint_item(painter, *item, cell, response.hovered());

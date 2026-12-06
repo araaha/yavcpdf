@@ -516,6 +516,11 @@ impl App {
         for annotation in self.side.annotations.iter().filter(|a| shown.contains(&a.page())) {
             self.draw_annotation(painter, view, annotation);
         }
+        if let Some(edited) = self.editing().filter(|a| shown.contains(&a.page())) {
+            let outline = egui::Stroke::new(self.config.view.border.max(1.0), theme.ui_accent.egui());
+            let rect = view.transform(&self.doc.layout, edited.page()).rect(edited.bounds()).expand(2.0);
+            painter.rect_stroke(rect, 0.0, outline, egui::StrokeKind::Outside);
+        }
         self.draw_note_texts(painter, view);
         self.draw_pdf_note_texts(painter, view);
         if let Some((page, points)) = &self.stroke {
@@ -544,6 +549,11 @@ impl App {
         matches!(&self.mode, Mode::Place(PlaceState { field: Some(FieldSign { old: Some(old), .. }), .. }) if *old == id)
     }
 
+    /// Whether the typed text `id` is being retyped in the bar, whose preview stands in for it until Enter.
+    fn retyped(&self, id: u64) -> bool {
+        matches!(&self.mode, Mode::Bar(Bar { kind: BarKind::Entry(Entry { kind: EntryKind::Text, editing: Some(e), .. }), .. }) if *e == id)
+    }
+
     fn draw_annotation(&self, painter: &Painter, view: &View, annotation: &Annotation) {
         match annotation {
             Annotation::Highlight { page, rects, color, .. } => {
@@ -554,6 +564,7 @@ impl App {
             }
             Annotation::Stroke { page, points, color, width, .. } => self.draw_stroke(painter, view, *page, points, *color, *width),
             Annotation::Note { page, at, color, .. } => self.draw_note(painter, view, *page, *at, *color),
+            Annotation::Text { id, .. } if self.retyped(*id) => {}
             Annotation::Text { id, page, at, size, text, lines, .. } => {
                 // Broken again for the interface font in use now, from the stored start (which stays) to the page's edge; the stored
                 // lines are those of the export's Helvetica, which the interface font may not match.

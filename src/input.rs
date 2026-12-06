@@ -158,6 +158,7 @@ impl App {
             Mode::Hint(_) => self.hint_key(ctx, &stroke),
             Mode::Place(_) => self.place_key(&stroke),
             Mode::Visual(_) => self.visual_key(ctx, &stroke),
+            Mode::Edit(_) => self.edit_key(&stroke),
             Mode::Toc(_) => self.toc_key(&stroke),
             Mode::Bookmarks(_) => self.picker_key(Picker::Bookmarks, &stroke),
             Mode::Annotations(_) => self.picker_key(Picker::Annotations, &stroke),
@@ -938,7 +939,7 @@ impl App {
             ui.ctx().set_cursor_icon(CursorIcon::Default);
             return;
         }
-        if matches!(self.mode, Mode::Place(_) | Mode::Visual(_)) {
+        if matches!(self.mode, Mode::Place(_) | Mode::Visual(_) | Mode::Edit(_)) {
             // The keys place the item, or move the caret; the pointer does nothing meanwhile.
             self.hover = None;
             return;
@@ -1062,8 +1063,18 @@ impl App {
                 Some(ClickTarget::Widget(field, widget)) => self.form_activate(field, widget),
                 Some(ClickTarget::Link(link)) => self.follow_link(ctx, link),
                 Some(ClickTarget::Note(note)) => self.shown_note = Some(note),
-                None => {}
+                None => self.click_annotation(under),
             }
+        }
+    }
+
+    /// A click on an annotation with no tool in hand edits it.
+    fn click_annotation(&mut self, under: Option<(usize, [f32; 2])>) {
+        let (Some((page, at)), None, Mode::Normal) = (under, self.tool, &self.mode) else { return };
+        let reach = 4.0 / self.view.zoom;
+        let hit = self.side.annotations.iter().rfind(|a| a.page() == page && a.hit(at, reach)).map(crate::store::Annotation::id);
+        if let Some(id) = hit {
+            self.start_edit(id);
         }
     }
 

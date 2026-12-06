@@ -46,6 +46,8 @@ pub enum Outcome {
     Jump(usize),
     /// Delete the row at this index.
     Delete(usize),
+    /// Edit the row at this index, in the annotations.
+    Edit(usize),
     Close,
 }
 
@@ -97,6 +99,7 @@ pub fn key_step(rows_for: &dyn Fn(&str) -> Vec<usize>, state: &mut PickerState, 
             Some('/') => state.filtering = true,
             Some('d') => return here.map_or(Outcome::None, Outcome::Delete),
             Some('l') => return here.map_or(Outcome::None, Outcome::Jump),
+            Some('e') => return here.map_or(Outcome::None, Outcome::Edit),
             Some('q') => return Outcome::Close,
             _ => {}
         }
@@ -338,6 +341,18 @@ impl Picker {
         }
     }
 
+    /// Edits the annotation of the row at `index`, which closes the list; the bookmarks have nothing to edit.
+    fn edit(self, app: &mut App, index: usize) {
+        if self != Picker::Annotations {
+            return;
+        }
+        if let Some(item) = crate::annotations::items(&app.side.annotations).get(index) {
+            let id = item.id;
+            app.mode = Mode::Normal;
+            app.start_edit(id);
+        }
+    }
+
     /// Deletes the row at `index`, saying so. Whether anything was deleted.
     fn delete(self, app: &mut App, index: usize) -> bool {
         match self {
@@ -387,6 +402,10 @@ impl App {
             }
             Outcome::Jump(row) => {
                 picker.go(self, row);
+                return;
+            }
+            Outcome::Edit(row) => {
+                picker.edit(self, row);
                 return;
             }
             Outcome::Delete(row) => {
@@ -776,6 +795,17 @@ mod tests {
         state.filtering = true;
         assert_eq!(key_step(&rows_for, &mut state, &key("<esc>"), &k), Outcome::None);
         assert!(!state.filtering && state.filter.is_empty());
+    }
+
+    #[test]
+    fn e_edits_the_row_by_its_index_in_the_whole_list_and_only_outside_the_filter() {
+        let k = keymap();
+        let items = crate::annotations::items(&stored());
+        let rows_for = |filter: &str| crate::annotations::rows(&items, filter);
+        let mut state = PickerState { selected: 1, ..PickerState::default() };
+        assert_eq!(key_step(&rows_for, &mut state, &key("e"), &k), Outcome::Edit(1));
+        state.filtering = true;
+        assert_ne!(key_step(&rows_for, &mut state, &key("e"), &k), Outcome::Edit(1), "typed into the filter");
     }
 
     #[test]

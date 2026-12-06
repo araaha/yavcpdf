@@ -86,7 +86,7 @@ fn signing(annotations: &[Annotation], id: u64, page: usize, strokes: store::Str
 /// Points of page kept visible around the placement preview.
 const PREVIEW_MARGIN: f32 = 24.0;
 
-fn apply_annotation_edit(annotations: &mut Vec<Annotation>, edit: Edit, other: &mut dyn FnMut(Edit) -> Edit) -> Edit {
+pub fn apply_annotation_edit(annotations: &mut Vec<Annotation>, edit: Edit, other: &mut dyn FnMut(Edit) -> Edit) -> Edit {
     match edit {
         Edit::Added(items) => {
             annotations.retain(|a| !items.iter().any(|i| i.id() == a.id()));
@@ -146,6 +146,7 @@ fn edits_document(action: Action) -> bool {
             | PlaceLine
             | PlaceSign
             | DeleteAnnotation
+            | EditAnnotation
             | Undo
             | Redo
             | RotateCw
@@ -531,6 +532,7 @@ impl App {
             Action::HintLink => self.mode = Mode::Hint(HintState::new(Purpose::Link)),
             Action::HintForm => self.mode = Mode::Hint(HintState::new(Purpose::Form)),
             Action::DeleteAnnotation => self.mode = Mode::Hint(HintState::new(Purpose::DeleteAnnotation)),
+            Action::EditAnnotation => self.mode = Mode::Hint(HintState::new(Purpose::EditAnnotation)),
             Action::ToggleToc => self.open_toc(),
             Action::ShowBookmarks => self.open_bookmarks(),
             Action::ShowAnnotations => self.open_annotations(),
@@ -853,7 +855,7 @@ impl App {
 
     // Notes and fill & sign.
 
-    fn open_entry(&mut self, entry: Entry, text: String) {
+    pub fn open_entry(&mut self, entry: Entry, text: String) {
         let origin = self.view.anchor(&self.doc.layout);
         self.mode = Mode::Bar(Bar { kind: BarKind::Entry(entry), field: Field::new(text), origin, previous: None, menu: None });
     }
@@ -862,7 +864,7 @@ impl App {
     pub fn edit_note(&mut self, id: u64) {
         let note = self.side.annotations.iter().find(|a| a.id() == id);
         if let Some(Annotation::Note { page, at, text, .. }) = note {
-            let entry = Entry { kind: EntryKind::Note, page: *page, at: *at, editing: Some(id) };
+            let entry = Entry { kind: EntryKind::Note, page: *page, at: *at, editing: Some(id), merge: false };
             let text = text.clone();
             self.open_entry(entry, text);
         }
@@ -1020,13 +1022,13 @@ impl App {
                 None => {
                     let at = kept(self);
                     let corner = [at[0] - NOTE_SIDE / 2.0, at[1] - NOTE_SIDE / 2.0];
-                    self.open_entry(Entry { kind: EntryKind::Note, page, at: corner, editing: None }, String::new());
+                    self.open_entry(Entry { kind: EntryKind::Note, page, at: corner, editing: None, merge: false }, String::new());
                 }
             },
             PlaceItem::Fill(FillItem::Text) => {
                 let at = kept(self);
                 let top = self.text_top(at);
-                self.open_entry(Entry { kind: EntryKind::Text, page, at: top, editing: None }, String::new());
+                self.open_entry(Entry { kind: EntryKind::Text, page, at: top, editing: None, merge: false }, String::new());
             }
             PlaceItem::Fill(FillItem::Date) => self.add_text(page, self.text_top(kept(self)), self.date_text()),
             PlaceItem::Fill(FillItem::Sign) => self.add_signature(SignPlace::At(page, at), false),
@@ -1089,24 +1091,49 @@ impl App {
         if text.is_empty() {
             return;
         }
-        let Entry { kind, page, at, editing } = entry;
+        let Entry { kind, page, at, editing, merge } = entry;
         match (kind, editing) {
-            (EntryKind::Note, Some(id)) => self.replace_note(id, text),
+            (EntryKind::Note, Some(id)) => self.replace_note(id, text, merge),
             (EntryKind::Note, None) => {
                 let (id, color) = (self.side.take_id(), self.current_color());
                 self.add_annotations(vec![Annotation::Note { id, page, at, color, text }]);
             }
-            (EntryKind::Text, _) => self.add_text(page, at, text),
+            (EntryKind::Text, Some(id)) => self.replace_text(id, text, merge),
+            (EntryKind::Text, None) => self.add_text(page, at, text),
         }
     }
 
-    fn replace_note(&mut self, id: u64, new: String) {
-        let Some(slot) = self.side.annotations.iter_mut().find(|a| a.id() == id) else { return };
-        let before = slot.clone();
-        if let Annotation::Note { text, .. } = slot {
+    fn replace_text(&mut self, id: u64, new: String, merge: bool) {
+        let Some(before) = self.side.annotations.iter().find(|a| a.id() == id).cloned() else { return };
+        let Some(changed) = crate::edit::with_text(&before, &new) else { return };
+        let after = self.relaid_text(changed);
+        self.replace_annotation(before, after, merge);
+    }
+
+    fn replace_note(&mut self, id: u64, new: String, merge: bool) {
+        let Some(before) = self.side.annotations.iter().find(|a| a.id() == id).cloned() else { return };
+        let mut after = before.clone();
+        if let Annotation::Note { text, .. } = &mut after {
             *text = new;
         }
-        let after = slot.clone();
+        self.replace_annotation(before, after, merge);
+    }
+
+    /// Puts `after` in place of `before` as one undo step; with `merge`, joined to the step just before if that
+    /// one changed the same annotation to `before`.
+    fn replace_annotation(&mut self, mut before: Annotation, after: Annotation, merge: bool) {
+        let id = after.id();
+        if let Some(slot) = self.side.annotations.iter_mut().find(|a| a.id() == id) {
+            *slot = after.clone();
+        }
+        if merge
+            && let Some(Edit::Replaced { before: first, after: last }) = self.undo.last()
+            && last.id() == id
+            && *last == before
+        {
+            before = first.clone();
+            self.undo.pop();
+        }
         if before != after {
             self.undo.push(Edit::Replaced { before, after });
             self.redo.clear();
@@ -1596,7 +1623,7 @@ impl App {
             Purpose::Grid(_) => self.grid_targets(&areas),
             Purpose::Link => self.link_targets(&areas),
             Purpose::Form => self.form_targets(&areas),
-            Purpose::DeleteAnnotation => self.annotation_targets(&areas),
+            Purpose::DeleteAnnotation | Purpose::EditAnnotation => self.annotation_targets(&areas),
             Purpose::Smart | Purpose::Overview | Purpose::References => {
                 let (targets, references) = if purpose == Purpose::References { self.definition_targets(&areas) } else { self.smart_targets(&areas) };
                 self.hint_references = references;
@@ -1609,7 +1636,7 @@ impl App {
                 Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::Place => "no text here",
                 Purpose::Link => "no links or notes here",
                 Purpose::Form => "no form fields here",
-                Purpose::DeleteAnnotation => "no annotations here",
+                Purpose::DeleteAnnotation | Purpose::EditAnnotation => "no annotations here",
                 Purpose::Smart | Purpose::Overview => "no references here",
                 Purpose::References => "nothing here that is referred to",
                 Purpose::Grid(_) => "nothing in view",
@@ -1662,6 +1689,10 @@ impl App {
             TargetKind::Annotation(id) if placing => {
                 self.mode = Mode::Normal;
                 self.edit_note(id);
+            }
+            TargetKind::Annotation(id) if purpose == Purpose::EditAnnotation => {
+                self.mode = Mode::Normal;
+                self.start_edit(id);
             }
             TargetKind::Reference(index) if purpose == Purpose::References => {
                 self.mode = Mode::Normal;
@@ -2139,6 +2170,7 @@ mod tests {
             PlaceLine,
             PlaceSign,
             DeleteAnnotation,
+            EditAnnotation,
             Undo,
             Redo,
             RotateCw,

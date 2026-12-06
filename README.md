@@ -27,7 +27,7 @@ Highlights
   `/` search, marks, and every binding rebindable in a TOML file
 - **Every command in reach** `:` opens a menu of the commands and of nearly
   every action, each with its keys on the right, filtered as you type
-- **Hints** Select words, follow links and delete annotations by typing a label
+- **Hints** Select words, follow links and delete or edit annotations by typing a label
 - **Smart jump and overview** Go to, or peek at, the figure, table, equation,
   section or citation a reference names, even where the PDF made no link
 - **Portals** Mark a place, go to another and come back

@@ -82,6 +82,10 @@ waits for the <kbd>y</kbd> and no longer goes to the first row.
 `visual_up`, `visual_word`, `visual_back`, `visual_end`, `visual_line_start`, `visual_line_end`,
 `visual_swap`, `visual_highlight`) work only in [visual mode](features.md#visual-mode), like the
 `place_*` actions while placing, so they can share keys with normal mode.
+The `annotation_*` actions (`annotation_left`, `annotation_right`, `annotation_up`, `annotation_down`,
+`annotation_smaller`, `annotation_larger`, `annotation_text`, `annotation_delete`) work only while
+[editing an annotation](features.md#editing-annotations), likewise. Keys are matched one at a time there, so
+only single-stroke bindings work; digits recolour what has a colour and otherwise count the move keys.
 In visual mode keys are matched one at a time, so a multi-key binding (such as `yy` for `yank`, or for a
 `visual_*` action) has no effect there, and a web search whose keys start with a visual-mode key can't be used in it.
 

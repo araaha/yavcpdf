@@ -195,6 +195,7 @@ fill_sign = ["tS"]
 tool_width_down = ["["]
 tool_width_up = ["]"]
 delete_annotation = ["dh"]
+edit_annotation = ["ea"]       # hints over the annotations here; the one picked is edited: moved, resized, recoloured, its text changed
 undo = ["u"]
 redo = ["U"]
 toggle_theme = ["T"]
@@ -234,6 +235,16 @@ visual_line_start = ["0", "^"]
 visual_line_end = ["$"]
 visual_swap = ["o"]          # the caret to the other end of the selection
 visual_highlight = ["H"]
+# annotation_* likewise work only while an annotation is edited (edit_annotation). Digits recolour it from the hotbar,
+# or count the move keys when it has no colour; the key that cancels leaves, keeping the changes.
+annotation_left = ["h"]
+annotation_right = ["l"]
+annotation_up = ["k"]
+annotation_down = ["j"]
+annotation_smaller = ["["]   # smaller text, mark or signature; a thinner line
+annotation_larger = ["]"]
+annotation_text = ["<cr>"]   # change the text of a note, text or date
+annotation_delete = ["d"]
 edit_left = ["<left>"]
 edit_right = ["<right>"]
 edit_word_left = ["<C-left>", "<A-b>"]

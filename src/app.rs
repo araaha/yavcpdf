@@ -200,6 +200,8 @@ pub struct Entry {
     pub page: usize,
     pub at: [f32; 2],
     pub editing: Option<u64>,
+    /// The text replaces what the edit session just before it changed, as one undo step.
+    pub merge: bool,
 }
 
 /// The pad a signature is drawn on. Strokes are in fractions of its width.
@@ -304,6 +306,8 @@ pub enum Mode {
     Hint(HintState),
     Place(PlaceState),
     Visual(VisualState),
+    /// An annotation being edited, which only the edit keys act on.
+    Edit(crate::edit::EditState),
     Toc(TocState),
     Bookmarks(crate::panel::PickerState),
     /// The list of annotations, which shares `PickerState` with the bookmarks.
@@ -516,7 +520,7 @@ pub enum Landing {
 pub enum Edit {
     Added(Vec<Annotation>),
     Removed(Vec<Annotation>),
-    /// A note's text changed.
+    /// An annotation changed: its text, or what an edit session did to it.
     Replaced {
         before: Annotation,
         after: Annotation,
@@ -1086,6 +1090,7 @@ impl App {
     /// Makes `doc`, opened from a file or from standard input, the document shown. `same_file` keeps the view, as
     /// for a reload.
     fn install(&mut self, ctx: &egui::Context, doc: Doc, same_file: bool) {
+        self.leave_edit();
         let source = doc.source.clone();
         // Another document starts with the window as it was, not as the presentation made it.
         if !same_file {
@@ -1441,6 +1446,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.leave_edit();
         self.save();
     }
 

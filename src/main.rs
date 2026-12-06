@@ -13,6 +13,7 @@ mod config;
 mod contents;
 mod doc;
 mod draw;
+mod edit;
 mod export;
 mod field;
 mod form;
