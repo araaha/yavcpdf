@@ -11,7 +11,7 @@ use pdfcraft_render::PageInfo;
 
 use crate::doc::Source;
 use crate::form::{FormValue, Hidden, Report, apply_hidden, fill};
-use crate::store::{Annotation, MarkKind, NOTE_SIDE, mark_rect};
+use crate::store::{Annotation, HighlightStyle, MarkKind, NOTE_SIDE, mark_rect};
 
 const AUTHOR: &str = "yavcpdf";
 const BLACK: [f64; 3] = [0.0; 3];
@@ -70,9 +70,14 @@ fn text_box(at: [f32; 2], size: f32, lines: &[&str]) -> [f32; 4] {
 /// What an annotation is in the PDF: its shape, colour, line width and text.
 fn pdf_form(annotation: &Annotation, page: &PageInfo) -> (Shape, Option<[f64; 3]>, Option<f64>, String) {
     match annotation {
-        Annotation::Highlight { rects, color, text, .. } => {
+        Annotation::Highlight { rects, color, text, style, .. } => {
             let quads = rects.iter().map(|r| user_quad(page, *r)).collect();
-            (Shape::TextMarkup { kind: Markup::Highlight, quads }, Some(rgb(*color)), None, text.clone())
+            let kind = match style {
+                HighlightStyle::Highlight => Markup::Highlight,
+                HighlightStyle::Underline => Markup::Underline,
+                HighlightStyle::StrikeOut => Markup::StrikeOut,
+            };
+            (Shape::TextMarkup { kind, quads }, Some(rgb(*color)), None, text.clone())
         }
         Annotation::Stroke { points, color, width, .. } => {
             let strokes = user_strokes(page, &[points.as_slice()]);
@@ -249,7 +254,14 @@ mod tests {
 
     fn sample() -> Vec<Annotation> {
         vec![
-            Annotation::Highlight { id: 1, page: 0, rects: vec![[72.0, 90.0, 200.0, 104.0]], color: [250, 189, 47], text: "x".to_owned() },
+            Annotation::Highlight {
+                id: 1,
+                page: 0,
+                rects: vec![[72.0, 90.0, 200.0, 104.0]],
+                color: [250, 189, 47],
+                text: "x".to_owned(),
+                style: Default::default(),
+            },
             Annotation::Stroke { id: 2, page: 0, points: vec![[72.0, 200.0], [150.0, 210.0]], color: [1, 2, 3], width: 2.0 },
             Annotation::Stroke { id: 3, page: 0, points: vec![[72.0, 220.0]], color: [1, 2, 3], width: 2.0 },
             Annotation::Note { id: 4, page: 0, at: [300.0, 300.0], color: [250, 189, 47], text: "note".to_owned() },
@@ -310,6 +322,17 @@ mod tests {
         let first = contents.find(&lines[0]);
         let second = contents.find(&lines[1]);
         assert!(first.is_some() && second.is_some() && first < second && contents.contains('\n'), "{contents:?}");
+    }
+
+    #[test]
+    fn an_underline_and_a_strike_go_into_the_copy_as_their_own_subtypes() {
+        let mark =
+            |id, style| Annotation::Highlight { id, page: 0, rects: vec![[72.0, 90.0, 200.0, 104.0]], color: [1, 2, 3], text: "x".to_owned(), style };
+        let list = [mark(1, HighlightStyle::Underline), mark(2, HighlightStyle::StrikeOut)];
+        let written = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &list, &BTreeMap::new(), &Hidden::new()).unwrap().0;
+        let copy = Document::open(Arc::new(written)).unwrap();
+        let subtypes: Vec<String> = pdfcraft_annot::summaries(&copy).into_iter().map(|s| s.subtype).collect();
+        assert_eq!(subtypes, ["Underline", "StrikeOut"]);
     }
 
     #[test]

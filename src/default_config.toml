@@ -181,6 +181,8 @@ add_bookmark = ["M"]          # opens the command line to name one
 toggle_statusbar = ["<C-s>"]
 toggle_hotbar = ["tt"]
 tool_highlight = ["th"]
+tool_underline = ["tu"]
+tool_strike = ["ts"]
 tool_draw = ["td"]
 tool_erase = ["te"]
 tool_note = ["tn"]
@@ -235,6 +237,8 @@ visual_line_start = ["0", "^"]
 visual_line_end = ["$"]
 visual_swap = ["o"]          # the caret to the other end of the selection
 visual_highlight = ["H"]
+visual_underline = ["U"]
+visual_strike = ["S"]
 # annotation_* likewise work only while an annotation is edited (edit_annotation). Digits recolour it from the hotbar,
 # or count the move keys when it has no colour; the key that cancels leaves, keeping the changes.
 annotation_left = ["h"]

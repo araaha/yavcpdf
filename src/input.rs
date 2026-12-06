@@ -1,7 +1,7 @@
 //! Keyboard and pointer input.
 use egui::{CursorIcon, Event, MouseWheelUnit, PointerButton, Pos2, Response, Sense};
 
-use crate::app::{App, Bar, BarKind, ChoiceState, Landing, Mode, Selection, TocState, Tool, VisualState};
+use crate::app::{App, Bar, BarKind, ChoiceState, Landing, Mode, Selection, TocState, Tool, VisualState, markup_style};
 use crate::chrome::ListLayout;
 use crate::field::{Edit, Field};
 use crate::form::{Move, clamp_selected, keep_visible, wheel_step};
@@ -10,6 +10,7 @@ use crate::keymap::{Action, Sequence, Stroke};
 use crate::menu::{Menu, Outcome};
 use crate::panel::Picker;
 use crate::search::Search;
+use crate::store::HighlightStyle;
 use crate::view::Anchor;
 use crate::visual::{self, Motion, Pos};
 
@@ -46,7 +47,7 @@ fn visual_motion(action: Action) -> Option<Motion> {
 }
 
 /// The actions that mean something in visual mode.
-const VISUAL_ACTIONS: [Action; 14] = [
+const VISUAL_ACTIONS: [Action; 16] = [
     Action::VisualLeft,
     Action::VisualRight,
     Action::VisualDown,
@@ -58,6 +59,8 @@ const VISUAL_ACTIONS: [Action; 14] = [
     Action::VisualLineEnd,
     Action::VisualSwap,
     Action::VisualHighlight,
+    Action::VisualUnderline,
+    Action::VisualStrike,
     Action::Yank,
     Action::Visual,
     Action::VisualLine,
@@ -520,7 +523,9 @@ impl App {
         let Mode::Visual(state) = &mut self.mode else { return };
         match action {
             Action::Yank => self.run(ctx, Action::Yank, None),
-            Action::VisualHighlight => self.highlight_selection(),
+            Action::VisualHighlight => self.highlight_selection(HighlightStyle::Highlight),
+            Action::VisualUnderline => self.highlight_selection(HighlightStyle::Underline),
+            Action::VisualStrike => self.highlight_selection(HighlightStyle::StrikeOut),
             Action::Visual if !state.linewise => self.leave_visual(),
             Action::VisualLine if state.linewise => self.leave_visual(),
             Action::Visual | Action::VisualLine => {
@@ -1005,7 +1010,7 @@ impl App {
         }
         let icon = match self.tool {
             Some(Tool::Draw | Tool::Erase | Tool::Note | Tool::Fill) => CursorIcon::Crosshair,
-            Some(Tool::Highlight) => CursorIcon::Text,
+            Some(Tool::Highlight | Tool::Underline | Tool::Strike) => CursorIcon::Text,
             None => self.hover_icon(&response),
         };
         ui.ctx().set_cursor_icon(icon);
@@ -1056,8 +1061,8 @@ impl App {
         }
         if response.drag_stopped() {
             self.drag_anchor = None;
-            if self.tool == Some(Tool::Highlight) {
-                self.highlight_selection();
+            if let Some(style) = self.tool.and_then(markup_style) {
+                self.highlight_selection(style);
             }
         }
         if response.clicked() {

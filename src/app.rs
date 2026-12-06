@@ -89,10 +89,23 @@ pub enum Fit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Highlight,
+    Underline,
+    Strike,
     Draw,
     Erase,
     Note,
     Fill,
+}
+
+/// How the tool marks selected text, if it is one that does.
+pub fn markup_style(tool: Tool) -> Option<crate::store::HighlightStyle> {
+    use crate::store::HighlightStyle;
+    match tool {
+        Tool::Highlight => Some(HighlightStyle::Highlight),
+        Tool::Underline => Some(HighlightStyle::Underline),
+        Tool::Strike => Some(HighlightStyle::StrikeOut),
+        _ => None,
+    }
 }
 
 /// What the fill & sign tool puts on the page.

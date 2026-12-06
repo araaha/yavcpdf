@@ -80,7 +80,7 @@ waits for the <kbd>y</kbd> and no longer goes to the first row.
 `hint_select` (select by hint) is on <kbd>f</kbd> by default; <kbd>v</kbd> is `visual` and
 <kbd>V</kbd> is `visual_line`. The `visual_*` actions (`visual_left`, `visual_right`, `visual_down`,
 `visual_up`, `visual_word`, `visual_back`, `visual_end`, `visual_line_start`, `visual_line_end`,
-`visual_swap`, `visual_highlight`) work only in [visual mode](features.md#visual-mode), like the
+`visual_swap`, `visual_highlight`, `visual_underline`, `visual_strike`) work only in [visual mode](features.md#visual-mode), like the
 `place_*` actions while placing, so they can share keys with normal mode.
 The `annotation_*` actions (`annotation_left`, `annotation_right`, `annotation_up`, `annotation_down`,
 `annotation_smaller`, `annotation_larger`, `annotation_text`, `annotation_delete`, `annotation_word_forward`,

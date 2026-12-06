@@ -42,7 +42,7 @@ are actions you can rebind under `[keys]`, and as with the `place_*` keys they w
 mode, so they can share keys with normal mode. Motions take a count (<kbd>3</kbd> <kbd>w</kbd>) and
 cross page boundaries, and the view scrolls to keep the caret in sight. <kbd>y</kbd> copies the
 selection (joined as `view.copy_reflow` says) and leaves; the web search keys search it and stay in
-the mode; <kbd>H</kbd> highlights it in the current hotbar colour and leaves; <kbd>Esc</kbd> or
+the mode; <kbd>H</kbd> highlights it, <kbd>U</kbd> underlines it and <kbd>S</kbd> strikes it through, in the current hotbar colour, and leaves; <kbd>Esc</kbd> or
 <kbd>Ctrl</kbd>+<kbd>C</kbd> leaves and clears the selection. The status bar shows `VISUAL` or
 `VISUAL LINE` and the number of characters selected, and the caret is drawn as a bar by default, so it does not
 rely on colour alone; `view.caret` ([Configuration](configuration.md)) sets its shape and the theme's `caret` colour ([Themes](configuration.md#themes)) its colour. The selection follows the PDF's text order, so across columns it goes in that order.
@@ -55,7 +55,7 @@ has no effect there, and a web search whose keys start with a visual-mode key ca
 Hints cover the current page only (the one the status bar shows), the part of
 it showing, however far out you zoom. <kbd>f</kbd> labels every word there. Type a label for the first word, then
 one for the last word, or <kbd>Enter</kbd> for just the first. With the
-highlight tool on, the selection is highlighted directly; without it,
+highlight, underline or strike-through tool on, the selection is marked directly; without it,
 <kbd>y</kbd> copies it.
 
 <kbd>F</kbd> covers every link there in the theme's `hint_link` colour and numbers
@@ -141,13 +141,16 @@ lands there at `view.jump_position`; one that names only the page lands at its t
 ## Annotations
 
 Choose a tool from the hotbar keys: <kbd>t</kbd> <kbd>h</kbd> highlights,
+<kbd>t</kbd> <kbd>u</kbd> underlines, <kbd>t</kbd> <kbd>s</kbd> strikes text through,
 <kbd>t</kbd> <kbd>d</kbd> draws, <kbd>t</kbd> <kbd>e</kbd> erases and
 <kbd>t</kbd> <kbd>n</kbd> adds sticky notes. They are kept beside the PDF, not
 in it; see [What is stored where](configuration.md#what-is-stored-where).
+A highlight is a translucent box over the text; an underline and a strike-through are a line under and through the text. All are
+drawn in the hotbar colour.
 
 **The list.** <kbd>g</kbd> <kbd>a</kbd> (or `:annotations`) lists every annotation in the order of
 the document, by page and then top to bottom. A row shows the page label, a swatch of the
-colour, the kind and the text: a highlight's text with its lines joined and
+colour, the kind (highlight, underline or strike-through) and the text: a highlight's text with its lines joined and
 its hyphenation undone, as copying does, a note's text, or the text of fill & sign text and dates;
 ink and other marks show just the kind. <kbd>/</kbd> filters by that text. Enter, <kbd>l</kbd> or a
 click jumps there, at `view.jump_position`, through the jump history. <kbd>d</kbd> or <kbd>Delete</kbd>
@@ -215,18 +218,18 @@ annotation is outlined in the theme's accent colour. Only the edit keys work, as
 `annotation_*` actions, which work only here:
 
 - <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> (`annotation_left`, `_down`, `_up`, `_right`) move it by `hints.place_step`
-  page points, times a count, never off the page. A highlight sits on its text and does not move (the status bar says so).
+  page points, times a count, never off the page. A highlight, underline or strike-through sits on its text and does not move (the status bar says so).
 - <kbd>[</kbd> <kbd>]</kbd> (`annotation_smaller`, `annotation_larger`) change the size of text, a date, a mark or a signature,
-  and the thickness of ink. A note and a highlight have no size.
-- <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> (`annotation_word_forward`, `_word_back`, `_word_end`) move an end of a highlight a word on, back
+  and the thickness of ink. A note and a highlight, underline or strike-through have no size.
+- <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> (`annotation_word_forward`, `_word_back`, `_word_end`) move an end of a highlight, underline or strike-through a word on, back
   or to a word end, as in [visual mode](#visual-mode), and <kbd>o</kbd> (`annotation_swap_end`) switches which end moves. The
-  rectangles and the stored text are made again from the text now under the highlight, so the <kbd>g</kbd> <kbd>a</kbd> list and the
-  Markdown export follow. The ends stay on the page of the highlight, and the digits recolour a highlight, so there is no count here.
-- The mouse works too: dragging the edited annotation, or one grabbed from normal mode with no tool in hand (not a highlight, whose
+  rectangles and the stored text are made again from the text now under it, so the <kbd>g</kbd> <kbd>a</kbd> list and the
+  Markdown export follow. The ends stay on the page of the annotation, and the digits recolour it, so there is no count here.
+- The mouse works too: dragging the edited annotation, or one grabbed from normal mode with no tool in hand (not a highlight, underline or strike-through, whose
   drag selects text), moves it, never off the page, and dragging a corner of the box of text, a date, a mark or a signature resizes
   it, within the limits of <kbd>[</kbd> <kbd>]</kbd>. A press elsewhere does nothing. The session stays open after the drag, and
   everything is one undo step: <kbd>Esc</kbd> ends the session, and then <kbd>u</kbd> undoes it. A key pressed during a drag ends the drag.
-- <kbd>1</kbd> to the number of hotbar colours recolour a highlight, ink or a note. Those have no count, as the digits
+- <kbd>1</kbd> to the number of hotbar colours recolour a highlight, underline, strike-through, ink or a note. Those have no count, as the digits
   are taken: for the rest of the kinds the digits are the count of the move keys.
 - <kbd>Enter</kbd> (`annotation_text`) opens the bar with the text of a note, text or date; this ends the editing, and the new
   text joins the session's undo step, so <kbd>u</kbd> takes back both at once.
@@ -389,17 +392,17 @@ is no way to protect it in place.
 
 ## Exporting annotations and forms
 
-`:export-notes` writes the highlights and notes, and only those, to a Markdown file:
+`:export-notes` writes the highlights, underlines, strike-throughs and notes, and only those, to a Markdown file:
 `{name}-notes.md` beside the document unless given a path, never replacing a file
 without `:export-notes!`. It has a `# ` heading with the document's title (or its file
 name), a `## Page` heading with the page's label for each page that has any, each
-highlight as a `>` quote and each note as plain text after it. A note on or right next
+highlight as a `>` quote (an underline or strike-through is a quote that starts with its kind in brackets) and each note as plain text after it. A note on or right next
 to a highlight goes under that highlight. Ink and fill & sign marks are left out; with no
-highlight or note nothing is written. A highlight keeps its text with it, so no page
+highlight, underline, strike-through or note nothing is written. A highlight keeps its text with it, so no page
 has to be loaded first.
 
 `:export` is how annotations leave the viewer: it writes a copy with all of them
-in it as PDF annotations, as `{name}-annotated.pdf` beside the document unless
+in it as PDF annotations (a highlight, underline or strike-through is written as a Highlight, Underline or StrikeOut annotation), as `{name}-annotated.pdf` beside the document unless
 given a path. The values filled into a form go into the copy as the fields' real
 values, with their appearances, so any viewer shows them, and the form stays
 fillable; a document with only filled-in fields and no annotations exports too.

@@ -172,6 +172,31 @@ pub fn mark_ink(mark: MarkKind, size: f32) -> [f32; 4] {
     }
 }
 
+/// How a run of text is marked: shaded, underlined or struck through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HighlightStyle {
+    #[default]
+    Highlight,
+    Underline,
+    StrikeOut,
+}
+
+impl HighlightStyle {
+    /// What it is called in lists and the status bar.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Highlight => "highlight",
+            Self::Underline => "underline",
+            Self::StrikeOut => "strike-through",
+        }
+    }
+
+    fn is_highlight(&self) -> bool {
+        *self == Self::Highlight
+    }
+}
+
 /// A mark made on a page, in page points. What fill & sign adds has no colour of its own: it is
 /// shown in the page's text colour and exported black, as it would be written on paper.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -183,6 +208,9 @@ pub enum Annotation {
         rects: Vec<[f32; 4]>,
         color: [u8; 3],
         text: String,
+        /// Absent in a sidecar saved before underlining and striking through, which is a highlight.
+        #[serde(default, skip_serializing_if = "HighlightStyle::is_highlight")]
+        style: HighlightStyle,
     },
     Stroke {
         id: u64,
@@ -1267,7 +1295,14 @@ mod tests {
     }
 
     fn highlight(id: u64) -> Annotation {
-        Annotation::Highlight { id, page: 2, rects: vec![[10.0, 10.0, 50.0, 20.0]], color: [1, 2, 3], text: "words".to_owned() }
+        Annotation::Highlight {
+            id,
+            page: 2,
+            rects: vec![[10.0, 10.0, 50.0, 20.0]],
+            color: [1, 2, 3],
+            text: "words".to_owned(),
+            style: HighlightStyle::Highlight,
+        }
     }
 
     #[test]
@@ -1284,6 +1319,16 @@ mod tests {
         let (loaded, warning) = store.load(Some(Path::new("/doc.pdf")));
         assert!(warning.is_none());
         assert_eq!(loaded, Sidecar { path: "/doc.pdf".to_owned(), ..sidecar });
+    }
+
+    #[test]
+    fn a_highlight_saved_without_a_style_loads_as_a_highlight_and_a_style_survives() {
+        let old = r#"{"kind":"highlight","id":1,"page":0,"rects":[[1.0,1.0,5.0,5.0]],"color":[1,2,3],"text":"t"}"#;
+        let Annotation::Highlight { style, .. } = serde_json::from_str(old).unwrap() else { panic!("a highlight") };
+        assert_eq!(style, HighlightStyle::Highlight);
+        let Annotation::Highlight { rects, color, text, .. } = highlight(1) else { panic!("a highlight") };
+        let struck = Annotation::Highlight { id: 1, page: 2, rects, color, text, style: HighlightStyle::StrikeOut };
+        assert_eq!(serde_json::from_str::<Annotation>(&serde_json::to_string(&struck).unwrap()).unwrap(), struck);
     }
 
     #[test]

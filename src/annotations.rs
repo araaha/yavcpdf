@@ -50,7 +50,7 @@ pub fn highlight_text(rects: &[[f32; 4]], text: &str) -> String {
 
 fn item(annotation: &Annotation) -> Item {
     let (kind, color, text) = match annotation {
-        Annotation::Highlight { rects, color, text, .. } => ("highlight", Some(*color), highlight_text(rects, text)),
+        Annotation::Highlight { rects, color, text, style, .. } => (style.label(), Some(*color), highlight_text(rects, text)),
         Annotation::Stroke { color, .. } => ("ink", Some(*color), String::new()),
         Annotation::Note { color, text, .. } => ("note", Some(*color), text.trim().to_owned()),
         Annotation::Text { text, .. } => ("text", None, text.trim().to_owned()),
@@ -78,6 +78,11 @@ pub fn rows(items: &[Item], filter: &str) -> Vec<usize> {
     items.iter().enumerate().filter(|(_, i)| i.text.to_lowercase().contains(&filter)).map(|(i, _)| i).collect()
 }
 
+/// Whether the kind of an item is a mark on text: a highlight, underline or strike-through.
+fn marks_text(kind: &str) -> bool {
+    matches!(kind, "highlight" | "underline" | "strike-through")
+}
+
 fn near(note: &Item, highlight: &Item) -> bool {
     let n = note.bounds;
     highlight.rects.iter().any(|r| n[0] <= r[2] + NEAR && n[2] >= r[0] - NEAR && n[1] <= r[3] + NEAR && n[3] >= r[1] - NEAR)
@@ -91,13 +96,13 @@ fn quote(text: &str) -> String {
 /// The highlights and notes as Markdown under `title`, with a heading for each page by its label (`labels[page]`). A note on or next
 /// to a highlight comes under it. `None` when there is nothing to write.
 pub fn markdown(title: &str, items: &[Item], labels: &[String]) -> Option<String> {
-    let used = |i: &&Item| matches!(i.kind, "highlight" | "note") && !i.text.is_empty();
+    let used = |i: &&Item| matches!(i.kind, "highlight" | "underline" | "strike-through" | "note") && !i.text.is_empty();
     let items: Vec<&Item> = items.iter().filter(used).collect();
     if items.is_empty() {
         return None;
     }
     // Each note goes under the first highlight it is near, if any.
-    let owner = |n: usize| items.iter().position(|h| h.kind == "highlight" && h.page == items[n].page && near(items[n], h));
+    let owner = |n: usize| items.iter().position(|h| marks_text(h.kind) && h.page == items[n].page && near(items[n], h));
     let owners: Vec<Option<usize>> = (0..items.len()).map(|n| if items[n].kind == "note" { owner(n) } else { None }).collect();
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut blocks = vec![format!("# {title}")];
@@ -110,8 +115,8 @@ pub fn markdown(title: &str, items: &[Item], labels: &[String]) -> Option<String
             page = Some(item.page);
             blocks.push(format!("## Page {}", labels.get(item.page).cloned().unwrap_or_else(|| (item.page + 1).to_string())));
         }
-        if item.kind == "highlight" {
-            blocks.push(quote(&item.text));
+        if marks_text(item.kind) {
+            blocks.push(if item.kind == "highlight" { quote(&item.text) } else { quote(&format!("({}) {}", item.kind, item.text)) });
             blocks.extend((0..items.len()).filter(|m| owners[*m] == Some(n)).map(|m| items[m].text.clone()));
         } else {
             blocks.push(item.text.clone());
@@ -159,7 +164,7 @@ mod tests {
 
     fn highlight(id: u64, page: usize, top: f32, text: &str) -> Annotation {
         let rects = text.split('\n').enumerate().map(|(i, _)| [72.0, top + i as f32 * 14.0, 300.0, top + 12.0 + i as f32 * 14.0]).collect();
-        Annotation::Highlight { id, page, rects, color: [250, 189, 47], text: text.to_owned() }
+        Annotation::Highlight { id, page, rects, color: [250, 189, 47], text: text.to_owned(), style: Default::default() }
     }
 
     fn note(id: u64, page: usize, at: [f32; 2], text: &str) -> Annotation {
@@ -168,6 +173,19 @@ mod tests {
 
     fn labels() -> Vec<String> {
         ["i", "ii", "1"].map(String::from).to_vec()
+    }
+
+    #[test]
+    fn an_underline_and_a_strike_are_listed_and_exported_with_their_kind() {
+        let mark = |id, top, style| match highlight(id, 0, top, "words") {
+            Annotation::Highlight { id, page, rects, color, text, .. } => Annotation::Highlight { id, page, rects, color, text, style },
+            other => other,
+        };
+        let list = [mark(1, 100.0, crate::store::HighlightStyle::Underline), mark(2, 200.0, crate::store::HighlightStyle::StrikeOut)];
+        let kinds: Vec<_> = items(&list).iter().map(|i| i.kind).collect();
+        assert_eq!(kinds, ["underline", "strike-through"]);
+        let md = markdown("T", &items(&list), &labels()).unwrap();
+        assert!(md.contains("underline") && md.contains("strike-through") && md.contains("words"), "{md}");
     }
 
     #[test]

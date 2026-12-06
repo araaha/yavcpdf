@@ -10,7 +10,7 @@ use crate::cache::TileKey;
 use crate::config::{CaretType, Color};
 use crate::hint::{HintState, LabelLayout, Metrics, PAD, Purpose, Target, fitted_size, ink_extent, label_chars, label_layout, next_and_later};
 use crate::present::{PREFETCH_AHEAD, PREFETCH_BEHIND};
-use crate::store::{Annotation, MarkKind, NOTE_SIDE, Portal, mark_rect};
+use crate::store::{Annotation, HighlightStyle, MarkKind, NOTE_SIDE, Portal, mark_rect};
 use crate::view::{View, rotate_point, tile_side, tile_uv, tiles_crossing, visible_pixels};
 
 const UV: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -556,10 +556,17 @@ impl App {
 
     fn draw_annotation(&self, painter: &Painter, view: &View, annotation: &Annotation) {
         match annotation {
-            Annotation::Highlight { page, rects, color, .. } => {
+            Annotation::Highlight { page, rects, color, style, .. } => {
                 let t = view.transform(&self.doc.layout, *page);
                 for r in rects {
-                    painter.rect_filled(t.rect(*r), 0.0, translucent(*color, 110));
+                    let colour = Color32::from_rgb(color[0], color[1], color[2]);
+                    if *style == HighlightStyle::Highlight {
+                        painter.rect_filled(t.rect(*r), 0.0, translucent(*color, 110));
+                    } else if let Some([from, to]) = highlight_line(*r, *style) {
+                        // As thick as a twelfth of the box is high.
+                        let width = ((r[3] - r[1]).abs() * t.scale / 12.0).max(1.0);
+                        painter.line_segment([t.point(from), t.point(to)], Stroke::new(width, colour));
+                    }
                 }
             }
             Annotation::Stroke { page, points, color, width, .. } => self.draw_stroke(painter, view, *page, points, *color, *width),
@@ -879,8 +886,34 @@ fn char_inks(painter: &Painter, font: &FontId, chars: &[char]) -> HashMap<char, 
     inks.filter(|(_, ink)| ink[2] > ink[0]).collect()
 }
 
+/// The two page points of the line an underline or strike-through draws over the rectangle `r`; none for a plain highlight.
+/// Page y grows downwards, so the foot of the text is the larger y.
+fn highlight_line(r: [f32; 4], style: HighlightStyle) -> Option<[[f32; 2]; 2]> {
+    let (top, bottom) = (r[1].min(r[3]), r[1].max(r[3]));
+    let y = match style {
+        HighlightStyle::Highlight => return None,
+        HighlightStyle::Underline => bottom - 0.12 * (bottom - top),
+        HighlightStyle::StrikeOut => (top + bottom) / 2.0,
+    };
+    Some([[r[0], y], [r[2], y]])
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_underline_is_nearer_the_foot_than_a_strike_and_both_span_the_width() {
+        use super::{HighlightStyle, highlight_line};
+        let r = [10.0, 20.0, 50.0, 32.0];
+        let under = highlight_line(r, HighlightStyle::Underline).unwrap();
+        let strike = highlight_line(r, HighlightStyle::StrikeOut).unwrap();
+        assert!(under[0][1] > strike[0][1] && under[0][1] < r[3]);
+        for line in [under, strike] {
+            assert_eq!((line[0][0], line[1][0]), (r[0], r[2]));
+            assert_eq!(line[0][1], line[1][1]);
+        }
+        assert!(highlight_line(r, HighlightStyle::Highlight).is_none());
+    }
+
     #[test]
     fn text_preview_rect_and_caret_stay_inside() {
         let rect = super::text_preview_rect([10.0, 20.0], [40.0, 12.0]);

@@ -66,13 +66,19 @@ const SIGNATURE_MIN: f32 = 10.0;
 /// What the annotation is called in the status bar.
 pub fn label(annotation: &Annotation) -> &'static str {
     match annotation {
-        Annotation::Highlight { .. } => "highlight",
+        Annotation::Highlight { style, .. } => style.label(),
         Annotation::Stroke { .. } => "ink",
         Annotation::Note { .. } => "note",
         Annotation::Text { .. } => "text",
         Annotation::Mark { .. } => "mark",
         Annotation::Signature { .. } => "signature",
     }
+}
+
+/// The label with "a" or "an" before it.
+fn with_article(label: &str) -> String {
+    let article = if label.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+    format!("{article} {label}")
 }
 
 /// Whether the annotation has a colour of its own, which the digits then choose.
@@ -167,11 +173,11 @@ pub fn highlight_span(text: &PageText, rects: &[[f32; 4]], stored: &str) -> Opti
 /// The highlight over the glyphs between its two ends, both included, with the rectangles and the text of what is there now;
 /// none for what is no highlight or when no text is under the ends.
 pub fn rehighlighted(annotation: &Annotation, text: &PageText, (anchor, caret): (usize, usize)) -> Option<Annotation> {
-    let Annotation::Highlight { id, page, color, .. } = annotation else { return None };
+    let Annotation::Highlight { id, page, color, style, .. } = annotation else { return None };
     let last = text.glyphs.len().checked_sub(1)?;
     let range = anchor.min(caret).min(last)..anchor.max(caret).min(last) + 1;
     let rects = text.line_rects(range.clone());
-    (!rects.is_empty()).then(|| Annotation::Highlight { id: *id, page: *page, rects, color: *color, text: text.text_of(range) })
+    (!rects.is_empty()).then(|| Annotation::Highlight { id: *id, page: *page, rects, color: *color, text: text.text_of(range), style: *style })
 }
 
 /// The corner of `bounds` within `reach` of `at`, as `DragKind::Corner` numbers them; the nearest if several.
@@ -324,7 +330,7 @@ impl App {
     fn change_edited(&mut self, why: &str, change: impl FnOnce(&Self, &Annotation) -> Option<Annotation>) {
         let Some(current) = self.editing() else { return };
         let Some(changed) = change(self, current) else {
-            self.say(format!("a {} has no {why}", label(current)));
+            self.say(format!("{} has no {why}", with_article(label(current))));
             return;
         };
         self.put_edited(changed);
@@ -413,7 +419,7 @@ impl App {
     fn edit_ends(&mut self, action: Action, count: u32) {
         let Some(Annotation::Highlight { page, rects, text: stored, .. }) = self.editing().cloned() else {
             let label = self.editing().map_or("", label);
-            self.say(format!("a {label} has no ends to move"));
+            self.say(format!("{} has no ends to move", with_article(label)));
             return;
         };
         let Some(text) = self.doc.text.get(page).cloned().flatten() else {
@@ -422,7 +428,8 @@ impl App {
         };
         let Mode::Edit(state) = &self.mode else { return };
         let Some((anchor, mut caret)) = state.ends.or_else(|| highlight_span(&text, &rects, &stored)) else {
-            self.say("the text under the highlight is not what it was made from");
+            let label = self.editing().map_or("highlight", label);
+            self.say(format!("the text under the {label} is not what it was made from"));
             return;
         };
         let motion = match action {
@@ -441,7 +448,8 @@ impl App {
                     (false, false) => 0,
                 };
                 if now == caret {
-                    self.say("the highlight cannot go further on its page");
+                    let label = self.editing().map_or("highlight", label);
+                    self.say(format!("the {label} cannot go further on its page"));
                     return;
                 }
                 caret = now;
@@ -575,7 +583,14 @@ mod tests {
 
     #[test]
     fn a_highlight_does_not_move() {
-        let highlight = Annotation::Highlight { id: 1, page: 0, rects: vec![[1.0, 1.0, 20.0, 9.0]], color: [0; 3], text: String::new() };
+        let highlight = Annotation::Highlight {
+            id: 1,
+            page: 0,
+            rects: vec![[1.0, 1.0, 20.0, 9.0]],
+            color: [0; 3],
+            text: String::new(),
+            style: Default::default(),
+        };
         assert_eq!(moved(&highlight, [5.0, 5.0], PAGE), None);
     }
 
@@ -690,6 +705,15 @@ mod tests {
     }
 
     #[test]
+    fn re_extending_an_underline_keeps_it_an_underline() {
+        let page = line_page("ab cd ef");
+        let Annotation::Highlight { id, page: at, rects, color, text, .. } = highlight_of("ab") else { panic!("a highlight") };
+        let under = Annotation::Highlight { id, page: at, rects, color, text, style: crate::store::HighlightStyle::Underline };
+        let Some(Annotation::Highlight { style, .. }) = rehighlighted(&under, &page, (0, 4)) else { panic!("a highlight") };
+        assert_eq!(style, crate::store::HighlightStyle::Underline);
+    }
+
+    #[test]
     fn extending_a_highlight_with_word_forward_updates_its_rects_and_text() {
         let page = line_page("ab cd ef");
         let texts = [Some(std::sync::Arc::new(line_page("ab cd ef")))];
@@ -734,11 +758,11 @@ mod tests {
     }
 
     fn highlight_of(text: &str) -> Annotation {
-        Annotation::Highlight { id: 1, page: 0, rects: vec![[0.0, 0.0, 20.0, 10.0]], color: [0; 3], text: text.to_owned() }
+        Annotation::Highlight { id: 1, page: 0, rects: vec![[0.0, 0.0, 20.0, 10.0]], color: [0; 3], text: text.to_owned(), style: Default::default() }
     }
 
     fn highlight_over(rects: &[[f32; 4]], text: &str) -> Annotation {
-        Annotation::Highlight { id: 1, page: 0, rects: rects.to_vec(), color: [0; 3], text: text.to_owned() }
+        Annotation::Highlight { id: 1, page: 0, rects: rects.to_vec(), color: [0; 3], text: text.to_owned(), style: Default::default() }
     }
 
     #[test]

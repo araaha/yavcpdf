@@ -10,7 +10,7 @@ use pdfcraft_render::{LinkTarget, PageText};
 
 use crate::app::{
     App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, Mode, PasswordState, PendingPortal, PlaceItem, PlaceState,
-    Selection, SignPad, SignPlace, TocState, Tool,
+    Selection, SignPad, SignPlace, TocState, Tool, markup_style,
 };
 use crate::config::{Theme, expand_home};
 use crate::doc::dest_spot;
@@ -21,7 +21,7 @@ use crate::keymap::{Action, Bound};
 use crate::protect::{Job, Security};
 use crate::search::{Match, Search};
 use crate::smart::{Line, Reference, definitions_on, find_definitions, lines_of, mentioned, mentions_of, references_in, touches};
-use crate::store::{self, Annotation, MarkKind, NOTE_SIDE, Portal, Sidecar};
+use crate::store::{self, Annotation, HighlightStyle, MarkKind, NOTE_SIDE, Portal, Sidecar};
 use crate::view::{Anchor, Layout, normalize_rotation};
 
 /// What picking a place to sign comes to.
@@ -126,6 +126,8 @@ fn edits_document(action: Action) -> bool {
             | EditPortal
             | HintForm
             | ToolHighlight
+            | ToolUnderline
+            | ToolStrike
             | ToolDraw
             | ToolErase
             | ToolNote
@@ -675,15 +677,15 @@ impl App {
         self.config.hotbar.colors[self.color.min(self.config.hotbar.colors.len() - 1)].rgb()
     }
 
-    /// Turns the selection into highlights.
-    pub fn highlight_selection(&mut self) {
+    /// Turns the selection into highlights, underlines or strike-throughs.
+    pub fn highlight_selection(&mut self, style: HighlightStyle) {
         let color = self.current_color();
         let mut added = Vec::new();
         for (page, range) in self.selection_parts() {
             let Some(text) = self.doc.text[page].clone() else { continue };
             let rects = text.line_rects(range.clone());
             if !rects.is_empty() {
-                added.push(Annotation::Highlight { id: self.side.take_id(), page, rects, color, text: text.text_of(range) });
+                added.push(Annotation::Highlight { id: self.side.take_id(), page, rects, color, text: text.text_of(range), style });
             }
         }
         self.clear_selection();
@@ -770,9 +772,9 @@ impl App {
     }
 
     fn pick_tool(&mut self, tool: Tool) {
-        // A selection made first is highlighted at once.
-        if tool == Tool::Highlight && self.selection.is_some() {
-            self.highlight_selection();
+        // A selection made first is marked at once.
+        if let Some(style) = markup_style(tool).filter(|_| self.selection.is_some()) {
+            self.highlight_selection(style);
             return;
         }
         self.set_tool(if self.tool == Some(tool) { None } else { Some(tool) });
@@ -826,6 +828,8 @@ impl App {
     fn run_marking(&mut self, action: Action) {
         match action {
             Action::ToolHighlight => self.pick_tool(Tool::Highlight),
+            Action::ToolUnderline => self.pick_tool(Tool::Underline),
+            Action::ToolStrike => self.pick_tool(Tool::Strike),
             Action::ToolDraw => self.pick_tool(Tool::Draw),
             Action::ToolErase => self.pick_tool(Tool::Erase),
             Action::ToolNote => self.pick_tool(Tool::Note),
@@ -1656,8 +1660,8 @@ impl App {
         let (first, last) = if (end.0, end.1) < (start.0, start.1) { (end, start) } else { (start, end) };
         self.selection = Some(Selection::new((first.0, first.1), (last.0, last.2)));
         self.mode = Mode::Normal;
-        if self.tool == Some(Tool::Highlight) {
-            self.highlight_selection();
+        if let Some(style) = self.tool.and_then(markup_style) {
+            self.highlight_selection(style);
         }
     }
 
@@ -2150,6 +2154,8 @@ mod tests {
             EditPortal,
             HintForm,
             ToolHighlight,
+            ToolUnderline,
+            ToolStrike,
             ToolDraw,
             ToolErase,
             ToolNote,

@@ -31,7 +31,7 @@ Highlights
 - **Smart jump and overview** Go to, or peek at, the figure, table, equation,
   section or citation a reference names, even where the PDF made no link
 - **Portals** Mark a place, go to another and come back
-- **Annotations** Highlight, draw, sticky notes, and fill & sign are kept
+- **Annotations** Highlight, underline, strike through, draw, sticky notes, and fill & sign are kept
   beside the PDF and written into a copy on demand
 - **Forms** Fill in the text fields, check boxes, radio buttons and drop-downs
   of a PDF form by hint or click, and write the answers into a copy on demand
@@ -310,7 +310,7 @@ where a window goes, so `+X+Y` may be ignored.
 | <kbd>F</kbd> / <kbd>f</kbd> / <kbd>i</kbd> | Follow a link / select text / fill in a form field, by hint |
 | <kbd>v</kbd> / <kbd>V</kbd> | Visual mode: select and extend text by character / by line from the keyboard |
 | <kbd>Alt</kbd>+<kbd>O</kbd> / <kbd>Alt</kbd>+<kbd>I</kbd> | Jump back / forward |
-| <kbd>t</kbd> <kbd>h</kbd> / <kbd>t</kbd> <kbd>n</kbd> / <kbd>t</kbd> <kbd>f</kbd> | Highlight, sticky note, fill & sign tool |
+| <kbd>t</kbd> <kbd>h</kbd> / <kbd>t</kbd> <kbd>u</kbd> / <kbd>t</kbd> <kbd>s</kbd> / <kbd>t</kbd> <kbd>n</kbd> / <kbd>t</kbd> <kbd>f</kbd> | Highlight, underline, strike-through, sticky note, fill & sign tool |
 | <kbd>u</kbd> / <kbd>U</kbd> | Undo / redo |
 | <kbd>:</kbd> / <kbd>q</kbd> | Command menu / quit |
 
@@ -359,7 +359,7 @@ More: [Table of contents](docs/features.md#table-of-contents)
 
 ### Annotations
 
-Highlight, draw, erase and add sticky notes from the hotbar tools. They are kept beside the PDF, not in it. <kbd>g</kbd> <kbd>a</kbd> lists them, and `:export` writes them into a copy.
+Highlight, underline, strike through, draw, erase and add sticky notes from the hotbar tools. They are kept beside the PDF, not in it. <kbd>g</kbd> <kbd>a</kbd> lists them, and `:export` writes them into a copy.
 
 https://github.com/user-attachments/assets/46adf676-bf83-4f53-9ee7-2eb02d1cef15
 

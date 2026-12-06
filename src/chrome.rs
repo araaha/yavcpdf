@@ -225,6 +225,8 @@ impl App {
         }
         match self.tool {
             Some(Tool::Highlight) => "HIGHLIGHT".to_owned(),
+            Some(Tool::Underline) => "UNDERLINE".to_owned(),
+            Some(Tool::Strike) => "STRIKE".to_owned(),
             Some(Tool::Draw) => "DRAW".to_owned(),
             Some(Tool::Erase) => "ERASE".to_owned(),
             Some(Tool::Note) => "NOTE".to_owned(),
@@ -706,6 +708,8 @@ impl App {
     fn hotbar_items(&self) -> Vec<Item> {
         let mut items = vec![
             Item::Tool(Tool::Highlight, "Highlight"),
+            Item::Tool(Tool::Underline, "Underline"),
+            Item::Tool(Tool::Strike, "Strike"),
             Item::Tool(Tool::Draw, "Draw"),
             Item::Tool(Tool::Erase, "Erase"),
             Item::Tool(Tool::Note, "Note"),
@@ -748,6 +752,8 @@ impl App {
     fn item_clicked(&mut self, ctx: &egui::Context, item: Item) {
         match item {
             Item::Tool(Tool::Highlight, _) => self.run(ctx, Action::ToolHighlight, None),
+            Item::Tool(Tool::Underline, _) => self.run(ctx, Action::ToolUnderline, None),
+            Item::Tool(Tool::Strike, _) => self.run(ctx, Action::ToolStrike, None),
             Item::Tool(Tool::Draw, _) => self.run(ctx, Action::ToolDraw, None),
             Item::Tool(Tool::Erase, _) => self.run(ctx, Action::ToolErase, None),
             Item::Tool(Tool::Note, _) => self.run(ctx, Action::ToolNote, None),

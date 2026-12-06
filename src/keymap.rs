@@ -65,6 +65,8 @@ pub enum Action {
     ToggleStatusbar,
     ToggleHotbar,
     ToolHighlight,
+    ToolUnderline,
+    ToolStrike,
     ToolDraw,
     ToolErase,
     ToolNote,
@@ -137,6 +139,8 @@ pub enum Action {
     VisualLineEnd,
     VisualSwap,
     VisualHighlight,
+    VisualUnderline,
+    VisualStrike,
     AnnotationLeft,
     AnnotationRight,
     AnnotationUp,
@@ -153,7 +157,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 136] = [
+    pub const ALL: [Self; 140] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -206,6 +210,8 @@ impl Action {
         Self::ToggleStatusbar,
         Self::ToggleHotbar,
         Self::ToolHighlight,
+        Self::ToolUnderline,
+        Self::ToolStrike,
         Self::ToolDraw,
         Self::ToolErase,
         Self::ToolNote,
@@ -278,6 +284,8 @@ impl Action {
         Self::VisualLineEnd,
         Self::VisualSwap,
         Self::VisualHighlight,
+        Self::VisualUnderline,
+        Self::VisualStrike,
         Self::AnnotationLeft,
         Self::AnnotationRight,
         Self::AnnotationUp,
@@ -348,6 +356,8 @@ impl Action {
             Self::ToggleStatusbar => "toggle_statusbar",
             Self::ToggleHotbar => "toggle_hotbar",
             Self::ToolHighlight => "tool_highlight",
+            Self::ToolUnderline => "tool_underline",
+            Self::ToolStrike => "tool_strike",
             Self::ToolDraw => "tool_draw",
             Self::ToolErase => "tool_erase",
             Self::ToolNote => "tool_note",
@@ -420,6 +430,8 @@ impl Action {
             Self::VisualLineEnd => "visual_line_end",
             Self::VisualSwap => "visual_swap",
             Self::VisualHighlight => "visual_highlight",
+            Self::VisualUnderline => "visual_underline",
+            Self::VisualStrike => "visual_strike",
             Self::AnnotationLeft => "annotation_left",
             Self::AnnotationRight => "annotation_right",
             Self::AnnotationUp => "annotation_up",
@@ -489,6 +501,8 @@ impl Action {
                 | Self::VisualLineEnd
                 | Self::VisualSwap
                 | Self::VisualHighlight
+                | Self::VisualUnderline
+                | Self::VisualStrike
         )
     }
 
@@ -1191,7 +1205,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 11 + 12);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 13 + 12);
     }
 
     #[test]
@@ -1380,6 +1394,8 @@ mod tests {
             ("$", Action::VisualLineEnd),
             ("o", Action::VisualSwap),
             ("H", Action::VisualHighlight),
+            ("U", Action::VisualUnderline),
+            ("S", Action::VisualStrike),
         ] {
             assert!(map.is(&stroke(key), visual), "{key}");
             assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == visual), "{key} leaks into normal mode");
