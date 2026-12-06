@@ -4,6 +4,8 @@ use crate::app::{App, Edit, Entry, EntryKind, Mode};
 use crate::hint::{keep_inside, page_direction};
 use crate::keymap::{Action, Stroke, notation_of};
 use crate::store::Annotation;
+use crate::visual::{self, Motion};
+use pdfcraft_render::PageText;
 
 /// An annotation being edited. The annotation itself lives in the sidecar and changes as keys are pressed; `original` is what it
 /// was when the session began, which leaving turns into one undo step.
@@ -12,10 +14,31 @@ pub struct EditState {
     pub original: Annotation,
     /// The digits typed so far, a count for the next move.
     pub count: Option<u32>,
+    /// The glyphs of a highlight's fixed and moving end, once a key has taken them from what the highlight covers.
+    pub ends: Option<(usize, usize)>,
+    /// The mouse drag under way, if any.
+    pub drag: Option<Drag>,
+}
+
+/// What a drag with the mouse does to the annotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragKind {
+    Move,
+    /// Resizes by a corner of the box: 0 top left, 1 top right, 2 bottom right, 3 bottom left.
+    Corner(usize),
+}
+
+/// A drag with the mouse: it always starts from the annotation as it was at the press, so the drag is one change.
+#[derive(Clone, Debug)]
+pub struct Drag {
+    pub kind: DragKind,
+    /// Where the press was, in page points.
+    pub start: [f32; 2],
+    pub base: Annotation,
 }
 
 /// The keys that mean something while editing, besides digits and the key that cancels.
-const EDIT_ACTIONS: [Action; 8] = [
+const EDIT_ACTIONS: [Action; 12] = [
     Action::AnnotationLeft,
     Action::AnnotationRight,
     Action::AnnotationUp,
@@ -24,6 +47,10 @@ const EDIT_ACTIONS: [Action; 8] = [
     Action::AnnotationLarger,
     Action::AnnotationText,
     Action::AnnotationDelete,
+    Action::AnnotationWordForward,
+    Action::AnnotationWordBack,
+    Action::AnnotationWordEnd,
+    Action::AnnotationSwapEnd,
 ];
 
 /// The smallest and largest size of typed text and of a mark, in points.
@@ -106,6 +133,103 @@ pub fn resized(annotation: &Annotation, larger: bool, page: [f32; 2]) -> Option<
     Some(kept_on_page(out, page))
 }
 
+/// The first and last glyph of the longest run of glyphs in a row whose centres lie in one of `rects`, so that a stray glyph
+/// elsewhere on the page does not stretch it.
+pub fn glyph_span(text: &PageText, rects: &[[f32; 4]]) -> Option<(usize, usize)> {
+    let covered = |g: &pdfcraft_render::TextGlyph| {
+        let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
+        rects.iter().any(|r| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y))
+    };
+    let mut best: Option<(usize, usize)> = None;
+    let mut run: Option<(usize, usize)> = None;
+    for (i, g) in text.glyphs.iter().enumerate() {
+        run = match (covered(g), run) {
+            (true, Some((first, _))) => Some((first, i)),
+            (true, None) => Some((i, i)),
+            (false, _) => None,
+        };
+        if let Some((first, last)) = run
+            && best.is_none_or(|(f, l)| last - first > l - f)
+        {
+            best = run;
+        }
+    }
+    best
+}
+
+/// `glyph_span` of the rectangles, if the text under it is the `stored` text of the highlight, whitespace aside.
+pub fn highlight_span(text: &PageText, rects: &[[f32; 4]], stored: &str) -> Option<(usize, usize)> {
+    let (first, last) = glyph_span(text, rects)?;
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    (words(&text.text_of(first..last + 1)) == words(stored)).then_some((first, last))
+}
+
+/// The highlight over the glyphs between its two ends, both included, with the rectangles and the text of what is there now;
+/// none for what is no highlight or when no text is under the ends.
+pub fn rehighlighted(annotation: &Annotation, text: &PageText, (anchor, caret): (usize, usize)) -> Option<Annotation> {
+    let Annotation::Highlight { id, page, color, .. } = annotation else { return None };
+    let last = text.glyphs.len().checked_sub(1)?;
+    let range = anchor.min(caret).min(last)..anchor.max(caret).min(last) + 1;
+    let rects = text.line_rects(range.clone());
+    (!rects.is_empty()).then(|| Annotation::Highlight { id: *id, page: *page, rects, color: *color, text: text.text_of(range) })
+}
+
+/// The corner of `bounds` within `reach` of `at`, as `DragKind::Corner` numbers them; the nearest if several.
+pub fn corner_near(bounds: [f32; 4], at: [f32; 2], reach: f32) -> Option<usize> {
+    let corners = [[bounds[0], bounds[1]], [bounds[2], bounds[1]], [bounds[2], bounds[3]], [bounds[0], bounds[3]]];
+    let distance = |c: &[f32; 2]| (c[0] - at[0]).hypot(c[1] - at[1]);
+    let (nearest, far) = corners.iter().enumerate().map(|(i, c)| (i, distance(c))).min_by(|a, b| a.1.total_cmp(&b.1))?;
+    (far <= reach).then_some(nearest)
+}
+
+/// Whether the annotation has a size that dragging a corner changes.
+pub fn is_sized(annotation: &Annotation) -> bool {
+    matches!(annotation, Annotation::Text { .. } | Annotation::Mark { .. } | Annotation::Signature { .. })
+}
+
+/// The annotation with the corner `corner` of its box dragged to `to`, the opposite corner staying; the size follows the distance
+/// along the diagonal, within the limits of `resized`, and it is kept on the page. None for what has no size.
+pub fn resized_to(annotation: &Annotation, corner: usize, to: [f32; 2], page: [f32; 2]) -> Option<Annotation> {
+    if !is_sized(annotation) {
+        return None;
+    }
+    let b = annotation.bounds();
+    let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+    let (c, o) = (corners[corner % 4], corners[(corner + 2) % 4]);
+    let d = [c[0] - o[0], c[1] - o[1]];
+    let length = d[0] * d[0] + d[1] * d[1];
+    if length <= 0.0 {
+        return None;
+    }
+    let factor = (((to[0] - o[0]) * d[0] + (to[1] - o[1]) * d[1]) / length).max(0.001);
+    let mut out = annotation.clone();
+    match &mut out {
+        Annotation::Text { size, .. } | Annotation::Mark { size, .. } => *size = (*size * factor).clamp(SIZES.0, SIZES.1),
+        Annotation::Signature { strokes, width, .. } => {
+            let (w, h) = ((b[2] - b[0]).max(0.001), (b[3] - b[1]).max(0.001));
+            let most = (page[0] / w).min(page[1] / h);
+            let factor = factor.min(most).max((SIGNATURE_MIN / w.max(h)).min(most));
+            strokes.iter_mut().flatten().for_each(|p| *p = [o[0] + (p[0] - o[0]) * factor, o[1] + (p[1] - o[1]) * factor]);
+            *width = (*width * factor).clamp(WIDTHS.0, WIDTHS.1);
+        }
+        _ => return None,
+    }
+    if matches!(out, Annotation::Text { .. } | Annotation::Mark { .. }) {
+        let nb = out.bounds();
+        let new = [[nb[0], nb[1]], [nb[2], nb[1]], [nb[2], nb[3]], [nb[0], nb[3]]][(corner + 2) % 4];
+        out = translated(&out, [o[0] - new[0], o[1] - new[1]]);
+    }
+    Some(kept_on_page(out, page))
+}
+
+/// The annotation as a drag that began at `start` on `base` has it with the pointer at `now` (page points).
+pub fn dragged(base: &Annotation, kind: DragKind, start: [f32; 2], now: [f32; 2], page: [f32; 2]) -> Option<Annotation> {
+    match kind {
+        DragKind::Move => moved(base, [now[0] - start[0], now[1] - start[1]], page),
+        DragKind::Corner(corner) => resized_to(base, corner, now, page),
+    }
+}
+
 /// The annotation in another colour; none for what has no colour.
 pub fn recolored(annotation: &Annotation, rgb: [u8; 3]) -> Option<Annotation> {
     let mut out = annotation.clone();
@@ -159,7 +283,7 @@ impl App {
         }
         let (page, bounds) = (annotation.page(), annotation.bounds());
         self.view.reveal(&self.doc.layout, page, bounds);
-        self.mode = Mode::Edit(EditState { original: annotation, count: None });
+        self.mode = Mode::Edit(EditState { original: annotation, count: None, ends: None, drag: None });
     }
 
     /// The annotation being edited, as it is now.
@@ -203,13 +327,18 @@ impl App {
             self.say(format!("a {} has no {why}", label(current)));
             return;
         };
+        self.put_edited(changed);
+        self.show_edited();
+    }
+
+    /// Stores `changed` in place of the annotation of the same id.
+    fn put_edited(&mut self, changed: Annotation) {
         let changed = self.relaid_text(changed);
         let id = changed.id();
         if let Some(slot) = self.side.annotations.iter_mut().find(|a| a.id() == id) {
             *slot = changed;
         }
         self.mark_dirty();
-        self.show_edited();
     }
 
     /// Text broken again for the page it is on.
@@ -234,6 +363,8 @@ impl App {
             return;
         }
         let Mode::Edit(state) = &mut self.mode else { return };
+        // A key changes what the drag was based on, so the drag ends.
+        state.drag = None;
         let count = state.count;
         if let Some(digit) = stroke.text().and_then(|c| c.to_digit(10)) {
             if has_color(&state.original) {
@@ -274,7 +405,110 @@ impl App {
             }
             Action::AnnotationText => self.edit_text(),
             Action::AnnotationDelete => self.delete_edited(),
-            _ => {}
+            _ => self.edit_ends(action, count),
+        }
+    }
+
+    /// Moves an end of a highlight as visual mode moves the caret, and makes the highlight cover the text between the ends.
+    fn edit_ends(&mut self, action: Action, count: u32) {
+        let Some(Annotation::Highlight { page, rects, text: stored, .. }) = self.editing().cloned() else {
+            let label = self.editing().map_or("", label);
+            self.say(format!("a {label} has no ends to move"));
+            return;
+        };
+        let Some(text) = self.doc.text.get(page).cloned().flatten() else {
+            self.say("the text of the page has not arrived");
+            return;
+        };
+        let Mode::Edit(state) = &self.mode else { return };
+        let Some((anchor, mut caret)) = state.ends.or_else(|| highlight_span(&text, &rects, &stored)) else {
+            self.say("the text under the highlight is not what it was made from");
+            return;
+        };
+        let motion = match action {
+            Action::AnnotationWordForward => Some(Motion::WordForward),
+            Action::AnnotationWordBack => Some(Motion::WordBack),
+            Action::AnnotationWordEnd => Some(Motion::WordEnd),
+            _ => None,
+        };
+        match motion {
+            Some(motion) => {
+                let (to, _) = visual::step_n(&self.doc.text, (page, caret), motion, None, count);
+                let forward = motion != Motion::WordBack;
+                let now = match (to.0 == page, forward) {
+                    (true, _) => to.1,
+                    (false, true) => text.glyphs.len().saturating_sub(1),
+                    (false, false) => 0,
+                };
+                if now == caret {
+                    self.say("the highlight cannot go further on its page");
+                    return;
+                }
+                caret = now;
+            }
+            None => {
+                if let Mode::Edit(state) = &mut self.mode {
+                    state.ends = Some((caret, anchor));
+                }
+                return;
+            }
+        }
+        if let Mode::Edit(state) = &mut self.mode {
+            state.ends = Some((anchor, caret));
+        }
+        if let Some(changed) = self.editing().and_then(|a| rehighlighted(a, &text, (anchor, caret))) {
+            self.put_edited(changed);
+            self.show_edited();
+        }
+    }
+
+    /// What a press at `at` on `page` would drag: a corner of what has a size, or else the annotation, but not a highlight.
+    fn edit_grab(&self, page: usize, at: [f32; 2]) -> Option<(DragKind, Annotation)> {
+        let current = self.editing().filter(|a| a.page() == page).cloned()?;
+        let b = current.bounds();
+        let reach = (6.0 / self.view.zoom).min((b[2] - b[0]).max(b[3] - b[1]) / 3.0);
+        let kind = match corner_near(b, at, reach) {
+            Some(corner) if is_sized(&current) => DragKind::Corner(corner),
+            _ if !matches!(current, Annotation::Highlight { .. }) && current.hit(at, 4.0 / self.view.zoom) => DragKind::Move,
+            _ => return None,
+        };
+        Some((kind, current))
+    }
+
+    /// The cursor for the pointer at `p` while editing: a resize arrow over a corner, a hand over what a drag moves.
+    pub fn edit_cursor(&self, p: egui::Pos2) -> egui::CursorIcon {
+        let Some((page, at)) = self.view.page_under(&self.doc.layout, p) else { return egui::CursorIcon::Default };
+        match self.edit_grab(page, at) {
+            Some((DragKind::Corner(0 | 2), _)) => egui::CursorIcon::ResizeNwSe,
+            Some((DragKind::Corner(_), _)) => egui::CursorIcon::ResizeNeSw,
+            Some((DragKind::Move, _)) => egui::CursorIcon::Grab,
+            None => egui::CursorIcon::Default,
+        }
+    }
+
+    /// Begins a drag with the mouse that pressed at `at` on `page`.
+    pub fn begin_edit_drag(&mut self, page: usize, at: [f32; 2]) {
+        let Some((kind, base)) = self.edit_grab(page, at) else { return };
+        if let Mode::Edit(state) = &mut self.mode {
+            state.drag = Some(Drag { kind, start: at, base });
+        }
+    }
+
+    /// Carries the drag to the pointer at `p` on the screen.
+    pub fn drag_edited(&mut self, p: egui::Pos2) {
+        let Mode::Edit(EditState { drag: Some(drag), .. }) = &self.mode else { return };
+        let page = drag.base.page();
+        let Some(size) = self.layout_page(page) else { return };
+        let now = self.view.transform(&self.doc.layout, page).to_page(p);
+        if let Some(changed) = dragged(&drag.base, drag.kind, drag.start, now, size) {
+            self.put_edited(changed);
+        }
+    }
+
+    /// Ends the drag; what it did stays part of the session's one undo step.
+    pub fn end_edit_drag(&mut self) {
+        if let Mode::Edit(state) = &mut self.mode {
+            state.drag = None;
         }
     }
 
@@ -428,5 +662,116 @@ mod tests {
     fn an_unchanged_session_makes_no_step() {
         let item = items().remove(0);
         assert_eq!(finish(&item, &item), None);
+    }
+
+    /// A page of one line: glyphs 10 wide with a gap of one glyph between words.
+    fn line_page(line: &str) -> PageText {
+        let mut glyphs = Vec::new();
+        for (c, ch) in line.chars().enumerate() {
+            let x = c as f32 * 10.0;
+            glyphs.push(pdfcraft_render::TextGlyph {
+                text: ch.to_string(),
+                rect: [x, 0.0, x + 10.0, 10.0],
+                quad: [[x, 0.0], [x + 10.0, 0.0], [x + 10.0, 10.0], [x, 10.0]],
+                direction: [1.0, 0.0],
+            });
+        }
+        let space_before = line.chars().enumerate().map(|(c, _)| c > 0 && line.chars().nth(c - 1) == Some(' ')).collect();
+        PageText { line_of: vec![0; glyphs.len()], glyphs, space_before, truncated: false }
+    }
+
+    fn width_of(r: &[[f32; 4]]) -> f32 {
+        r.iter().map(|r| r[2] - r[0]).sum()
+    }
+
+    fn rects_and_text(a: Option<Annotation>) -> (Vec<[f32; 4]>, String) {
+        let Some(Annotation::Highlight { rects, text, .. }) = a else { panic!("a highlight") };
+        (rects, text)
+    }
+
+    #[test]
+    fn extending_a_highlight_with_word_forward_updates_its_rects_and_text() {
+        let page = line_page("ab cd ef");
+        let texts = [Some(std::sync::Arc::new(line_page("ab cd ef")))];
+        let (rects, text) = rects_and_text(rehighlighted(&highlight_of("ab"), &page, (0, 1)));
+        let (to, _) = visual::step_n(&texts, (0, 1), Motion::WordForward, None, 1);
+        assert!(to.1 > 1, "the caret moved forward");
+        let (wider, longer) = rects_and_text(rehighlighted(&highlight_over(&rects, &text), &page, (0, to.1)));
+        assert!(width_of(&wider) > width_of(&rects), "the rectangles grew");
+        assert!(longer.len() > text.len() && longer.starts_with("ab"), "{longer:?}");
+        assert!(longer.contains('c') && !longer.contains("ef"), "{longer:?}");
+        let span = glyph_span(&page, &rects).expect("text under it");
+        assert!(span.1 > span.0, "the span covers the highlighted glyphs");
+    }
+
+    #[test]
+    fn a_stray_covered_glyph_does_not_stretch_the_span() {
+        let mut page = line_page("ab cd ef");
+        let rects = [[0.0, 0.0, 20.0, 10.0]];
+        // A glyph late in reading order, such as a watermark, whose centre lies in the rectangle too.
+        let mut stray = page.glyphs[0].clone();
+        stray.text = "x".to_owned();
+        page.glyphs.push(stray);
+        page.line_of.push(1);
+        page.space_before.push(false);
+        let (first, last) = glyph_span(&page, &rects).expect("text under it");
+        assert!(last < page.glyphs.len() - 1, "the stray glyph is left out");
+        assert!(first <= last && last < 3);
+        assert!(highlight_span(&page, &rects, "ab").is_some());
+        assert!(highlight_span(&page, &rects, "something else").is_none(), "other text is refused");
+    }
+
+    #[test]
+    fn shrinking_a_highlight_with_word_back_updates_its_rects_and_text() {
+        let page = line_page("ab cd ef");
+        let texts = [Some(std::sync::Arc::new(line_page("ab cd ef")))];
+        let (rects, text) = rects_and_text(rehighlighted(&highlight_of("ab cd"), &page, (0, 4)));
+        let (to, _) = visual::step_n(&texts, (0, 4), Motion::WordBack, None, 1);
+        assert!(to.1 < 4, "the caret moved back");
+        let (narrower, shorter) = rects_and_text(rehighlighted(&highlight_over(&rects, &text), &page, (0, to.1)));
+        assert!(width_of(&narrower) < width_of(&rects), "the rectangles shrank");
+        assert!(shorter.len() < text.len() && shorter.starts_with("ab"), "{shorter:?}");
+    }
+
+    fn highlight_of(text: &str) -> Annotation {
+        Annotation::Highlight { id: 1, page: 0, rects: vec![[0.0, 0.0, 20.0, 10.0]], color: [0; 3], text: text.to_owned() }
+    }
+
+    fn highlight_over(rects: &[[f32; 4]], text: &str) -> Annotation {
+        Annotation::Highlight { id: 1, page: 0, rects: rects.to_vec(), color: [0; 3], text: text.to_owned() }
+    }
+
+    #[test]
+    fn a_dragged_item_stays_on_the_page() {
+        for item in items() {
+            for now in [[-500.0, -500.0], [900.0, 900.0], [-500.0, 900.0], [900.0, -500.0]] {
+                let moved = dragged(&item, DragKind::Move, [20.0, 20.0], now, PAGE).expect("movable");
+                assert!(inside(&moved), "{} left the page", label(&item));
+                assert_ne!(moved, item, "{} did not move", label(&item));
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_a_corner_resizes_within_the_page() {
+        for item in items().into_iter().filter(is_sized) {
+            let [l, t, r, b] = item.bounds();
+            let corners = [[l, t], [r, t], [r, b], [l, b]];
+            for (i, c) in corners.into_iter().enumerate() {
+                let o = corners[(i + 2) % 4];
+                let grown = dragged(&item, DragKind::Corner(i), c, [o[0] + (c[0] - o[0]) * 2.0, o[1] + (c[1] - o[1]) * 2.0], PAGE);
+                let grown = grown.expect("sized");
+                assert!(inside(&grown) || matches!(grown, Annotation::Text { .. }), "{} left the page", label(&item));
+                let [gl, gt, gr, gb] = grown.bounds();
+                assert!((gr - gl) * (gb - gt) > (r - l) * (b - t), "{} did not grow", label(&item));
+            }
+        }
+        assert_eq!(dragged(&items()[0], DragKind::Corner(0), [0.0; 2], [5.0, 5.0], PAGE), None, "a note has no size");
+    }
+
+    #[test]
+    fn a_corner_is_found_only_near_it() {
+        assert_eq!(corner_near([10.0, 10.0, 50.0, 40.0], [48.0, 39.0], 5.0), Some(2));
+        assert_eq!(corner_near([10.0, 10.0, 50.0, 40.0], [30.0, 25.0], 5.0), None);
     }
 }

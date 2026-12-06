@@ -83,7 +83,8 @@ waits for the <kbd>y</kbd> and no longer goes to the first row.
 `visual_swap`, `visual_highlight`) work only in [visual mode](features.md#visual-mode), like the
 `place_*` actions while placing, so they can share keys with normal mode.
 The `annotation_*` actions (`annotation_left`, `annotation_right`, `annotation_up`, `annotation_down`,
-`annotation_smaller`, `annotation_larger`, `annotation_text`, `annotation_delete`) work only while
+`annotation_smaller`, `annotation_larger`, `annotation_text`, `annotation_delete`, `annotation_word_forward`,
+`annotation_word_back`, `annotation_word_end`, `annotation_swap_end`) work only while
 [editing an annotation](features.md#editing-annotations), likewise. Keys are matched one at a time there, so
 only single-stroke bindings work; digits recolour what has a colour and otherwise count the move keys.
 In visual mode keys are matched one at a time, so a multi-key binding (such as `yy` for `yank`, or for a

@@ -218,6 +218,14 @@ annotation is outlined in the theme's accent colour. Only the edit keys work, as
   page points, times a count, never off the page. A highlight sits on its text and does not move (the status bar says so).
 - <kbd>[</kbd> <kbd>]</kbd> (`annotation_smaller`, `annotation_larger`) change the size of text, a date, a mark or a signature,
   and the thickness of ink. A note and a highlight have no size.
+- <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> (`annotation_word_forward`, `_word_back`, `_word_end`) move an end of a highlight a word on, back
+  or to a word end, as in [visual mode](#visual-mode), and <kbd>o</kbd> (`annotation_swap_end`) switches which end moves. The
+  rectangles and the stored text are made again from the text now under the highlight, so the <kbd>g</kbd> <kbd>a</kbd> list and the
+  Markdown export follow. The ends stay on the page of the highlight, and the digits recolour a highlight, so there is no count here.
+- The mouse works too: dragging the edited annotation, or one grabbed from normal mode with no tool in hand (not a highlight, whose
+  drag selects text), moves it, never off the page, and dragging a corner of the box of text, a date, a mark or a signature resizes
+  it, within the limits of <kbd>[</kbd> <kbd>]</kbd>. A press elsewhere does nothing. The session stays open after the drag, and
+  everything is one undo step: <kbd>Esc</kbd> ends the session, and then <kbd>u</kbd> undoes it. A key pressed during a drag ends the drag.
 - <kbd>1</kbd> to the number of hotbar colours recolour a highlight, ink or a note. Those have no count, as the digits
   are taken: for the rest of the kinds the digits are the count of the move keys.
 - <kbd>Enter</kbd> (`annotation_text`) opens the bar with the text of a note, text or date; this ends the editing, and the new

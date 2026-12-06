@@ -145,11 +145,15 @@ pub enum Action {
     AnnotationLarger,
     AnnotationText,
     AnnotationDelete,
+    AnnotationWordForward,
+    AnnotationWordBack,
+    AnnotationWordEnd,
+    AnnotationSwapEnd,
 }
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 132] = [
+    pub const ALL: [Self; 136] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -282,6 +286,10 @@ impl Action {
         Self::AnnotationLarger,
         Self::AnnotationText,
         Self::AnnotationDelete,
+        Self::AnnotationWordForward,
+        Self::AnnotationWordBack,
+        Self::AnnotationWordEnd,
+        Self::AnnotationSwapEnd,
     ];
 
     /// The name under `[keys]`, which is also what `:name` runs. The match has no catch-all, so a
@@ -420,6 +428,10 @@ impl Action {
             Self::AnnotationLarger => "annotation_larger",
             Self::AnnotationText => "annotation_text",
             Self::AnnotationDelete => "annotation_delete",
+            Self::AnnotationWordForward => "annotation_word_forward",
+            Self::AnnotationWordBack => "annotation_word_back",
+            Self::AnnotationWordEnd => "annotation_word_end",
+            Self::AnnotationSwapEnd => "annotation_swap_end",
         }
     }
 
@@ -455,6 +467,10 @@ impl Action {
                 | Self::AnnotationLarger
                 | Self::AnnotationText
                 | Self::AnnotationDelete
+                | Self::AnnotationWordForward
+                | Self::AnnotationWordBack
+                | Self::AnnotationWordEnd
+                | Self::AnnotationSwapEnd
         )
     }
 
@@ -1162,7 +1178,7 @@ mod tests {
         }
         // The last variant's discriminant is the number of variants less one, and `name` has no
         // catch-all, so the compiler makes sure that the variant is named.
-        assert_eq!(Action::AnnotationDelete as usize + 1, Action::ALL.len());
+        assert_eq!(Action::AnnotationSwapEnd as usize + 1, Action::ALL.len());
         let source = include_str!("keymap.rs");
         let body = source.split_once("pub enum Action {").and_then(|(_, rest)| rest.split_once("\n}")).map_or("", |(body, _)| body);
         let declared = body.lines().map(str::trim).filter(|l| l.ends_with(',') && !l.starts_with(['#', '/'])).count();
@@ -1175,7 +1191,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 11 + 8);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 11 + 12);
     }
 
     #[test]

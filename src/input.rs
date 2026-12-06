@@ -939,7 +939,13 @@ impl App {
             ui.ctx().set_cursor_icon(CursorIcon::Default);
             return;
         }
-        if matches!(self.mode, Mode::Place(_) | Mode::Visual(_) | Mode::Edit(_)) {
+        if matches!(self.mode, Mode::Edit(_)) {
+            // Keys edit the annotation; a drag with the mouse moves it or resizes it by a corner.
+            self.hover = None;
+            self.pointer_edit(&response);
+            return;
+        }
+        if matches!(self.mode, Mode::Place(_) | Mode::Visual(_)) {
             // The keys place the item, or move the caret; the pointer does nothing meanwhile.
             self.hover = None;
             return;
@@ -1037,6 +1043,9 @@ impl App {
     fn pointer_select(&mut self, ctx: &egui::Context, response: &Response) {
         if response.drag_started() {
             let origin = ctx.input(|i| i.pointer.press_origin());
+            if self.grab_annotation(origin) {
+                return;
+            }
             self.drag_anchor = origin.and_then(|p| self.glyph_at(p));
         }
         if response.dragged()
@@ -1065,6 +1074,45 @@ impl App {
                 Some(ClickTarget::Note(note)) => self.shown_note = Some(note),
                 None => self.click_annotation(under),
             }
+        }
+    }
+
+    /// Whether a press at `origin` on an annotation with no tool in hand starts moving it. A highlight is not taken, so that
+    /// the drag selects the text under it.
+    fn grab_annotation(&mut self, origin: Option<egui::Pos2>) -> bool {
+        let (None, Mode::Normal, Some((page, at))) = (self.tool, &self.mode, origin.and_then(|p| self.view.page_under(&self.doc.layout, p))) else {
+            return false;
+        };
+        let reach = 4.0 / self.view.zoom;
+        let hit = self.side.annotations.iter().rfind(|a| a.page() == page && a.hit(at, reach));
+        let Some(id) = hit.filter(|a| !matches!(a, crate::store::Annotation::Highlight { .. })).map(crate::store::Annotation::id) else {
+            return false;
+        };
+        self.start_edit(id);
+        // Starting may have scrolled, so the press is placed again.
+        let at = origin.map_or(at, |p| self.view.transform(&self.doc.layout, page).to_page(p));
+        self.begin_edit_drag(page, at);
+        matches!(self.mode, Mode::Edit(_))
+    }
+
+    /// The pointer while an annotation is edited: a drag moves it, or resizes it by a corner.
+    fn pointer_edit(&mut self, response: &Response) {
+        if response.drag_started()
+            && let Some(p) = response.ctx.input(|i| i.pointer.press_origin())
+            && let Some((page, at)) = self.view.page_under(&self.doc.layout, p)
+        {
+            self.begin_edit_drag(page, at);
+        }
+        if let Some(p) = response.hover_pos() {
+            response.ctx.set_cursor_icon(self.edit_cursor(p));
+        }
+        if response.dragged()
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            self.drag_edited(p);
+        }
+        if response.drag_stopped() {
+            self.end_edit_drag();
         }
     }
 
