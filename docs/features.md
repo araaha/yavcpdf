@@ -59,7 +59,8 @@ highlight, underline or strike-through tool on, the selection is marked directly
 <kbd>y</kbd> copies it.
 
 <kbd>F</kbd> covers every link there in the theme's `hint_link` colour and numbers
-them from 1. Type a number to follow its link: it is taken as soon as no longer
+them from 1. A link that names a spot lands on the top of that spot's line of text (also in the
+overview); this uses the page's text, so if that is not loaded yet the exact destination is used. Type a number to follow its link: it is taken as soon as no longer
 number could be meant, and <kbd>Enter</kbd> takes it at once (1 when there is
 also a 12).
 

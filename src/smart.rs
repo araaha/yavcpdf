@@ -114,6 +114,23 @@ pub struct Line {
     pub glyphs: Vec<usize>,
 }
 
+/// The top of the line a destination at `y` points at, given each line's `(top, bottom)`. Destinations often sit on
+/// the baseline, so of the lines holding `y` the one with the greatest top is taken. Failing that, the line just below
+/// if its top is within its own height of `y`; otherwise `None`.
+pub fn snap_to_line(lines: &[(f32, f32)], y: f32) -> Option<f32> {
+    let holding = lines.iter().filter(|l| l.0 <= y && y <= l.1).map(|l| l.0).max_by(f32::total_cmp);
+    holding.or_else(|| lines.iter().filter(|l| l.0 > y && l.0 - y <= l.1 - l.0).map(|l| l.0).min_by(f32::total_cmp))
+}
+
+/// The `(top, bottom)` of each line of a page, in page points.
+pub fn line_spans(text: &PageText) -> Vec<(f32, f32)> {
+    let span = |line: &Line| {
+        let rects = line.glyphs.iter().filter_map(|g| text.glyphs.get(*g)).map(|g| g.rect);
+        rects.map(|r| (r[1], r[3])).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    };
+    lines_of(text).iter().filter_map(span).collect()
+}
+
 /// Whether a click at `at` was meant for the glyph in `rect`: on it, or within half its height. The
 /// nearest glyph alone won't do, as it can be far across an empty part of the page.
 pub fn touches(rect: [f32; 4], at: [f32; 2]) -> bool {
@@ -597,6 +614,17 @@ pub fn mentions_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_destination_snaps_to_its_line() {
+        let lines = [(93.7, 104.6), (104.3, 115.2), (130.0, 141.0)];
+        assert_eq!(snap_to_line(&lines, 102.4), Some(93.7));
+        assert_eq!(snap_to_line(&lines, 93.7), Some(93.7));
+        assert_eq!(snap_to_line(&lines, 104.3), Some(104.3));
+        assert_eq!(snap_to_line(&lines, 125.0), Some(130.0));
+        assert_eq!(snap_to_line(&lines, 118.0), None);
+        assert_eq!(snap_to_line(&lines, 200.0), None);
+    }
 
     fn find_definition(reference: &Reference, pages: &[Vec<Line>]) -> Option<(usize, f32)> {
         find_definitions(reference, pages).first().map(|(page, p)| (*page, p[1]))

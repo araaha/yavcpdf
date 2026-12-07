@@ -13,14 +13,16 @@ use crate::app::{
     Selection, SignPad, SignPlace, TocState, Tool, markup_style,
 };
 use crate::config::{Theme, expand_home};
-use crate::doc::dest_spot;
+use crate::doc::{Spot, dest_spot};
 use crate::field::Field;
 use crate::form::Report;
 use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::keymap::{Action, Bound};
 use crate::protect::{Job, Security};
 use crate::search::{Match, Search};
-use crate::smart::{Line, Reference, definitions_on, find_definitions, lines_of, mentioned, mentions_of, references_in, touches};
+use crate::smart::{
+    Line, Reference, definitions_on, find_definitions, line_spans, lines_of, mentioned, mentions_of, references_in, snap_to_line, touches,
+};
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, NOTE_SIDE, Portal, Sidecar};
 use crate::view::{Anchor, Layout, normalize_rotation};
 
@@ -1296,7 +1298,16 @@ impl App {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
         let spot = dest_spot(self.doc.info.pages.get(*page)?, *dest);
-        Some((*page, self.doc.layout.shown_spot_y(*page, spot.x, spot.y, spot.rect)))
+        Some((*page, self.spot_y(*page, &spot)))
+    }
+
+    /// Where a destination lands: its y, snapped to the line of text it points at when the page's text is loaded.
+    fn spot_y(&self, page: usize, spot: &Spot) -> f32 {
+        let snapped = match (spot.y, spot.rect) {
+            (Some(y), None) => self.doc.text.get(page).and_then(|t| t.as_ref()).and_then(|t| snap_to_line(&line_spans(t), y)).or(Some(y)),
+            _ => spot.y,
+        };
+        self.doc.layout.shown_spot_y(page, spot.x, snapped, spot.rect)
     }
 
     /// Shows where a link points in the overview.
@@ -1755,7 +1766,7 @@ impl App {
                 let (page, dest) = (*page, *dest);
                 let Some(info) = self.doc.info.pages.get(page) else { return };
                 let spot = dest_spot(info, dest);
-                let y = self.doc.layout.shown_spot_y(page, spot.x, spot.y, spot.rect);
+                let y = self.spot_y(page, &spot);
                 let anchor = Anchor { page, y, x: self.view.x };
                 if spot.y.is_some() { self.jump_to_point(anchor) } else { self.jump_to(anchor) }
             }
