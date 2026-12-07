@@ -1287,27 +1287,34 @@ impl App {
             }
             Landing::Overview => {
                 let layout = &self.doc.layout;
-                let shown = places.iter().map(|&(page, [x, y])| (page, layout.shown_dest_y(page, Some(x), Some(y)))).collect();
+                let shown = places.iter().map(|&(page, [x, y])| (page, layout.shown_dest_y(page, Some(x), Some(y)), None)).collect();
                 self.open_overview(reference.describe(), shown)
             }
         }
     }
 
     /// Where a link points, if that is a place in the document.
-    fn link_place(&self, index: usize) -> Option<(usize, f32)> {
+    fn link_place(&self, index: usize) -> Option<(usize, f32, Option<f32>)> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
         let spot = dest_spot(self.doc.info.pages.get(*page)?, *dest);
-        Some((*page, self.spot_y(*page, &spot)))
+        let (y, height) = self.spot_line(*page, &spot);
+        Some((*page, y, height))
     }
 
     /// Where a destination lands: its y, snapped to the line of text it points at when the page's text is loaded.
     fn spot_y(&self, page: usize, spot: &Spot) -> f32 {
-        let snapped = match (spot.y, spot.rect) {
-            (Some(y), None) => self.doc.text.get(page).and_then(|t| t.as_ref()).and_then(|t| snap_to_line(&line_spans(t), y)).or(Some(y)),
-            _ => spot.y,
+        self.spot_line(page, spot).0
+    }
+
+    /// Where a destination lands, and the height of the line it snapped to, if it did.
+    fn spot_line(&self, page: usize, spot: &Spot) -> (f32, Option<f32>) {
+        let line = match (spot.y, spot.rect) {
+            (Some(y), None) => self.doc.text.get(page).and_then(|t| t.as_ref()).and_then(|t| snap_to_line(&line_spans(t), y)),
+            _ => None,
         };
-        self.doc.layout.shown_spot_y(page, spot.x, snapped, spot.rect)
+        let snapped = line.map(|l| l.0).or(spot.y);
+        (self.doc.layout.shown_spot_y(page, spot.x, snapped, spot.rect), line.map(|l| l.1 - l.0))
     }
 
     /// Shows where a link points in the overview.

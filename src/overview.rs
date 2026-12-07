@@ -15,13 +15,18 @@ const SMALLEST: f32 = 0.5;
 pub struct Overview {
     pub title: String,
     /// Page and y of each candidate, the likeliest first.
-    pub places: Vec<(usize, f32)>,
+    pub places: Vec<(usize, f32, Option<f32>)>,
     pub index: usize,
     /// The document's y at the top of the overview, as far as the document allows.
     top: f32,
     /// How far down the overview the point Enter goes to is, as a share of its height: 0 at the top, 1 at the bottom.
     /// A share stays on screen when the overview's span changes.
     share: f32,
+}
+
+/// The height of the band over a place, in screen points: that of the line there, or a default when there is none.
+fn band_height(line: Option<f32>, zoom: f32) -> f32 {
+    line.unwrap_or(12.0) * zoom
 }
 
 /// The document's y of `place`.
@@ -83,7 +88,7 @@ impl Overview {
         let count = self.places.len().max(1) as i32;
         self.index = (self.index as i32 + by).rem_euclid(count) as usize;
         if let Some(place) = self.places.get(self.index) {
-            (self.top, self.share) = place_at(layout, y_of(layout, *place), percent, span(place.0));
+            (self.top, self.share) = place_at(layout, y_of(layout, (place.0, place.1)), percent, span(place.0));
         }
     }
 }
@@ -99,10 +104,10 @@ pub fn area(view: Rect, config: &OverviewConfig) -> Rect {
 
 impl App {
     /// Opens the overview on the first of `places`.
-    /// The places are pages with the y they have as shown.
-    pub fn open_overview(&mut self, title: String, places: Vec<(usize, f32)>) {
+    /// The places are pages with the y they have as shown, and the height of the line there if known.
+    pub fn open_overview(&mut self, title: String, places: Vec<(usize, f32, Option<f32>)>) {
         let Some(first) = places.first().copied() else { return };
-        let focus = y_of(&self.doc.layout, first);
+        let focus = y_of(&self.doc.layout, (first.0, first.1));
         let (top, share) = place_at(&self.doc.layout, focus, self.config.view.jump_position, self.overview_span(first.0));
         self.overview = Some(Overview { title, places, index: 0, top, share });
     }
@@ -131,7 +136,7 @@ impl App {
     /// also lets it show what is rendered already.
     fn overview_view(&self, overview: &Overview) -> Option<View> {
         let layout = &self.doc.layout;
-        let (page, _) = *overview.places.get(overview.index)?;
+        let (page, ..) = *overview.places.get(overview.index)?;
         let rect = self.overview_area();
         let zoom = self.overview_zoom_at(page);
         let mut view = View { x: 0.0, y: overview.top, zoom, rect, zoom_hold: None };
@@ -213,11 +218,11 @@ impl App {
         self.wants.rotate_right(added);
         self.draw_marks(&painter, &view);
         // The current place, as a band across the overview. It is drawn from `places[index]` every frame, so it follows the next and previous candidate and scrolling.
-        if let Some((page, y)) = overview.places.get(overview.index).copied() {
+        if let Some((page, y, height)) = overview.places.get(overview.index).copied() {
             // `y` is down the page as shown, as an anchor's is.
             let t = view.transform(&self.doc.layout, page);
             let at = t.origin + vec2(0.0, y) * t.scale;
-            let band = Rect::from_min_size(pos2(view.rect.left(), at.y), vec2(view.rect.width(), 12.0 * view.zoom));
+            let band = Rect::from_min_size(pos2(view.rect.left(), at.y), vec2(view.rect.width(), band_height(height, view.zoom)));
             painter.rect_filled(band, 0.0, theme.overview_band.egui());
         }
         painter.rect_stroke(view.rect, 0.0, Stroke::new(self.config.view.border, theme.ui_accent.egui()), StrokeKind::Inside);
@@ -267,7 +272,15 @@ mod tests {
         assert_eq!(rect.size(), vec2(100.0, 800.0));
     }
 
+    #[test]
+    fn the_band_follows_the_height_of_its_line() {
+        assert!(band_height(Some(40.0), 1.0) > band_height(Some(10.0), 1.0));
+        assert!(band_height(Some(10.0), 2.0) > band_height(Some(10.0), 1.0));
+        assert!(band_height(None, 1.0) > 0.0);
+    }
+
     fn overview(places: Vec<(usize, f32)>) -> Overview {
+        let places = places.into_iter().map(|(page, y)| (page, y, None)).collect();
         Overview { title: String::new(), places, index: 0, top: 0.0, share: 0.0 }
     }
 

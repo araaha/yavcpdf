@@ -114,12 +114,13 @@ pub struct Line {
     pub glyphs: Vec<usize>,
 }
 
-/// The top of the line a destination at `y` points at, given each line's `(top, bottom)`. Destinations often sit on
-/// the baseline, so of the lines holding `y` the one with the greatest top is taken. Failing that, the line just below
-/// if its top is within its own height of `y`; otherwise `None`.
-pub fn snap_to_line(lines: &[(f32, f32)], y: f32) -> Option<f32> {
-    let holding = lines.iter().filter(|l| l.0 <= y && y <= l.1).map(|l| l.0).max_by(f32::total_cmp);
-    holding.or_else(|| lines.iter().filter(|l| l.0 > y && l.0 - y <= l.1 - l.0).map(|l| l.0).min_by(f32::total_cmp))
+/// The `(top, bottom)` of the line a destination at `y` points at, given each line's `(top, bottom)`. Destinations
+/// often sit on the baseline, so a line holds `y` from its top down to about its baseline (the bottom less a fifth of
+/// its height), and of the lines holding `y` the one with the greatest top is taken. Failing that, the line just below
+/// if its top is within three times its own height of `y`; otherwise `None`.
+pub fn snap_to_line(lines: &[(f32, f32)], y: f32) -> Option<(f32, f32)> {
+    let holding = lines.iter().filter(|l| l.0 <= y && y <= l.1 - 0.2 * (l.1 - l.0)).copied().max_by(|a, b| a.0.total_cmp(&b.0));
+    holding.or_else(|| lines.iter().filter(|l| l.0 > y && l.0 - y <= 3.0 * (l.1 - l.0)).copied().min_by(|a, b| a.0.total_cmp(&b.0)))
 }
 
 /// The `(top, bottom)` of each line of a page, in page points.
@@ -618,12 +619,31 @@ mod tests {
     #[test]
     fn a_destination_snaps_to_its_line() {
         let lines = [(93.7, 104.6), (104.3, 115.2), (130.0, 141.0)];
-        assert_eq!(snap_to_line(&lines, 102.4), Some(93.7));
-        assert_eq!(snap_to_line(&lines, 93.7), Some(93.7));
-        assert_eq!(snap_to_line(&lines, 104.3), Some(104.3));
-        assert_eq!(snap_to_line(&lines, 125.0), Some(130.0));
-        assert_eq!(snap_to_line(&lines, 118.0), None);
-        assert_eq!(snap_to_line(&lines, 200.0), None);
+        let top = |y| snap_to_line(&lines, y).map(|l| l.0);
+        assert_eq!(top(102.4), Some(93.7));
+        assert_eq!(top(93.7), Some(93.7));
+        assert_eq!(top(104.3), Some(104.3));
+        assert_eq!(top(125.0), Some(130.0));
+        assert_eq!(top(200.0), None);
+        assert_eq!(snap_to_line(&lines, 125.0), Some((130.0, 141.0)));
+    }
+
+    #[test]
+    fn a_line_below_is_meant_only_within_three_of_its_heights() {
+        let lines = [(300.0, 311.0)];
+        let top = |y| snap_to_line(&lines, y).map(|l| l.0);
+        assert_eq!(top(260.0), None);
+        assert_eq!(top(270.0), Some(300.0));
+    }
+
+    #[test]
+    fn a_destination_in_the_gap_above_a_heading_snaps_to_the_heading() {
+        let lines = [(234.19, 278.04), (308.64, 328.13), (592.94, 606.34), (640.14, 659.63)];
+        let top = |y| snap_to_line(&lines, y).map(|l| l.0);
+        assert_eq!(top(216.75), Some(234.19));
+        // Below the baseline of the heading above, so the next line is meant.
+        assert_eq!(top(276.0), Some(308.64));
+        assert_eq!(top(607.5), Some(640.14));
     }
 
     fn find_definition(reference: &Reference, pages: &[Vec<Line>]) -> Option<(usize, f32)> {
