@@ -184,9 +184,9 @@ removes the last stroke, <kbd>Enter</kbd> keeps the signature and <kbd>Esc</kbd>
 cancels. Move something by undoing it and placing it again.
 
 Items can also be placed with the keyboard alone, without a tool in hand:
-<kbd>a</kbd> <kbd>n</kbd> (note), <kbd>a</kbd> <kbd>T</kbd> (text), <kbd>a</kbd> <kbd>D</kbd>
-(date), <kbd>a</kbd> <kbd>C</kbd>, <kbd>a</kbd> <kbd>X</kbd>, <kbd>a</kbd> <kbd>O</kbd>,
-<kbd>a</kbd> <kbd>L</kbd> (check, cross, dot, line) and <kbd>a</kbd> <kbd>S</kbd> (signature)
+<kbd>a</kbd> <kbd>n</kbd> (note), <kbd>a</kbd> <kbd>t</kbd> (text), <kbd>a</kbd> <kbd>d</kbd>
+(date), <kbd>a</kbd> <kbd>c</kbd>, <kbd>a</kbd> <kbd>x</kbd>, <kbd>a</kbd> <kbd>o</kbd>,
+<kbd>a</kbd> <kbd>l</kbd> (check, cross, dot, line) and <kbd>a</kbd> <kbd>s</kbd> (signature)
 cut the visible part of the current page into a grid of cells, each with a hint label
 (`hints.grid_size`, in page points, 50 by default). Type a label to put a preview
 of the item at the centre of that cell. Then <kbd>h</kbd> / <kbd>l</kbd> /
@@ -215,7 +215,7 @@ are moved in only as far as what shows of them, so they can touch the edge of th
 ## Editing annotations
 
 Moving a placed annotation does not need an undo and a new placement. <kbd>e</kbd> <kbd>a</kbd>
-(`edit_annotation`) labels the annotations on the current page like <kbd>d</kbd> <kbd>h</kbd>; type a
+(`edit_annotation`) labels the annotations on the current page like <kbd>d</kbd> <kbd>a</kbd>; type a
 label, or click an annotation with no tool in hand, or press <kbd>e</kbd> on a row of the
 <kbd>g</kbd> <kbd>a</kbd> list. The status bar then reads `EDIT` and the kind (`EDIT highlight`), and the
 annotation is outlined in the theme's accent colour. Only the edit keys work, as in visual mode; they are the
@@ -241,7 +241,7 @@ annotation is outlined in the theme's accent colour. Only the edit keys work, as
 - The key that cancels (<kbd>Esc</kbd> by default) leaves, keeping the changes.
 
 The whole session, from picking to leaving, is one undo step: <kbd>u</kbd> puts the annotation back as it was
-(a replacement kept in the sidecar like the other steps), and <kbd>U</kbd> redoes it.
+(a replacement kept in the sidecar like the other steps), and <kbd>Ctrl</kbd>+<kbd>R</kbd> redoes it.
 
 ## Forms
 
@@ -292,7 +292,7 @@ one with no tool in hand, and then:
 Fields that calculate their value from others with Acrobat's built-in
 calculations (sum, product, average, minimum, maximum) update when those fields
 change. A calculation written as a script does not. Undo (<kbd>u</kbd>) and redo
-(<kbd>U</kbd>) go through the changes you made, and `:clearform` clears the form
+(<kbd>Ctrl</kbd>+<kbd>R</kbd>) go through the changes you made, and `:clearform` clears the form
 in one step that undo takes back, putting back the fields a button showed or hid.
 
 What you fill in is kept beside the PDF, like annotations, and the PDF is never

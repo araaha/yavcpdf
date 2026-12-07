@@ -311,7 +311,7 @@ where a window goes, so `+X+Y` may be ignored.
 | <kbd>v</kbd> / <kbd>V</kbd> | Visual mode: select and extend text by character / by line from the keyboard |
 | <kbd>Alt</kbd>+<kbd>O</kbd> / <kbd>Alt</kbd>+<kbd>I</kbd> | Jump back / forward |
 | <kbd>t</kbd> <kbd>h</kbd> / <kbd>t</kbd> <kbd>u</kbd> / <kbd>t</kbd> <kbd>s</kbd> / <kbd>t</kbd> <kbd>n</kbd> / <kbd>t</kbd> <kbd>f</kbd> | Highlight, underline, strike-through, sticky note, fill & sign tool |
-| <kbd>u</kbd> / <kbd>U</kbd> | Undo / redo |
+| <kbd>u</kbd> / <kbd>Ctrl</kbd>+<kbd>R</kbd> | Undo / redo |
 | <kbd>:</kbd> / <kbd>q</kbd> | Command menu / quit |
 
 Every key, every `:` command and the editing keys of the bars are in
@@ -367,7 +367,7 @@ More: [Annotations](docs/features.md#annotations)
 
 ### Fill & sign from the keyboard
 
-<kbd>a</kbd> and a letter (<kbd>n</kbd> note, <kbd>T</kbd> text, <kbd>D</kbd> date, <kbd>C</kbd> check, <kbd>X</kbd> cross, <kbd>O</kbd> dot, <kbd>L</kbd> line, <kbd>S</kbd> signature) cut the page into a grid of hints. Pick a cell, nudge the preview with <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd>, resize it with <kbd>[</kbd> and <kbd>]</kbd>, and press <kbd>Enter</kbd> to place it. The signature is drawn once on a pad and kept for every document.
+<kbd>a</kbd> and a letter (<kbd>n</kbd> note, <kbd>t</kbd> text, <kbd>d</kbd> date, <kbd>c</kbd> check, <kbd>x</kbd> cross, <kbd>o</kbd> dot, <kbd>l</kbd> line, <kbd>s</kbd> signature) cut the page into a grid of hints. Pick a cell, nudge the preview with <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd>, resize it with <kbd>[</kbd> and <kbd>]</kbd>, and press <kbd>Enter</kbd> to place it. The signature is drawn once on a pad and kept for every document.
 
 https://github.com/user-attachments/assets/f3326dfe-927d-43a6-9ab9-dd9c429287dd
 

@@ -1117,7 +1117,7 @@ mod tests {
     fn redo_has_its_own_key() {
         let config = crate::config::Config::load_str("").unwrap();
         let (map, _) = Keymap::new(&config.keys, &Default::default());
-        assert_eq!(map.exact(&parse_sequence("U").unwrap()), Some(Bound::Action(Action::Redo)));
+        assert_eq!(map.exact(&parse_sequence("<C-r>").unwrap()), Some(Bound::Action(Action::Redo)));
     }
 
     #[test]
@@ -1393,7 +1393,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(map.exact(&[stroke("a"), stroke("n")]), Some(Bound::Action(Action::PlaceNote)));
         assert_eq!(map.exact(&[stroke("a")]), None);
-        assert_eq!(map.exact(&[stroke("d"), stroke("h")]), Some(Bound::Action(Action::DeleteAnnotation)));
+        assert_eq!(map.exact(&[stroke("d"), stroke("a")]), Some(Bound::Action(Action::DeleteAnnotation)));
         for (key, place, scroll) in [
             ("h", Action::PlaceLeft, Action::ScrollLeft),
             ("j", Action::PlaceDown, Action::ScrollDown),
