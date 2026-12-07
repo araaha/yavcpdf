@@ -32,9 +32,10 @@ to the top (100); the default is 50, the middle. The overview opens with its pla
 share of its own height, and <kbd>Enter</kbd> from it puts the place, moved by however far you scrolled, at that share of the window.
 Destinations at the very top of a page, common in LaTeX/hyperref chapter and section links, show the page top at that height, so at 50 the end of the previous page fills the upper half of the window; set 100 for the old top-of-window behaviour.
 At values near 0 the target sits at the bottom edge, so what follows it is below the window.
-`overview.zoom` (default 1.0, range 0.25 to 4) is the share of the overview's width that the page's width fills:
-1 fits the width, 2 zooms in to twice that, 0.5 shows twice as much around the place. It does not follow the zoom
-of the view. The page is always centred on its middle; above 1 its sides are cut off and the overview cannot be scrolled sideways.
+`overview.zoom` (default `"view"`) is how the overview is zoomed. `"view"` uses the zoom of the view, follows it as it changes, and keeps the
+view's horizontal position, or moves to the place's page when that is not in sight in two-page layout. A number (range 0.25 to 4) is the share of the overview's width that the
+page's width fills: 1 fits the width, 2 zooms in to twice that, 0.5 shows twice as much around the place; it does not follow the zoom
+of the view. With a number the page is always centred on its middle; above 1 its sides are cut off and the overview cannot be scrolled sideways.
 `view.caret` is the look of the visual-mode caret: `"bar"` (default) is a line on the edge of the
 character, `"block"` fills the whole character and `"outline"` draws its box. An unknown value is reported as a config error.
 `view.two_page` (default false) shows pages side by side in pairs, and `view.cover_alone` (default true) keeps

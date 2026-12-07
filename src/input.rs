@@ -844,6 +844,8 @@ impl App {
             } else if at.is_some_and(|p| self.over_menu(p)) {
                 self.scroll_menu(-pixels.y);
             } else if modifiers.ctrl {
+                // The overview keeps its top, so a new zoom would leave its band off the place, as for the zoom keys.
+                self.overview = None;
                 self.zoom_at((pixels.y / 200.0).exp(), at);
             } else if at.is_some_and(|p| self.over_overview(p)) {
                 self.scroll_overview(-pixels.y);

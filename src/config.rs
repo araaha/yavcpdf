@@ -213,6 +213,35 @@ pub struct PresentationConfig {
     pub timer: bool,
 }
 
+/// How the overview is zoomed: as the view is, or by a share of the width that the page's width fills.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OverviewZoom {
+    View,
+    Fit(f32),
+}
+
+impl<'de> Deserialize<'de> for OverviewZoom {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Number(f32),
+            Text(String),
+            Other(toml::Value),
+        }
+        match Raw::deserialize(deserializer)? {
+            Raw::Number(share) => Ok(Self::Fit(share)),
+            Raw::Text(text) if text == "view" => Ok(Self::View),
+            Raw::Text(text) => {
+                Err(serde::de::Error::custom(format!("overview.zoom = \"{text}\" is invalid: use \"view\" or a number from 0.25 to 4")))
+            }
+            Raw::Other(other) => {
+                Err(serde::de::Error::custom(format!("overview.zoom = {other} is invalid: use \"view\" or a number from 0.25 to 4")))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OverviewConfig {
@@ -220,8 +249,8 @@ pub struct OverviewConfig {
     pub height: f32,
     pub x: f32,
     pub y: f32,
-    /// The share of the overview's width that the page's width fills: 1 fits the width, more zooms in.
-    pub zoom: f32,
+    /// `"view"` follows the view's zoom; a number is the share of the overview's width that the page's width fills: 1 fits the width, more zooms in.
+    pub zoom: OverviewZoom,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -300,8 +329,10 @@ impl Config {
         if !self.hotbar.fill_size.is_finite() || !(4.0..=72.0).contains(&self.hotbar.fill_size) {
             return Err(format!("hotbar.fill_size = {} is out of range: use 4 to 72", self.hotbar.fill_size));
         }
-        if !self.overview.zoom.is_finite() || !(0.25..=4.0).contains(&self.overview.zoom) {
-            return Err(format!("overview.zoom = {} is out of range: use 0.25 to 4", self.overview.zoom));
+        if let OverviewZoom::Fit(share) = self.overview.zoom
+            && (!share.is_finite() || !(0.25..=4.0).contains(&share))
+        {
+            return Err(format!("overview.zoom = {share} is out of range: use \"view\" or a number from 0.25 to 4"));
         }
         for (name, site) in &self.web_search {
             crate::websearch::check(name, site)?;
@@ -679,9 +710,15 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_zoom_defaults_to_fit_and_is_range_checked() {
-        assert_eq!(Config::load_str("").unwrap().overview.zoom, 1.0);
-        assert!(Config::load_str("[overview]\nzoom = 2.0").is_ok());
+    fn the_overview_zoom_is_view_or_a_number_in_range() {
+        assert_eq!(Config::load_str("").unwrap().overview.zoom, OverviewZoom::View);
+        assert_eq!(Config::load_str("[overview]\nzoom = \"view\"").unwrap().overview.zoom, OverviewZoom::View);
+        assert_eq!(Config::load_str("[overview]\nzoom = 2.0").unwrap().overview.zoom, OverviewZoom::Fit(2.0));
+        assert_eq!(Config::load_str("[overview]\nzoom = 1").unwrap().overview.zoom, OverviewZoom::Fit(1.0));
+        let error = Config::load_str("[overview]\nzoom = \"foo\"").unwrap_err();
+        assert!(error.contains("overview.zoom"), "{error}");
+        let error = Config::load_str("[overview]\nzoom = true").unwrap_err();
+        assert!(error.contains("overview.zoom = true"), "{error}");
         for bad in ["0.1", "5", "0", "-1", "nan"] {
             assert!(Config::load_str(&format!("[overview]\nzoom = {bad}")).is_err(), "{bad}");
         }

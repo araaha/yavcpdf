@@ -3,7 +3,7 @@ use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 use crate::actions::view_top;
 use crate::app::App;
-use crate::config::OverviewConfig;
+use crate::config::{OverviewConfig, OverviewZoom};
 use crate::keymap::Action;
 use crate::view::{Anchor, Layout, View};
 
@@ -31,15 +31,26 @@ fn y_of(layout: &Layout, (page, y): (usize, f32)) -> f32 {
     layout.tops.get(page).copied().unwrap_or(0.0) + y
 }
 
-/// The zoom of the overview over a page `page_width` points wide.
-fn overview_zoom(share: f32, rect_width: f32, page_width: f32) -> f32 {
-    let fit = rect_width / page_width.max(1.0);
-    fit * share
+/// The zoom of the overview over a page `page_width` points wide, when the view's is `view_zoom`.
+fn overview_zoom(mode: OverviewZoom, view_zoom: f32, rect_width: f32, page_width: f32) -> f32 {
+    match mode {
+        OverviewZoom::View => view_zoom,
+        OverviewZoom::Fit(share) => rect_width / page_width.max(1.0) * share,
+    }
+}
+
+/// The x of an overview `span` points wide over `page` when the view's x is `x`: that, kept to the page's column in a book.
+/// Numbers centre the page later, so this is 0 for them.
+fn view_x(mode: OverviewZoom, layout: &Layout, page: usize, x: f32, span: f32) -> f32 {
+    match mode {
+        OverviewZoom::View => layout.x_for(page, x, span),
+        OverviewZoom::Fit(_) => 0.0,
+    }
 }
 
 /// How many points of the document an overview in `area` shows from top to bottom over a page `page_width` wide.
-fn overview_span(share: f32, area: Rect, page_width: f32) -> f32 {
-    area.height() / overview_zoom(share, area.width(), page_width)
+fn overview_span(mode: OverviewZoom, view_zoom: f32, area: Rect, page_width: f32) -> f32 {
+    area.height() / overview_zoom(mode, view_zoom, area.width(), page_width)
 }
 
 /// The top of an overview `span` points tall that starts at `top`, kept to the document.
@@ -112,13 +123,13 @@ impl App {
     /// The zoom of the overview over `page`.
     fn overview_zoom_at(&self, page: usize) -> f32 {
         let width = self.doc.layout.sizes.get(page).map_or(1.0, |s| s[0]);
-        overview_zoom(self.config.overview.zoom, self.overview_area().width(), width)
+        overview_zoom(self.config.overview.zoom, self.view.zoom, self.overview_area().width(), width)
     }
 
     /// How many points of the document the overview shows from top to bottom over `page`.
     fn overview_span(&self, page: usize) -> f32 {
         let width = self.doc.layout.sizes.get(page).map_or(1.0, |s| s[0]);
-        overview_span(self.config.overview.zoom, self.overview_area(), width)
+        overview_span(self.config.overview.zoom, self.view.zoom, self.overview_area(), width)
     }
 
     fn overview_area(&self) -> Rect {
@@ -129,16 +140,19 @@ impl App {
         self.overview.is_some() && self.overview_area().contains(p)
     }
 
-    /// How the overview looks at the document: at the fit-width zoom times `overview.zoom`. A page
-    /// wider than the overview is centred on its middle, as places carry no x.
+    /// How the overview looks at the document: at the view's zoom and x, or at the fit-width zoom times
+    /// `overview.zoom` with a page wider than the overview centred on its middle, as places carry no x.
     fn overview_view(&self, overview: &Overview) -> Option<View> {
         let layout = &self.doc.layout;
         let (page, ..) = *overview.places.get(overview.index)?;
         let rect = self.overview_area();
         let zoom = self.overview_zoom_at(page);
-        let mut view = View { x: 0.0, y: overview.top, zoom, rect, zoom_hold: None };
+        let x = view_x(self.config.overview.zoom, layout, page, self.view.x, rect.width() / zoom);
+        let mut view = View { x, y: overview.top, zoom, rect, zoom_hold: None };
         view.clamp(layout);
-        view.x = layout.lefts[page] + layout.sizes[page][0] / 2.0;
+        if let OverviewZoom::Fit(_) = self.config.overview.zoom {
+            view.x = layout.lefts[page] + layout.sizes[page][0] / 2.0;
+        }
         Some(view)
     }
 
@@ -159,7 +173,11 @@ impl App {
         // The point at the same share of the overview as it is now, whatever the zoom or window did meanwhile.
         let focus = focus_of(shown.y, overview.share, shown.rect.height() / shown.zoom);
         let (width, span) = (self.view.rect.width() / self.view.zoom, self.view.rect.height() / self.view.zoom);
-        let anchor = landing(&self.doc.layout, focus, self.config.view.jump_position, span, place, self.view.x, width);
+        let mut anchor = landing(&self.doc.layout, focus, self.config.view.jump_position, span, place, self.view.x, width);
+        if self.config.overview.zoom == OverviewZoom::View {
+            // Keep exactly the x the overview showed.
+            anchor.x = shown.x;
+        }
         self.jump_to_exact(anchor);
     }
 
@@ -242,7 +260,7 @@ mod tests {
     use super::*;
 
     fn config(width: f32, height: f32, x: f32, y: f32) -> OverviewConfig {
-        OverviewConfig { width, height, x, y, zoom: 1.0 }
+        OverviewConfig { width, height, x, y, zoom: OverviewZoom::Fit(1.0) }
     }
 
     fn view() -> Rect {
@@ -351,8 +369,10 @@ mod tests {
     #[test]
     fn the_span_follows_the_configured_zoom_of_the_overview() {
         let area = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0));
-        let (fit, in_, out) = (overview_span(1.0, area, 600.0), overview_span(2.0, area, 600.0), overview_span(0.5, area, 600.0));
-        assert!(in_ < fit && fit < out);
+        let span = |share| overview_span(OverviewZoom::Fit(share), 3.0, area, 600.0);
+        assert!(span(2.0) < span(1.0) && span(1.0) < span(0.5));
+        // Numbers fit the width whatever the view's zoom is.
+        assert_eq!(overview_span(OverviewZoom::Fit(1.0), 0.5, area, 600.0), overview_span(OverviewZoom::Fit(1.0), 4.0, area, 600.0));
     }
 
     #[test]
