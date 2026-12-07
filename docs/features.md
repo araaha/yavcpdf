@@ -100,7 +100,9 @@ window by default. <kbd>Alt</kbd>+<kbd>O</kbd> comes back.
 **Where is this referred to?** <kbd>g</kbd> <kbd>r</kbd> is smart jump the other
 way round. It labels what the current page defines: figure and table captions,
 numbered and theorem-like headings, equation numbers and bibliography entries.
-Only what something elsewhere refers to is labelled.
+Only what something elsewhere refers to is labelled. The references written on
+the page, such as `see [3.5]` or `Figure 2`, are labelled too, so the other
+places that refer to the same thing can be listed without going there first.
 Pick one and every reference elsewhere in the document that smart jump would
 take to it is highlighted like a search match, and the view goes to the first
 one after where you are, at `view.jump_position`, so <kbd>Alt</kbd>+<kbd>O</kbd>

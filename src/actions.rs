@@ -1567,21 +1567,34 @@ impl App {
     }
 
     /// The captions, headings, equation numbers and bibliography entries on the current page, which
-    /// need the text of every page to be told from the bibliography's entries.
+    /// need the text of every page to be told from the bibliography's entries, and the references
+    /// written on it, so that the places referring to "see [3.5]" are listed from where it is read.
     fn definition_targets(&self, areas: &[(usize, [f32; 4])]) -> (Vec<Target>, Vec<Reference>) {
         let pages = self.line_pages();
         let seen = mentioned(&pages);
         let (mut targets, mut references) = (Vec::new(), Vec::new());
         for (page, area) in areas {
             let Some(text) = self.doc.text[*page].as_ref() else { continue };
-            for definition in definitions_on(&pages, *page).into_iter().filter(|d| seen.contains(&d.reference)) {
+            let mut defined = Vec::new();
+            for definition in definitions_on(&pages, *page) {
                 let Some(rect) = pages[*page].get(definition.line).and_then(|line| span_rect(text, line, definition.range.clone())) else { continue };
-                if hint::intersects(rect, *area) {
+                defined.push(rect);
+                if hint::intersects(rect, *area) && seen.contains(&definition.reference) {
                     targets.push(Target { label: String::new(), page: *page, rect, kind: TargetKind::Reference(references.len()) });
                     references.push(definition.reference);
                 }
             }
+            for line in &pages[*page] {
+                for found in references_in(&line.text) {
+                    let Some(rect) = span_rect(text, line, found.range.clone()) else { continue };
+                    if hint::intersects(rect, *area) && !defined.iter().any(|d| hint::intersects(*d, rect)) {
+                        targets.push(Target { label: String::new(), page: *page, rect, kind: TargetKind::Reference(references.len()) });
+                        references.push(found.reference);
+                    }
+                }
+            }
         }
+        targets.sort_by(|a, b| (a.page, a.rect[1], a.rect[0]).partial_cmp(&(b.page, b.rect[1], b.rect[0])).unwrap_or(std::cmp::Ordering::Equal));
         (targets, references)
     }
 

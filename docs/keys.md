@@ -38,7 +38,7 @@ choose a colour instead, so counts such as `42G` don't work then.
 | <kbd>i</kbd> | Fill in a form field, press a form button, or sign into a signature field, by hint; a click does it too |
 | <kbd>g</kbd> <kbd>a</kbd> | List your annotations (`:annotations`): <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd>, <kbd>l</kbd> or a click jumps, <kbd>/</kbd> filters by text, <kbd>Esc</kbd> clears the filter and then closes, <kbd>q</kbd> closes, <kbd>d</kbd> or <kbd>Delete</kbd> deletes the highlighted one when not filtering (<kbd>u</kbd> brings it back), <kbd>e</kbd> edits it (see <kbd>e</kbd> <kbd>a</kbd>) |
 | <kbd>g</kbd> <kbd>d</kbd>, <kbd>Ctrl</kbd>+<kbd>]</kbd> | Smart jump by hint; middle click does it with the mouse |
-| <kbd>g</kbd> <kbd>r</kbd> | [List what refers to](features.md#smart-jump) a caption, heading, equation or bibliography entry on the page, by hint; <kbd>n</kbd> / <kbd>N</kbd> step through them |
+| <kbd>g</kbd> <kbd>r</kbd> | [List what refers to](features.md#smart-jump) a caption, heading, equation, bibliography entry or reference on the page, by hint; <kbd>n</kbd> / <kbd>N</kbd> step through them |
 | <kbd>g</kbd> <kbd>o</kbd>, <kbd>Alt</kbd>+<kbd>C</kbd> | Overview by hint; right click does it with the mouse |
 | <kbd>Tab</kbd> | Table of contents (<kbd>j</kbd> <kbd>k</kbd>, <kbd>/</kbd> filters, <kbd>Enter</kbd>) |
 | <kbd>p</kbd> / <kbd>g</kbd> <kbd>p</kbd> / <kbd>d</kbd> <kbd>p</kbd> / <kbd>e</kbd> <kbd>p</kbd> / <kbd>F12</kbd> | Make, go to, delete and edit a portal; portal window |

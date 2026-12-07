@@ -335,7 +335,7 @@ More: [Keys](docs/keys.md#keys)
 
 ### Smart jump and references
 
-<kbd>g</kbd> <kbd>d</kbd> follows a reference such as `Figure 3`, `Eq. (4)` or `[12]` to what it names, even where the PDF has no link; the video at the top shows it. <kbd>g</kbd> <kbd>r</kbd> goes the other way: pick a caption, heading, equation or bibliography entry and every place that refers to it is highlighted, for <kbd>n</kbd> and <kbd>N</kbd> to step through.
+<kbd>g</kbd> <kbd>d</kbd> follows a reference such as `Figure 3`, `Eq. (4)` or `[12]` to what it names, even where the PDF has no link; the video at the top shows it. <kbd>g</kbd> <kbd>r</kbd> goes the other way: pick a caption, heading, equation or bibliography entry, or a reference such as `see [3.5]`, and every place that refers to it is highlighted, for <kbd>n</kbd> and <kbd>N</kbd> to step through.
 
 https://github.com/user-attachments/assets/5249ae5c-1b97-45f0-ab3f-8e2ec25ebaeb
 
