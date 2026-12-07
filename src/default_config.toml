@@ -67,6 +67,7 @@ width = 0.8               # share of the view, from 0 to 1
 height = 0.5
 x = 0.0                   # where its centre is, from -1 (left) to 1 (right)
 y = 0.0                   # from -1 (top) to 1 (bottom)
+zoom = 1.0                # share of its width the page's width fills, 0.25 to 4: 1 fits the width, more zooms in, less shows more
 
 [portal]
 width = 720.0

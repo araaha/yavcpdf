@@ -220,6 +220,8 @@ pub struct OverviewConfig {
     pub height: f32,
     pub x: f32,
     pub y: f32,
+    /// The share of the overview's width that the page's width fills: 1 fits the width, more zooms in.
+    pub zoom: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -297,6 +299,9 @@ impl Config {
         }
         if !self.hotbar.fill_size.is_finite() || !(4.0..=72.0).contains(&self.hotbar.fill_size) {
             return Err(format!("hotbar.fill_size = {} is out of range: use 4 to 72", self.hotbar.fill_size));
+        }
+        if !self.overview.zoom.is_finite() || !(0.25..=4.0).contains(&self.overview.zoom) {
+            return Err(format!("overview.zoom = {} is out of range: use 0.25 to 4", self.overview.zoom));
         }
         for (name, site) in &self.web_search {
             crate::websearch::check(name, site)?;
@@ -671,6 +676,15 @@ mod tests {
             }
         }
         assert!(Config::load_str("[hints]\nfont_size = inf\nscale = false").is_err());
+    }
+
+    #[test]
+    fn the_overview_zoom_defaults_to_fit_and_is_range_checked() {
+        assert_eq!(Config::load_str("").unwrap().overview.zoom, 1.0);
+        assert!(Config::load_str("[overview]\nzoom = 2.0").is_ok());
+        for bad in ["0.1", "5", "0", "-1", "nan"] {
+            assert!(Config::load_str(&format!("[overview]\nzoom = {bad}")).is_err(), "{bad}");
+        }
     }
 
     #[test]

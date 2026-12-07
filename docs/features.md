@@ -130,7 +130,7 @@ half-page and the screen keys) move it, as does the wheel over it. <kbd>Enter</k
 for the reference, and <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd>, a click
 beside it closes it. It opens with the place at `view.jump_position` of its height, with the current place (which moves with the next and previous candidate) shown as a highlighted band across the full width of the overview (the theme's `overview_band`) as tall as the line of text it points at, and
 <kbd>Enter</kbd> puts the place, moved by however far you scrolled, at `view.jump_position` of the window. Any other key closes it and then does its usual
-action, so <kbd>h</kbd> and <kbd>l</kbd> close it and scroll the page. `[overview]` sets its size and place.
+action, so <kbd>h</kbd> and <kbd>l</kbd> close it and scroll the page. `[overview]` sets its size, place and zoom (`overview.zoom`, see configuration).
 
 ## Table of contents
 

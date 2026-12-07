@@ -454,6 +454,7 @@ Not supported
   form, password and signature fields
 - More than one document per window
 - Printing
+- Panning the overview sideways: with `overview.zoom` above 1 the page's edges are hidden
 - Reloading a document read from standard input
 - Rectangular (block) selection; a selection follows the PDF's text order, so across columns it goes in that order
 - Text in scanned documents; there is no OCR, and smart jump needs text
