@@ -223,6 +223,8 @@ pub enum Purpose {
     Visual,
     /// A line to start line-wise visual mode on.
     VisualLine,
+    /// A word to move the caret of visual mode to.
+    VisualCaret,
     Link,
     DeleteAnnotation,
     /// An annotation to edit.
@@ -246,7 +248,14 @@ impl Purpose {
     pub fn needs_text(self) -> bool {
         matches!(
             self,
-            Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::Place | Purpose::Smart | Purpose::Overview | Purpose::References
+            Purpose::Select
+                | Purpose::Visual
+                | Purpose::VisualLine
+                | Purpose::VisualCaret
+                | Purpose::Place
+                | Purpose::Smart
+                | Purpose::Overview
+                | Purpose::References
         )
     }
 }
@@ -260,11 +269,13 @@ pub struct HintState {
     pub typed: String,
     /// The first word of a selection, once it is picked: (page, first glyph, last glyph).
     pub start: Option<(usize, usize, usize)>,
+    /// The visual mode to go back to when the hints end, for `Purpose::VisualCaret`.
+    pub resume: Option<crate::app::VisualState>,
 }
 
 impl HintState {
     pub fn new(purpose: Purpose) -> Self {
-        Self { purpose, targets: Vec::new(), ready: false, typed: String::new(), start: None }
+        Self { purpose, targets: Vec::new(), ready: false, typed: String::new(), start: None, resume: None }
     }
 
     /// Gives the targets their labels in order: numbers for links, letters of `alphabet` otherwise.

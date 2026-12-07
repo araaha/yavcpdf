@@ -199,6 +199,7 @@ impl App {
                 (Purpose::Select, Some(_)) => "HINT: last word, or enter for this one".to_owned(),
                 (Purpose::Visual, _) => "HINT: word".to_owned(),
                 (Purpose::VisualLine, _) => "HINT: line".to_owned(),
+                (Purpose::VisualCaret, _) => "HINT: move caret to".to_owned(),
                 (Purpose::Link, _) => "HINT: link".to_owned(),
                 (Purpose::DeleteAnnotation, _) => "HINT: delete".to_owned(),
                 (Purpose::EditAnnotation, _) => "HINT: edit".to_owned(),
@@ -256,7 +257,7 @@ impl App {
 
     fn selection_status(&self) -> String {
         // Visual mode counts them in its own name.
-        if self.selection.is_none() || matches!(self.mode, Mode::Visual(_)) {
+        if self.selection.is_none() || matches!(&self.mode, Mode::Visual(_)) || matches!(&self.mode, Mode::Hint(h) if h.resume.is_some()) {
             return String::new();
         }
         format!("{} characters, y copies", self.selection_text().chars().count())
@@ -809,7 +810,10 @@ impl App {
             let cell = Rect::from_min_size(at, size);
             at += if vertical { vec2(0.0, height) } else { vec2(width, 0.0) };
             let response = ui.interact(cell, ui.scope_id().with(("hotbar", index)), Sense::click());
-            if response.clicked() && !matches!(self.mode, Mode::Visual(_) | Mode::Edit(_)) {
+            if response.clicked()
+                && !matches!(&self.mode, Mode::Visual(_) | Mode::Edit(_))
+                && !matches!(&self.mode, Mode::Hint(h) if h.resume.is_some())
+            {
                 clicked = Some(*item);
             }
             self.paint_item(painter, *item, cell, response.hovered());

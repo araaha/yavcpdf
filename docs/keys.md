@@ -31,6 +31,7 @@ choose a colour instead, so counts such as `42G` don't work then.
 | <kbd>v</kbd> / <kbd>V</kbd> | [Visual mode](features.md#visual-mode), by character / by line, on the selection or on a word or line picked by hint |
 | In visual mode: <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Move the caret one character / one line; `visual_left`, `visual_right`, `visual_down`, `visual_up` |
 | In visual mode: <kbd>w</kbd> / <kbd>b</kbd> / <kbd>e</kbd> | Next word start / word start / word end; `visual_word`, `visual_back`, `visual_end`. Motions take a count, e.g. <kbd>3</kbd> <kbd>w</kbd> |
+| In visual mode: <kbd>f</kbd> | Hints on the words in view; the caret goes to the one picked and the anchor stays, so the selection grows or shrinks; `visual_hint`. <kbd>Esc</kbd> returns to visual mode. A count is ignored |
 | In visual mode: <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> | Start / end of the line; `visual_line_start`, `visual_line_end` |
 | In visual mode: <kbd>o</kbd> / <kbd>H</kbd> / <kbd>U</kbd> / <kbd>S</kbd> | Move the caret to the other end of the selection / highlight / underline / strike through the selection in the hotbar colour and leave; `visual_swap`, `visual_highlight`, `visual_underline`, `visual_strike` |
 | In visual mode: <kbd>y</kbd> / <kbd>v</kbd> / <kbd>V</kbd> / <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection and leave / switch to character-wise (or leave if already) / switch to line-wise (or leave if already) / leave and clear the selection. Any other key is ignored, with a note in the status bar |

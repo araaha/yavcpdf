@@ -147,6 +147,11 @@ pub fn step(texts: &Texts, at: Pos, motion: Motion, goal_x: Option<f32>) -> (Pos
     (to, None)
 }
 
+/// Where the caret goes to take in the word `first..=last` of `page`: its end if the word is after `anchor`, else its start.
+pub fn caret_for_word(anchor: Pos, page: usize, first: usize, last: usize) -> Pos {
+    if (page, first) >= anchor { (page, last) } else { (page, first) }
+}
+
 /// `step` applied `count` times (0 counts as 1, at most `MAX_COUNT`), stopping when a step leaves the caret where it was.
 pub fn step_n(texts: &Texts, at: Pos, motion: Motion, goal_x: Option<f32>, count: u32) -> (Pos, Option<f32>) {
     let mut now = (at, goal_x);
@@ -196,6 +201,17 @@ pub fn line_targets(text: &PageText, page: usize, area: [f32; 4]) -> Vec<Target>
 mod tests {
     use super::*;
     use pdfcraft_render::TextGlyph;
+
+    #[test]
+    fn the_caret_goes_to_the_far_side_of_a_word_so_it_is_selected() {
+        let anchor = (1, 10);
+        for (page, first, last) in [(1, 14, 18), (1, 10, 14), (2, 0, 3), (1, 2, 6), (0, 20, 25)] {
+            let caret = caret_for_word(anchor, page, first, last);
+            let (lo, hi) = if anchor <= caret { (anchor, caret) } else { (caret, anchor) };
+            assert!(lo <= (page, first) && (page, last) <= hi);
+            assert_eq!(caret > anchor, (page, first) >= anchor);
+        }
+    }
 
     /// A page from lines of words: glyphs 10 wide, lines 12 apart, a gap of one glyph between words.
     fn page(lines: &[&str]) -> Option<Arc<PageText>> {

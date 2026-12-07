@@ -37,6 +37,10 @@ already selected (with <kbd>f</kbd> or the mouse), the mode starts on that selec
 its end; a line-wise start grows it to whole lines. Otherwise word hints appear once (one per line
 for <kbd>V</kbd>) and the picked word or line becomes the selection.
 
+<kbd>f</kbd> (`visual_hint`) puts hints on the words in view and moves the caret to the one picked, keeping the
+anchor: to its end if it is after the anchor, to its start if before, so the word is selected. Line-wise mode stays
+line-wise. <kbd>Esc</kbd> during the hints goes back to visual mode as it was.
+
 Only the visual keys work in the mode; any other key is ignored and the status bar says so. They
 are actions you can rebind under `[keys]`, and as with the `place_*` keys they work only in visual
 mode, so they can share keys with normal mode. Motions take a count (<kbd>3</kbd> <kbd>w</kbd>) and

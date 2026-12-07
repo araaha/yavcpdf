@@ -47,7 +47,7 @@ fn visual_motion(action: Action) -> Option<Motion> {
 }
 
 /// The actions that mean something in visual mode.
-const VISUAL_ACTIONS: [Action; 16] = [
+const VISUAL_ACTIONS: [Action; 17] = [
     Action::VisualLeft,
     Action::VisualRight,
     Action::VisualDown,
@@ -61,6 +61,7 @@ const VISUAL_ACTIONS: [Action; 16] = [
     Action::VisualHighlight,
     Action::VisualUnderline,
     Action::VisualStrike,
+    Action::VisualHint,
     Action::Yank,
     Action::Visual,
     Action::VisualLine,
@@ -475,7 +476,7 @@ impl App {
     }
 
     /// Makes the selection what the caret and the anchor span, and scrolls to the caret.
-    fn sync_visual(&mut self) {
+    pub fn sync_visual(&mut self) {
         let Mode::Visual(state) = &self.mode else { return };
         self.selection = Some(visual::selection(&self.doc.text, state.anchor, state.caret, state.linewise));
         let (page, glyph) = state.caret;
@@ -532,6 +533,11 @@ impl App {
                 state.linewise = !state.linewise;
                 self.sync_visual();
             }
+            Action::VisualHint => {
+                let mut hints = HintState::new(Purpose::VisualCaret);
+                hints.resume = Some(state.clone());
+                self.mode = Mode::Hint(hints);
+            }
             Action::VisualSwap => {
                 (state.anchor, state.caret) = (state.caret, state.anchor);
                 state.goal_x = None;
@@ -550,7 +556,8 @@ impl App {
     fn hint_key(&mut self, ctx: &egui::Context, stroke: &Stroke) {
         let Mode::Hint(state) = &mut self.mode else { return };
         if self.keymap.cancels(stroke) {
-            self.mode = Mode::Normal;
+            self.mode = state.resume.take().map_or(Mode::Normal, Mode::Visual);
+            self.sync_visual();
         } else if stroke.is("bs") {
             state.typed.pop();
         } else if stroke.is("cr") {

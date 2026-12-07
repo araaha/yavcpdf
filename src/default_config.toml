@@ -243,6 +243,7 @@ visual_swap = ["o"]          # the caret to the other end of the selection
 visual_highlight = ["H"]
 visual_underline = ["U"]
 visual_strike = ["S"]
+visual_hint = ["f"]          # hints on the words in view: the caret goes to the one picked
 # annotation_* likewise work only while an annotation is edited (edit_annotation). Digits recolour it from the hotbar,
 # or count the move keys when it has no colour; the key that cancels leaves, keeping the changes.
 annotation_left = ["h"]

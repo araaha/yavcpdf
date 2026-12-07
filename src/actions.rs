@@ -1664,7 +1664,7 @@ impl App {
             self.message = None;
         }
         let targets = match purpose {
-            Purpose::Select | Purpose::Visual => self.word_targets(&areas),
+            Purpose::Select | Purpose::Visual | Purpose::VisualCaret => self.word_targets(&areas),
             Purpose::VisualLine => self.line_targets(&areas),
             Purpose::Place => self.place_targets(&areas),
             Purpose::Grid(_) => self.grid_targets(&areas),
@@ -1678,9 +1678,13 @@ impl App {
             }
         };
         if targets.is_empty() {
-            self.mode = Mode::Normal;
+            self.mode = match &mut self.mode {
+                Mode::Hint(state) => state.resume.take().map_or(Mode::Normal, Mode::Visual),
+                _ => Mode::Normal,
+            };
+            self.sync_visual();
             self.say(match purpose {
-                Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::Place => "no text here",
+                Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::VisualCaret | Purpose::Place => "no text here",
                 Purpose::Link => "no links or notes here",
                 Purpose::Form => "no form fields here",
                 Purpose::DeleteAnnotation | Purpose::EditAnnotation => "no annotations here",
@@ -1708,6 +1712,20 @@ impl App {
         }
     }
 
+    /// Back in visual mode with the caret on the word given, the anchor where it was.
+    fn move_caret_to_word(&mut self, page: usize, first: usize, last: usize) {
+        let Mode::Hint(hints) = &mut self.mode else { return };
+        let Some(mut state) = hints.resume.take() else {
+            self.mode = Mode::Normal;
+            self.selection = None;
+            return;
+        };
+        state.caret = crate::visual::caret_for_word(state.anchor, page, first, last);
+        state.goal_x = None;
+        self.mode = Mode::Visual(state);
+        self.sync_visual();
+    }
+
     /// Acts on a chosen label.
     pub fn hint_chosen(&mut self, ctx: &egui::Context, target: &Target) {
         let purpose = if let Mode::Hint(state) = &self.mode { state.purpose } else { Purpose::Select };
@@ -1719,6 +1737,10 @@ impl App {
         }
         if let (Purpose::Visual | Purpose::VisualLine, TargetKind::Word(first, last)) = (purpose, target.kind) {
             self.enter_visual((target.page, first), (target.page, last), purpose == Purpose::VisualLine);
+            return;
+        }
+        if let (Purpose::VisualCaret, TargetKind::Word(first, last)) = (purpose, target.kind) {
+            self.move_caret_to_word(target.page, first, last);
             return;
         }
         let landing = if purpose == Purpose::Overview { Landing::Overview } else { Landing::Jump };

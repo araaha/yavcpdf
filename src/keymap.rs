@@ -142,6 +142,7 @@ pub enum Action {
     VisualHighlight,
     VisualUnderline,
     VisualStrike,
+    VisualHint,
     AnnotationLeft,
     AnnotationRight,
     AnnotationUp,
@@ -158,7 +159,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 141] = [
+    pub const ALL: [Self; 142] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -288,6 +289,7 @@ impl Action {
         Self::VisualHighlight,
         Self::VisualUnderline,
         Self::VisualStrike,
+        Self::VisualHint,
         Self::AnnotationLeft,
         Self::AnnotationRight,
         Self::AnnotationUp,
@@ -435,6 +437,7 @@ impl Action {
             Self::VisualHighlight => "visual_highlight",
             Self::VisualUnderline => "visual_underline",
             Self::VisualStrike => "visual_strike",
+            Self::VisualHint => "visual_hint",
             Self::AnnotationLeft => "annotation_left",
             Self::AnnotationRight => "annotation_right",
             Self::AnnotationUp => "annotation_up",
@@ -506,6 +509,7 @@ impl Action {
                 | Self::VisualHighlight
                 | Self::VisualUnderline
                 | Self::VisualStrike
+                | Self::VisualHint
         )
     }
 
@@ -1232,7 +1236,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 13 + 12);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 14 + 12);
     }
 
     #[test]
