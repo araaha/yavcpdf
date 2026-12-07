@@ -51,6 +51,9 @@ pub struct Theme {
     pub ui_background: Color,
     pub ui_text: Color,
     pub ui_accent: Color,
+    /// The band over the overview's place. Optional, so a theme written before it still loads.
+    #[serde(default = "default_overview_band")]
+    pub overview_band: Color,
     /// The key of a hint to press next.
     pub hint_key1_background: Color,
     pub hint_key1_text: Color,
@@ -105,6 +108,10 @@ pub enum CaretType {
 
 fn default_hint_link() -> Color {
     Color([250, 189, 47, 102])
+}
+
+fn default_overview_band() -> Color {
+    Color([131, 165, 152, 64])
 }
 
 fn default_link() -> Color {
@@ -594,6 +601,9 @@ mod tests {
         assert_eq!(mine.field.0, [250, 189, 47, 51]);
         assert_eq!(mine.caret, None);
         assert_eq!(mine.link.0, [0, 0, 255, 85]);
+        let dark = Config::builtin().themes["dark"].overview_band.0;
+        assert_eq!(mine.overview_band.0, dark);
+        assert!(mine.overview_band.0[3] < 255);
         assert_eq!(mine.hint_link.0, [250, 189, 47, 102]);
         let old = theme.replace("hint_key1_background", "hint_background");
         assert!(Config::load_str(&format!("theme = \"mine\"\n[themes.mine]\n{old}")).is_err());

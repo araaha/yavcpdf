@@ -212,13 +212,13 @@ impl App {
         let added = self.wants.len() - queued;
         self.wants.rotate_right(added);
         self.draw_marks(&painter, &view);
-        // The place it was opened on, in the margin.
+        // The current place, as a band across the overview. It is drawn from `places[index]` every frame, so it follows the next and previous candidate and scrolling.
         if let Some((page, y)) = overview.places.get(overview.index).copied() {
             // `y` is down the page as shown, as an anchor's is.
             let t = view.transform(&self.doc.layout, page);
             let at = t.origin + vec2(0.0, y) * t.scale;
-            let mark = Rect::from_min_size(pos2(view.rect.left(), at.y), vec2(4.0, 12.0 * view.zoom));
-            painter.rect_filled(mark, 0.0, theme.ui_accent.egui());
+            let band = Rect::from_min_size(pos2(view.rect.left(), at.y), vec2(view.rect.width(), 12.0 * view.zoom));
+            painter.rect_filled(band, 0.0, theme.overview_band.egui());
         }
         painter.rect_stroke(view.rect, 0.0, Stroke::new(self.config.view.border, theme.ui_accent.egui()), StrokeKind::Inside);
         let page = view.current_page(&self.doc.layout) + 1;

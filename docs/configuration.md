@@ -109,6 +109,9 @@ written for every `view.caret` type. Without it the caret uses `page_text`, and 
 at about 40% opacity so the letter under it stays visible. For a block, a colour with transparency,
 e.g. `caret = "#ebdbb288"`, keeps the letter readable.
 
+`overview_band` is the translucent colour of the band across the overview at the place it shows now (it moves with the
+next and previous candidate) (`#RRGGBBAA`) and is optional; without it the band is the dark theme's accent at 25% opacity.
+
 ## What is stored where
 
 Position, marks, bookmarks, the jump history, the rotation, the two-page layout and cover setting, portals, annotations, the values filled into a form and the undo and redo history are kept in
