@@ -1,13 +1,12 @@
 //! The overview: what a reference points at, shown over the page without leaving it.
 use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
+use crate::actions::view_top;
 use crate::app::App;
 use crate::config::OverviewConfig;
 use crate::keymap::Action;
 use crate::view::{Anchor, Layout, View};
 
-/// Points shown above the place, so that what comes just before it is in sight.
-const LEAD: f32 = 12.0;
 /// However far out the document is zoomed, the overview stays this share of its width, or more.
 const SMALLEST: f32 = 0.5;
 
@@ -18,21 +17,73 @@ pub struct Overview {
     /// Page and y of each candidate, the likeliest first.
     pub places: Vec<(usize, f32)>,
     pub index: usize,
-    /// The document's y at the top of the overview.
+    /// The document's y at the top of the overview, as far as the document allows.
     top: f32,
+    /// How far down the overview the point Enter goes to is, as a share of its height: 0 at the top, 1 at the bottom.
+    /// A share stays on screen when the overview's span changes.
+    share: f32,
 }
 
-fn top_of(layout: &Layout, (page, y): (usize, f32)) -> f32 {
-    layout.tops.get(page).copied().unwrap_or(0.0) + y - LEAD
+/// The document's y of `place`.
+fn y_of(layout: &Layout, (page, y): (usize, f32)) -> f32 {
+    layout.tops.get(page).copied().unwrap_or(0.0) + y
+}
+
+/// The zoom of the overview over a page `page_width` points wide.
+fn overview_zoom(view_zoom: f32, rect_width: f32, page_width: f32) -> f32 {
+    let fit = rect_width / page_width.max(1.0);
+    view_zoom.clamp(fit * SMALLEST, fit)
+}
+
+/// How many points of the document an overview in `area` shows from top to bottom over a page `page_width` wide.
+fn overview_span(view_zoom: f32, area: Rect, page_width: f32) -> f32 {
+    area.height() / overview_zoom(view_zoom, area.width(), page_width)
+}
+
+/// The top of an overview `span` points tall that starts at `top`, kept to the document.
+fn clamped_top(layout: &Layout, top: f32, span: f32) -> f32 {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(1.0, span));
+    let mut view = View { x: 0.0, y: top, zoom: 1.0, rect, zoom_hold: None };
+    view.clamp(layout);
+    view.y
+}
+
+/// The clamped top of an overview `span` points tall that puts document y `focus` at `percent` of its height
+/// from the bottom, and the share of its height that `focus` is down.
+fn place_at(layout: &Layout, focus: f32, percent: f32, span: f32) -> (f32, f32) {
+    let top = clamped_top(layout, view_top(focus, percent, span), span);
+    (top, (focus - top) / span.max(1.0))
+}
+
+/// The document's y at `share` of an overview `span` points tall that starts at `top`.
+fn focus_of(top: f32, share: f32, span: f32) -> f32 {
+    top + share * span.max(1.0)
+}
+
+/// The anchor that puts document y `focus` at `percent` of a window `span` points tall.
+/// The x is the one that shows `place`, which may be on the other page of the row.
+fn landing(layout: &Layout, focus: f32, percent: f32, span: f32, place: Option<usize>, x: f32, width: f32) -> Anchor {
+    let top = view_top(focus, percent, span);
+    let page = layout.page_near(top.max(0.0), x, width);
+    let y = top - layout.tops.get(page).copied().unwrap_or(0.0);
+    Anchor { page, y, x: layout.x_for(place.unwrap_or(page), x, width) }
+}
+
+/// The top of `view` scrolled by `pixels`: at the edge of the document it stays.
+fn scrolled(view: &View, layout: &Layout, pixels: f32) -> f32 {
+    let mut moved = View { y: view.y + pixels / view.zoom, ..*view };
+    moved.clamp(layout);
+    moved.y
 }
 
 impl Overview {
     /// Moves on to another candidate, around the list.
-    fn step(&mut self, by: i32, layout: &Layout) {
+    /// `span` is how many points tall the overview is over a page.
+    fn step(&mut self, by: i32, layout: &Layout, percent: f32, span: impl Fn(usize) -> f32) {
         let count = self.places.len().max(1) as i32;
         self.index = (self.index as i32 + by).rem_euclid(count) as usize;
         if let Some(place) = self.places.get(self.index) {
-            self.top = top_of(layout, *place);
+            (self.top, self.share) = place_at(layout, y_of(layout, *place), percent, span(place.0));
         }
     }
 }
@@ -51,7 +102,21 @@ impl App {
     /// The places are pages with the y they have as shown.
     pub fn open_overview(&mut self, title: String, places: Vec<(usize, f32)>) {
         let Some(first) = places.first().copied() else { return };
-        self.overview = Some(Overview { title, places, index: 0, top: top_of(&self.doc.layout, first) });
+        let focus = y_of(&self.doc.layout, first);
+        let (top, share) = place_at(&self.doc.layout, focus, self.config.view.jump_position, self.overview_span(first.0));
+        self.overview = Some(Overview { title, places, index: 0, top, share });
+    }
+
+    /// The zoom of the overview over `page`.
+    fn overview_zoom_at(&self, page: usize) -> f32 {
+        let width = self.doc.layout.sizes.get(page).map_or(1.0, |s| s[0]);
+        overview_zoom(self.view.zoom, self.overview_area().width(), width)
+    }
+
+    /// How many points of the document the overview shows from top to bottom over `page`.
+    fn overview_span(&self, page: usize) -> f32 {
+        let width = self.doc.layout.sizes.get(page).map_or(1.0, |s| s[0]);
+        overview_span(self.view.zoom, self.overview_area(), width)
     }
 
     fn overview_area(&self) -> Rect {
@@ -68,8 +133,7 @@ impl App {
         let layout = &self.doc.layout;
         let (page, _) = *overview.places.get(overview.index)?;
         let rect = self.overview_area();
-        let fit = rect.width() / layout.sizes.get(page)?[0].max(1.0);
-        let zoom = self.view.zoom.clamp(fit * SMALLEST, fit);
+        let zoom = self.overview_zoom_at(page);
         let mut view = View { x: 0.0, y: overview.top, zoom, rect, zoom_hold: None };
         view.clamp(layout);
         view.x = layout.lefts[page] + layout.sizes[page][0] / 2.0;
@@ -79,24 +143,22 @@ impl App {
     /// Scrolls the overview by `pixels` on screen.
     pub fn scroll_overview(&mut self, pixels: f32) {
         let Some(view) = self.overview.as_ref().and_then(|o| self.overview_view(o)) else { return };
-        let mut moved = View { y: view.y + pixels / view.zoom, ..view };
-        moved.clamp(&self.doc.layout);
+        let top = scrolled(&view, &self.doc.layout, pixels);
         if let Some(overview) = &mut self.overview {
-            overview.top = moved.y;
+            overview.top = top;
         }
     }
 
     /// Goes to what the overview shows, as a jump that `jump_back` can undo.
     fn goto_overview(&mut self) {
-        let Some(view) = self.overview.as_ref().and_then(|o| self.overview_view(o)) else { return };
-        let place = self.overview.as_ref().and_then(|o| o.places.get(o.index)).map(|p| p.0);
-        self.overview = None;
-        let layout = &self.doc.layout;
-        let page = layout.page_near(view.y.max(0.0), self.view.x, self.view.rect.width() / self.view.zoom);
-        let y = view.y - layout.tops.get(page).copied().unwrap_or(0.0);
-        // The x that shows the place itself, which may be on the other page of the row.
-        let x = layout.x_for(place.unwrap_or(page), self.view.x, self.view.rect.width() / self.view.zoom);
-        self.jump_to_exact(Anchor { page, y, x });
+        let Some(overview) = self.overview.take() else { return };
+        let Some(shown) = self.overview_view(&overview) else { return };
+        let place = overview.places.get(overview.index).map(|p| p.0);
+        // The point at the same share of the overview as it is now, whatever the zoom or window did meanwhile.
+        let focus = focus_of(shown.y, overview.share, shown.rect.height() / shown.zoom);
+        let (width, span) = (self.view.rect.width() / self.view.zoom, self.view.rect.height() / self.view.zoom);
+        let anchor = landing(&self.doc.layout, focus, self.config.view.jump_position, span, place, self.view.x, width);
+        self.jump_to_exact(anchor);
     }
 
     /// What keys do while the overview is open: those that scroll scroll it, and any other closes
@@ -117,9 +179,11 @@ impl App {
             Action::GotoOverview => self.goto_overview(),
             Action::OverviewNext | Action::OverviewPrev => {
                 let by = if action == Action::OverviewNext { 1 } else { -1 };
-                let layout = &self.doc.layout;
-                if let Some(overview) = &mut self.overview {
-                    overview.step(by, layout);
+                let percent = self.config.view.jump_position;
+                if let Some(mut overview) = self.overview.take() {
+                    let span = |page| self.overview_span(page);
+                    overview.step(by, &self.doc.layout, percent, span);
+                    self.overview = Some(overview);
                 }
             }
             Action::Cancel => self.overview = None,
@@ -203,24 +267,117 @@ mod tests {
         assert_eq!(rect.size(), vec2(100.0, 800.0));
     }
 
+    fn overview(places: Vec<(usize, f32)>) -> Overview {
+        Overview { title: String::new(), places, index: 0, top: 0.0, share: 0.0 }
+    }
+
     #[test]
     fn candidates_go_around_and_each_shows_its_place() {
         let layout = Layout::new(vec![[600.0, 800.0]; 3], 10.0);
-        let places = vec![(0, 100.0), (2, 50.0)];
-        let mut overview = Overview { title: String::new(), places, index: 0, top: 0.0 };
-        overview.step(1, &layout);
-        assert_eq!((overview.index, overview.top), (1, 1620.0 + 50.0 - LEAD));
-        overview.step(1, &layout);
-        assert_eq!((overview.index, overview.top), (0, 100.0 - LEAD));
-        overview.step(-1, &layout);
+        let mut overview = overview(vec![(0, 100.0), (2, 50.0)]);
+        let focus = |o: &Overview| focus_of(o.top, o.share, 400.0);
+        overview.step(1, &layout, 50.0, |_| 400.0);
         assert_eq!(overview.index, 1);
+        assert!((focus(&overview) - (layout.tops[2] + 50.0)).abs() < 1e-3);
+        overview.step(1, &layout, 50.0, |_| 400.0);
+        assert_eq!(overview.index, 0);
+        assert!((focus(&overview) - 100.0).abs() < 1e-3);
+        overview.step(-1, &layout, 50.0, |_| 400.0);
+        assert_eq!(overview.index, 1);
+    }
+
+    #[test]
+    fn the_place_sits_at_the_jump_position_of_the_overview() {
+        let layout = Layout::new(vec![[600.0, 800.0]; 3], 10.0);
+        let shown = |percent: f32| {
+            let mut o = overview(vec![(1, 300.0), (1, 300.0)]);
+            o.step(1, &layout, percent, |_| 400.0);
+            o.share
+        };
+        let (bottom, middle, top) = (shown(0.0), shown(50.0), shown(100.0));
+        assert!(top < middle && middle < bottom);
+        assert!((middle - 0.5).abs() < 1e-4 && top.abs() < 1e-4 && (bottom - 1.0).abs() < 1e-4);
     }
 
     #[test]
     fn stepping_through_nothing_does_nothing() {
         let layout = Layout::new(vec![[600.0, 800.0]], 10.0);
-        let mut overview = Overview { title: String::new(), places: Vec::new(), index: 0, top: 3.0 };
-        overview.step(1, &layout);
+        let mut overview = overview(Vec::new());
+        overview.top = 3.0;
+        overview.step(1, &layout, 50.0, |_| 400.0);
         assert_eq!((overview.index, overview.top), (0, 3.0));
+    }
+
+    #[test]
+    fn enter_lands_the_focus_on_the_jump_line() {
+        let layout = Layout::new(vec![[600.0, 800.0]; 3], 10.0);
+        let (width, span) = (600.0, 500.0);
+        for percent in [0.0, 50.0, 100.0] {
+            // Near the top of the first page, where the window top is above the document, and further on.
+            for focus in [20.0, layout.tops[1] + 300.0, layout.tops[2] + 700.0] {
+                let a = landing(&layout, focus, percent, span, None, 0.0, width);
+                let top = layout.tops[a.page] + a.y;
+                let from_bottom = (1.0 - (focus - top) / span) * 100.0;
+                assert!((from_bottom - percent).abs() < 1e-3, "{percent} {focus}");
+            }
+        }
+    }
+
+    #[test]
+    fn in_a_book_the_page_under_the_anchor_holds_the_place_when_the_window_top_is_in_the_row_before() {
+        let mut layout = Layout::new(vec![[600.0, 800.0]; 4], 10.0);
+        layout.set_two_page(true, false);
+        // The right page of the second row; a window 1000 tall puts its top in the first row.
+        let (place, x, width, span) = (3, 300.0, 700.0, 1000.0);
+        let focus = layout.tops[place] + 300.0;
+        let top = view_top(focus, 50.0, span);
+        assert!(top < layout.tops[place]);
+        let a = landing(&layout, focus, 50.0, span, Some(place), x, width);
+        assert_eq!(layout.lefts[a.page], layout.lefts[place]);
+        assert_eq!(layout.page_near(top, a.x, width), a.page);
+        assert!((layout.tops[a.page] + a.y - top).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_span_follows_the_overviews_clamped_zoom_and_not_the_views() {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0));
+        let (fit, huge, tiny) = (overview_span(1.0, area, 600.0), overview_span(9.0, area, 600.0), overview_span(0.01, area, 600.0));
+        assert_eq!(fit, huge);
+        assert!(tiny > fit && overview_span(0.8, area, 600.0) > fit);
+        assert!(tiny <= fit / SMALLEST + 1e-3);
+    }
+
+    #[test]
+    fn the_focus_keeps_its_share_of_the_overview_when_the_span_changes() {
+        let layout = Layout::new(vec![[600.0, 800.0]; 3], 10.0);
+        let focus = layout.tops[1] + 300.0;
+        let (top, share) = place_at(&layout, focus, 50.0, 400.0);
+        for span in [250.0, 400.0, 700.0] {
+            let top = clamped_top(&layout, top, span);
+            let now = focus_of(top, share, span);
+            assert!(now >= top && now <= top + span);
+            assert!(((now - top) / span - share).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn a_place_near_the_top_still_lands_on_itself() {
+        let layout = Layout::new(vec![[600.0, 800.0]; 3], 10.0);
+        let span = 400.0;
+        // At 50 the window top would be above the document, so the overview is clamped there.
+        let (top, share) = place_at(&layout, 20.0, 50.0, span);
+        assert_eq!(top, 0.0);
+        assert!((focus_of(top, share, span) - 20.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn scrolling_against_an_edge_stays_and_only_the_part_that_fits_counts() {
+        let layout = Layout::new(vec![[600.0, 800.0]; 2], 10.0);
+        let at = |y| View { x: 0.0, y, zoom: 1.0, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0)), zoom_hold: None };
+        assert_eq!(scrolled(&at(0.0), &layout, -50.0), 0.0);
+        let last = layout.total - 400.0;
+        assert_eq!(scrolled(&at(last), &layout, 50.0), last);
+        assert!(scrolled(&at(100.0), &layout, 50.0) > 100.0);
+        assert!(scrolled(&at(10.0), &layout, -50.0) > -40.0);
     }
 }

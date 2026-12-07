@@ -1278,10 +1278,10 @@ impl App {
         };
         self.say(reference.describe());
         match landing {
-            // A little above it, with a jump back to here.
+            // At `view.jump_position`, with a jump back to here.
             Landing::Jump => {
                 let y = self.doc.layout.shown_dest_y(page, Some(point[0]), Some(point[1]));
-                self.jump_to_point(Anchor { page, y: y - 12.0, x: self.view.x })
+                self.jump_to_point(Anchor { page, y, x: self.view.x })
             }
             Landing::Overview => {
                 let layout = &self.doc.layout;
@@ -1981,7 +1981,7 @@ fn top_of_view(app: &App, source: Anchor) -> Anchor {
 }
 
 /// The top of a view `span` points tall that puts `y` at `percent` of its height: 0 is the bottom edge, 100 the top.
-fn view_top(y: f32, percent: f32, span: f32) -> f32 {
+pub(crate) fn view_top(y: f32, percent: f32, span: f32) -> f32 {
     y - (1.0 - percent / 100.0) * span
 }
 

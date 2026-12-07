@@ -28,7 +28,8 @@ document between sessions; the oldest go first. Undo within a session has no lim
 history is forgotten when the document is closed.
 `view.jump_position` is where a
 jump puts its target, as a percentage of the window height from the bottom (0)
-to the top (100); the default is 50, the middle.
+to the top (100); the default is 50, the middle. The overview opens with its place at the same
+share of its own height, and <kbd>Enter</kbd> from it puts the place, moved by however far you scrolled, at that share of the window.
 Destinations at the very top of a page, common in LaTeX/hyperref chapter and section links, show the page top at that height, so at 50 the end of the previous page fills the upper half of the window; set 100 for the old top-of-window behaviour.
 At values near 0 the target sits at the bottom edge, so what follows it is below the window.
 `view.caret` is the look of the visual-mode caret: `"bar"` (default) is a line on the edge of the
