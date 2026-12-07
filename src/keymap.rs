@@ -44,6 +44,7 @@ pub enum Action {
     SearchPrev,
     SetMark,
     GotoMark,
+    AlternateFile,
     JumpBack,
     JumpForward,
     Command,
@@ -157,7 +158,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 140] = [
+    pub const ALL: [Self; 141] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -189,6 +190,7 @@ impl Action {
         Self::SearchPrev,
         Self::SetMark,
         Self::GotoMark,
+        Self::AlternateFile,
         Self::JumpBack,
         Self::JumpForward,
         Self::Command,
@@ -335,6 +337,7 @@ impl Action {
             Self::SearchPrev => "search_prev",
             Self::SetMark => "set_mark",
             Self::GotoMark => "goto_mark",
+            Self::AlternateFile => "alternate_file",
             Self::JumpBack => "jump_back",
             Self::JumpForward => "jump_forward",
             Self::Command => "command",
@@ -556,6 +559,10 @@ impl Stroke {
     /// arrive as text, which respects the keyboard layout.
     pub fn from_key(key: egui::Key, mods: egui::Modifiers) -> Option<Self> {
         let chord = mods.ctrl || mods.alt;
+        // Ctrl+6 is Ctrl+^ whether or not the layout needs shift for the caret, as in vim.
+        if key == egui::Key::Num6 && mods.ctrl && !mods.alt {
+            return Some(Self { key: "^".to_owned(), ctrl: true, alt: false, shift: false });
+        }
         let name = match named_key(key) {
             Some(name) => name.to_owned(),
             None if chord => key.symbol_or_name().to_lowercase(),
@@ -665,6 +672,11 @@ fn parse_bracket(token: &str) -> Option<Stroke> {
         rest = &rest[2..];
     }
     let mut key = canonical_key(rest)?;
+    // Ctrl+6 arrives as `<C-^>`, as in a terminal, so either spelling binds it.
+    if ctrl && !alt && key == "6" {
+        key = "^".to_owned();
+        shift = false;
+    }
     if key.chars().count() == 1 {
         if ctrl || alt {
             key = key.to_lowercase();
@@ -1147,6 +1159,21 @@ mod tests {
         assert_eq!(Stroke::from_key(egui::Key::Escape, egui::Modifiers::NONE), Some(Stroke::plain("esc")));
         // Ctrl-i is its own key, not tab.
         assert_ne!(Stroke::from_key(egui::Key::I, ctrl).unwrap().key, "tab");
+    }
+
+    #[test]
+    fn ctrl_six_is_ctrl_caret_with_or_without_shift_but_not_with_alt() {
+        let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
+        let shifted = egui::Modifiers { ctrl: true, shift: true, ..Default::default() };
+        let alt = egui::Modifiers { ctrl: true, alt: true, ..Default::default() };
+        let caret = Stroke::from_key(egui::Key::Num6, ctrl).unwrap();
+        assert!(caret.is_ctrl("^"));
+        assert_eq!(Stroke::from_key(egui::Key::Num6, shifted), Some(caret.clone()));
+        assert_ne!(Stroke::from_key(egui::Key::Num6, alt), Some(caret.clone()));
+        assert!(Stroke::from_key(egui::Key::Num6, egui::Modifiers::NONE).is_none());
+        assert_eq!(parse_sequence("<C-^>").unwrap(), vec![caret.clone()], "the default notation matches what the key produces");
+        assert_eq!(parse_sequence("<C-6>").unwrap(), vec![caret.clone()], "either spelling binds Ctrl+6");
+        assert_eq!(parse_sequence("<C-S-6>").unwrap(), vec![caret]);
     }
 
     /// The actions that ship without a key: they are there to bind, or to run from the `:` menu.

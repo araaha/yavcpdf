@@ -428,6 +428,17 @@ impl App {
         self.jump_to_exact(layout.row_anchor(page, x));
     }
 
+    /// Opens the document that was open before this one; `install` makes the one left the next alternate.
+    fn alternate_file(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.previous.clone() else { return self.say("no previous document") };
+        if self.unpark(ctx, &path) {
+            return;
+        }
+        if let Err(e) = self.open(ctx, &path) {
+            self.say(e);
+        }
+    }
+
     fn jump_history(&mut self, back: bool, count: u32) {
         for _ in 0..count {
             let here = self.view.anchor(&self.doc.layout);
@@ -522,6 +533,7 @@ impl App {
             Action::SearchForward => self.open_bar(BarKind::Search { forward: true }),
             Action::SearchBackward => self.open_bar(BarKind::Search { forward: false }),
             Action::Command => self.open_bar(BarKind::Command),
+            Action::AlternateFile => self.alternate_file(ctx),
             Action::SetMark => self.mode = Mode::AwaitMark(MarkOp::Set),
             Action::GotoMark => self.mode = Mode::AwaitMark(MarkOp::Goto),
             Action::Cancel => self.escape(),

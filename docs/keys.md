@@ -25,6 +25,7 @@ choose a colour instead, so counts such as `42G` don't work then.
 | <kbd>n</kbd> / <kbd>N</kbd> | Next / previous match |
 | <kbd>m</kbd> then a key / <kbd>'</kbd> or <kbd>`</kbd> then a key / <kbd>'</kbd> <kbd>'</kbd> | Set a mark / go to a mark / jump back |
 | <kbd>M</kbd> / <kbd>g</kbd> <kbd>b</kbd> | Name a bookmark here (opens `:bookmark `) / pick a bookmark: <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd>, <kbd>l</kbd> or a click jumps (<kbd>Alt</kbd>+<kbd>O</kbd> comes back), <kbd>/</kbd> filters, <kbd>Esc</kbd> clears the filter and then closes, <kbd>q</kbd> closes, <kbd>d</kbd> or <kbd>Delete</kbd> deletes the highlighted one when not filtering |
+| <kbd>Ctrl</kbd>+<kbd>6</kbd> (<kbd>Ctrl</kbd>+<kbd>^</kbd>) | Switch to the document that was open before this one, at its saved position; again switches back |
 | <kbd>Alt</kbd>+<kbd>O</kbd> / <kbd>Alt</kbd>+<kbd>I</kbd> | Jump history, back / forward; the last 100 places are kept per document between sessions |
 | <kbd>f</kbd> / <kbd>y</kbd> | Select by hint / copy the selection, with its lines joined and hyphenation undone (`view.copy_reflow = false` copies the lines as they are). In [`:info`](#commands-and-the--menu), the `yank` key copies the highlighted value |
 | <kbd>v</kbd> / <kbd>V</kbd> | [Visual mode](features.md#visual-mode), by character / by line, on the selection or on a word or line picked by hint |

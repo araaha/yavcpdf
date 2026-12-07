@@ -709,6 +709,10 @@ pub struct App {
     pub choice_opened: Option<(f64, Pos2)>,
     /// Whether the file being opened was picked from the recent list, which a cancelled password returns to.
     pub recent_return: bool,
+    /// The document that was open before this one, for `alternate_file`. Not saved.
+    pub previous: Option<PathBuf>,
+    /// That document as it was left, with its rendered pages, so going back to it needs no reopening.
+    pub parked: Option<Parked>,
     pub links_shown: bool,
     pub fields_shown: bool,
     /// A reference waiting for the text of every page, to look up what it points at.
@@ -892,6 +896,8 @@ impl App {
             choice_closed: None,
             choice_opened: None,
             recent_return: false,
+            previous: None,
+            parked: None,
             smart: None,
             toc_waiting: false,
             chooser: None,
@@ -1103,6 +1109,20 @@ impl App {
     /// Makes `doc`, opened from a file or from standard input, the document shown. `same_file` keeps the view, as
     /// for a reload.
     fn install(&mut self, ctx: &egui::Context, doc: Doc, same_file: bool) {
+        self.install_cached(ctx, doc, same_file, None);
+    }
+
+    /// Goes back to the parked document if it is the one `path` names and its file has not changed since.
+    pub fn unpark(&mut self, ctx: &egui::Context, path: &Path) -> bool {
+        let Some(parked) = self.parked.take_if(|p| p.doc.path() == Some(path) && p.modified.is_some() && p.modified == modified(path)) else {
+            return false;
+        };
+        self.install_cached(ctx, parked.doc, false, Some(parked.cache));
+        true
+    }
+
+    /// As `install`, showing the pages already rendered in `cache` when there are some.
+    fn install_cached(&mut self, ctx: &egui::Context, doc: Doc, same_file: bool, cache: Option<TileCache>) {
         self.leave_edit();
         let source = doc.source.clone();
         // Another document starts with the window as it was, not as the presentation made it.
@@ -1160,12 +1180,24 @@ impl App {
         self.choice_opened = None;
         self.recent_return = false;
         self.pending.clear();
-        self.doc = doc;
+        self.previous = alternate_after(self.previous.take(), self.doc.path(), doc.path(), same_file);
+        let left = std::mem::replace(&mut self.doc, doc);
+        let rendered = std::mem::replace(&mut self.cache, cache.unwrap_or_default());
+        // Only the document `alternate_file` goes back to is worth keeping.
+        self.parked = match left.path() {
+            Some(path) if !same_file && self.previous.as_deref() == Some(path) => {
+                // Nothing it was asked for is needed while it is aside.
+                left.pool.set_queue(Vec::new());
+                left.text_pool.set_queue(Vec::new());
+                Some(Parked { modified: modified(path), doc: left, cache: rendered })
+            }
+            _ => None,
+        };
         self.doc.layout.set_rotation(rotation.into());
         // A reload keeps the live state: a toggle is in `self.side` before it is saved.
         self.doc.layout.set_two_page(self.two_page_on(), self.cover_on());
         self.form = FormState::fresh();
-        self.reset_rendering();
+        self.forget_queue();
         self.view.clamp(&self.doc.layout);
         self.set_title(ctx);
     }
@@ -1173,6 +1205,8 @@ impl App {
     /// Forgets everything rendered, for a new document or new colours.
     pub fn reset_rendering(&mut self) {
         self.cache.clear();
+        // Its pages were rendered in the old colours.
+        self.parked = None;
         self.forget_queue();
     }
 
@@ -1191,6 +1225,8 @@ impl App {
     /// Picks up a changed config file.
     fn reload_config(&mut self, ctx: &egui::Context) {
         let (mut config, warning) = Config::load();
+        // The gap between pages and the colours may change, which the parked document was laid out and rendered with.
+        self.parked = None;
         if let Some(warning) = warning {
             self.report_problems(None, &[warning]);
             return;
@@ -2088,5 +2124,44 @@ mod problem_tests {
         }
         assert_eq!(log.len(), 3);
         assert!(log.iter().all(|(_, t)| t != "reading"));
+    }
+}
+
+/// The alternate file after a document is installed: the one left, unless it is the same file
+/// or nothing real was open; otherwise what it was.
+/// A document put aside when another was opened, to go back to.
+pub struct Parked {
+    doc: Doc,
+    cache: TileCache,
+    /// When its file was last changed, as it was put aside.
+    modified: Option<std::time::SystemTime>,
+}
+
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn alternate_after(previous: Option<PathBuf>, left: Option<&Path>, entered: Option<&Path>, same: bool) -> Option<PathBuf> {
+    // The blank start page stands in with an empty path.
+    match left.filter(|left| !left.as_os_str().is_empty()) {
+        Some(left) if !same && Some(left) != entered => Some(left.to_owned()),
+        _ => previous,
+    }
+}
+
+#[cfg(test)]
+mod alternate_tests {
+    use super::*;
+
+    #[test]
+    fn alternate_swaps_and_ignores_a_reload() {
+        let (a, b) = (Path::new("a.pdf"), Path::new("b.pdf"));
+        let to_b = alternate_after(None, Some(a), Some(b), false);
+        assert_eq!(to_b.as_deref(), Some(a));
+        let back = alternate_after(to_b.clone(), Some(b), Some(a), false);
+        assert_eq!(back.as_deref(), Some(b));
+        assert_eq!(alternate_after(to_b.clone(), Some(b), Some(b), true), to_b, "a reload keeps it");
+        assert_eq!(alternate_after(to_b.clone(), None, Some(b), false), to_b, "a blank start keeps it");
+        assert_eq!(alternate_after(None, Some(Path::new("")), Some(b), false), None, "the blank page is never the alternate");
     }
 }

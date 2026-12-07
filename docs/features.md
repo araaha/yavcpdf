@@ -336,11 +336,19 @@ there is one, so a portal backend such as `xdg-desktop-portal-termfilechooser`
 gets used. It says "no file chosen" if the chooser is cancelled, and also if
 none could be shown.
 
+<kbd>Ctrl</kbd>+<kbd>^</kbd> (`alternate_file`) reopens the document open before this one, where
+you left it; pressing it again comes back. The document you leave is kept in memory with its
+rendered pages, so going back is immediate unless its file has changed, or the colours or the
+config were changed. Reloading does not count as opening
+another document, and the previous document is not kept between sessions, so
+until another document is opened it says "no previous document". <kbd>Ctrl</kbd>+<kbd>6</kbd>
+is the same key as <kbd>Ctrl</kbd>+<kbd>^</kbd>, so `<C-6>` and `<C-^>` bind the same thing.
+
 ## Reading from standard input
 
 `yavcpdf -` reads the PDF from standard input, for example `curl -s URL | yavcpdf -`.
 The title, the status bar and `:info` call it `stdin`. It is not added to the recent
-list and is never the document reopened at start. What is kept per document is kept
+list, is never the document reopened at start, and is never the one <kbd>Ctrl</kbd>+<kbd>^</kbd> goes back to. What is kept per document is kept
 by the PDF's content, so piping the same PDF again restores the position, marks and
 annotations. There is no file to watch, so `:reload` says it can't reload. `:export`,
 `:export-notes`, `:protect` and `:unprotect` need a file name, as there is no file to
