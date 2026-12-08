@@ -410,7 +410,7 @@ More: [Commands and the `:` menu](docs/keys.md#commands-and-the--menu)
 
 ### Themes and live configuration
 
-`config.toml` is reloaded while the viewer runs, so a change shows at once. <kbd>T</kbd> cycles through the themes, which set every colour and whether the pages are recoloured.
+`config.toml` is reloaded while the viewer runs, so a change shows at once. <kbd>T</kbd> cycles through the themes (dark, light, gruvbox, Nord and Catppuccin ship by default), which set every colour and whether the pages are recoloured.
 
 https://github.com/user-attachments/assets/51f11062-8efe-4ab2-9886-17e7c245c851
 

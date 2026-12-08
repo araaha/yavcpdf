@@ -42,4 +42,6 @@ are taken; the theme layout and the mapping of colours to keys are our own.
 
 | Theme | Palette | Author | Licence | Source |
 |---|---|---|---|---|
-| The role colours of `dark` and `light` in `src/default_config.toml` and the `ERROR_RED` fallback in `src/config.rs` | gruvbox | Pavel Pertsev | MIT (licenses/gruvbox-MIT.txt) | https://github.com/morhetz/gruvbox |
+| `gruvbox_dark`, `gruvbox_light`; also the role colours of `dark` and `light` in `src/default_config.toml` and the `ERROR_RED` fallback in `src/config.rs` | gruvbox | Pavel Pertsev | MIT (licenses/gruvbox-MIT.txt) | https://github.com/morhetz/gruvbox |
+| `nord` | Nord | Sven Greb | MIT (licenses/nord-MIT.txt) | https://github.com/nordtheme/nord |
+| `catppuccin_mocha`, `catppuccin_latte` | Catppuccin | Catppuccin | MIT (licenses/catppuccin-MIT.txt) | https://github.com/catppuccin/catppuccin |
