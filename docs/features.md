@@ -156,6 +156,9 @@ in it; see [What is stored where](configuration.md#what-is-stored-where).
 A highlight is a translucent box over the text; an underline and a strike-through are a line under and through the text. All are
 drawn in the hotbar colour.
 
+Text that is already selected, with <kbd>f</kbd> for example, can be marked without picking a tool:
+<kbd>g</kbd> <kbd>h</kbd> highlights it, <kbd>g</kbd> <kbd>u</kbd> underlines it and <kbd>g</kbd> <kbd>s</kbd> strikes it through.
+
 **The list.** <kbd>g</kbd> <kbd>a</kbd> (or `:annotations`) lists every annotation in the order of
 the document, by page and then top to bottom. A row shows the page label, a swatch of the
 colour, the kind (highlight, underline or strike-through) and the text: a highlight's text with its lines joined and

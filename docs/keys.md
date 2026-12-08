@@ -47,6 +47,7 @@ choose a colour instead, so counts such as `42G` don't work then.
 | <kbd>P</kbd> <kbd>p</kbd> / <kbd>P</kbd> <kbd>u</kbd> | Write a copy with a password, or without one, [beside the document](features.md#protecting-a-copy-with-a-password) |
 | <kbd>t</kbd> <kbd>t</kbd> | Show or hide the hotbar, also while a tool is in hand (the tool stays in hand) |
 | <kbd>t</kbd> <kbd>h</kbd> / <kbd>t</kbd> <kbd>u</kbd> / <kbd>t</kbd> <kbd>s</kbd> / <kbd>t</kbd> <kbd>d</kbd> / <kbd>t</kbd> <kbd>e</kbd> / <kbd>t</kbd> <kbd>n</kbd> | Highlight, underline, strike-through, draw, erase, sticky note tool (shows the hotbar) |
+| <kbd>g</kbd> <kbd>h</kbd> / <kbd>g</kbd> <kbd>u</kbd> / <kbd>g</kbd> <kbd>s</kbd> | Highlight / underline / strike through the selection (made with <kbd>f</kbd>, say) in the hotbar colour at once, without picking a tool; `highlight_selection`, `underline_selection`, `strike_selection`. With nothing selected, the status bar says so |
 | <kbd>t</kbd> <kbd>f</kbd> | Fill & sign tool |
 | <kbd>t</kbd> <kbd>T</kbd> / <kbd>D</kbd> / <kbd>C</kbd> / <kbd>X</kbd> / <kbd>O</kbd> / <kbd>L</kbd> / <kbd>S</kbd> | Fill & sign: text, date, check, cross, dot, line, signature |
 | <kbd>a</kbd> <kbd>n</kbd> / <kbd>t</kbd> / <kbd>d</kbd> / <kbd>c</kbd> / <kbd>x</kbd> / <kbd>o</kbd> / <kbd>l</kbd> / <kbd>s</kbd> | Place a sticky note, text, date, check, cross, dot, line or signature by grid hint |

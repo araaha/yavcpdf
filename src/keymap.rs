@@ -68,6 +68,9 @@ pub enum Action {
     ToolHighlight,
     ToolUnderline,
     ToolStrike,
+    HighlightSelection,
+    UnderlineSelection,
+    StrikeSelection,
     ToolDraw,
     ToolErase,
     ToolNote,
@@ -159,7 +162,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 142] = [
+    pub const ALL: [Self; 145] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -215,6 +218,9 @@ impl Action {
         Self::ToolHighlight,
         Self::ToolUnderline,
         Self::ToolStrike,
+        Self::HighlightSelection,
+        Self::UnderlineSelection,
+        Self::StrikeSelection,
         Self::ToolDraw,
         Self::ToolErase,
         Self::ToolNote,
@@ -363,6 +369,9 @@ impl Action {
             Self::ToolHighlight => "tool_highlight",
             Self::ToolUnderline => "tool_underline",
             Self::ToolStrike => "tool_strike",
+            Self::HighlightSelection => "highlight_selection",
+            Self::UnderlineSelection => "underline_selection",
+            Self::StrikeSelection => "strike_selection",
             Self::ToolDraw => "tool_draw",
             Self::ToolErase => "tool_erase",
             Self::ToolNote => "tool_note",

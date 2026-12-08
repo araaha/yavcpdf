@@ -130,6 +130,9 @@ fn edits_document(action: Action) -> bool {
             | ToolHighlight
             | ToolUnderline
             | ToolStrike
+            | HighlightSelection
+            | UnderlineSelection
+            | StrikeSelection
             | ToolDraw
             | ToolErase
             | ToolNote
@@ -706,6 +709,14 @@ impl App {
         self.add_annotations(added);
     }
 
+    /// Marks the selection made in normal mode, or says there is none.
+    fn mark_selection(&mut self, style: HighlightStyle) {
+        if self.selection.is_none() {
+            return self.say("nothing selected");
+        }
+        self.highlight_selection(style);
+    }
+
     pub fn commit_stroke(&mut self) {
         let Some((page, points)) = self.stroke.take() else { return };
         let stroke = Annotation::Stroke { id: self.side.take_id(), page, points, color: self.current_color(), width: self.stroke_width };
@@ -844,6 +855,9 @@ impl App {
             Action::ToolHighlight => self.pick_tool(Tool::Highlight),
             Action::ToolUnderline => self.pick_tool(Tool::Underline),
             Action::ToolStrike => self.pick_tool(Tool::Strike),
+            Action::HighlightSelection => self.mark_selection(HighlightStyle::Highlight),
+            Action::UnderlineSelection => self.mark_selection(HighlightStyle::Underline),
+            Action::StrikeSelection => self.mark_selection(HighlightStyle::StrikeOut),
             Action::ToolDraw => self.pick_tool(Tool::Draw),
             Action::ToolErase => self.pick_tool(Tool::Erase),
             Action::ToolNote => self.pick_tool(Tool::Note),
@@ -2221,6 +2235,9 @@ mod tests {
             ToolHighlight,
             ToolUnderline,
             ToolStrike,
+            HighlightSelection,
+            UnderlineSelection,
+            StrikeSelection,
             ToolDraw,
             ToolErase,
             ToolNote,
