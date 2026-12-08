@@ -86,7 +86,7 @@ impl App {
         self.recent_return = true;
         if let Err(e) = self.open(ctx, &path) {
             self.recent_return = false;
-            self.say(e);
+            self.error(e);
             if let Mode::Recent(state) = &mut self.mode {
                 state.typed.clear();
             }

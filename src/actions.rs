@@ -438,7 +438,7 @@ impl App {
             return;
         }
         if let Err(e) = self.open(ctx, &path) {
-            self.say(e);
+            self.error(e);
         }
     }
 
@@ -686,7 +686,7 @@ impl App {
         let url = crate::websearch::search_url(&site_config.url, &query);
         match launch_uri(&url) {
             Ok(()) => self.say(format!("searching {site} for \"{}\"", crate::websearch::shortened(&query, 40))),
-            Err(message) => self.say(message),
+            Err(message) => self.error(message),
         }
     }
 
@@ -1184,7 +1184,7 @@ impl App {
             return;
         };
         if let Err(e) = store::save_signature(&store::data_dir(), &signature) {
-            self.say(format!("couldn't keep the signature: {e}"));
+            self.error(format!("couldn't keep the signature: {e}"));
         }
         self.signature = Some(signature);
         if let Some(place) = pad.place {
@@ -1208,10 +1208,10 @@ impl App {
         let (bytes, pages) = (self.doc.bytes.clone(), &self.doc.info.pages);
         let result =
             crate::export::export(bytes, self.doc.password(), pages, &self.side.annotations, &self.side.form, &self.side.hidden, &path, force);
-        self.say(match result {
-            Ok(report) => exported_message(self.side.annotations.len(), report, &path),
-            Err(e) => format!("export failed: {e}"),
-        });
+        match result {
+            Ok(report) => self.say(exported_message(self.side.annotations.len(), report, &path)),
+            Err(e) => self.error(format!("export failed: {e}")),
+        }
     }
 
     /// Starts a protected or unprotected copy of the document: asks for what is needed first.
@@ -1231,7 +1231,7 @@ impl App {
         let secured = match crate::protect::security(self.doc.bytes.clone(), self.doc.password()) {
             Ok(secured) => secured,
             Err(e) => {
-                self.say(format!("{} failed: {e}", job.command()));
+                self.error(format!("{} failed: {e}", job.command()));
                 return;
             }
         };
@@ -1262,14 +1262,21 @@ impl App {
         let copy = match written {
             Ok(copy) => copy,
             Err(e) => {
-                self.say(format!("{} failed: {e}", job.command()));
+                self.error(format!("{} failed: {e}", job.command()));
                 return;
             }
         };
         let signed = crate::protect::is_signed(bytes, self.doc.password());
         let side = self.live_side();
         let kept = crate::protect::copy_sidecar(self.locked, &self.store, &copy, path, &side);
-        self.say(copy_message(job, path, signed, kept.err()));
+        let unkept = kept.err();
+        let failed = unkept.is_some();
+        let message = copy_message(job, path, signed, unkept);
+        if failed {
+            self.warn(message);
+        } else {
+            self.say(message);
+        }
     }
 
     /// The permission bits of the open document, for a copy of it to have as well.
@@ -1475,7 +1482,7 @@ impl App {
                 match self.open(ctx, &path) {
                     Ok(()) if matches!(self.mode, Mode::Password(_)) => {}
                     Ok(()) => self.say("reloaded"),
-                    Err(e) => self.say(format!("reload failed: {e}")),
+                    Err(e) => self.error(format!("reload failed: {e}")),
                 }
             }
             Action::Yank => self.yank(ctx),
@@ -1849,7 +1856,7 @@ impl App {
     pub fn open_uri(&mut self, uri: &str) {
         match launch_uri(uri) {
             Ok(()) => self.say(format!("opened {uri}")),
-            Err(message) => self.say(message),
+            Err(message) => self.error(message),
         }
     }
 
@@ -1950,7 +1957,7 @@ impl App {
         let path = expand_home(argument);
         let path = std::fs::canonicalize(&path).map_or(path, crate::strip_verbatim);
         if let Err(e) = self.open(ctx, &path) {
-            self.say(e);
+            self.error(e);
         }
     }
 
@@ -1976,7 +1983,7 @@ impl App {
         };
         match std::thread::Builder::new().name("file chooser".to_owned()).spawn(choose) {
             Ok(_) => self.chooser = Some(receive),
-            Err(e) => self.say(format!("file chooser: {e}")),
+            Err(e) => self.error(format!("file chooser: {e}")),
         }
     }
 
@@ -1989,7 +1996,7 @@ impl App {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {
                 self.chooser = None;
-                self.say("the file chooser failed");
+                self.error("the file chooser failed");
                 return;
             }
         };
@@ -1997,7 +2004,7 @@ impl App {
         match answer {
             Some(path) => {
                 if let Err(e) = self.open(ctx, &path) {
-                    self.say(e);
+                    self.error(e);
                 }
             }
             None => self.say("no file chosen"),

@@ -103,6 +103,7 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
 - `panel.rs`: what the bookmarks, annotations and `:info` panels share: state, keys, wheel and clicks
 - `store.rs`: what is kept per document outside the PDF (position, marks, bookmarks, history, annotations)
 - `annotations.rs`: the list of annotations and the Markdown export of the highlights and notes
+- `status.rs`: the text of the status bar
 - `search.rs`, `hint.rs`, `smart.rs`, `overview.rs`, `contents.rs`, `bookmarks.rs`, `recent.rs`,
   `present.rs`, `reflow.rs`, `info.rs`, `history.rs`: one feature each
 - `form.rs`, `export.rs`, `protect.rs`: forms, and writing copies of the PDF

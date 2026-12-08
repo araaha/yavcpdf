@@ -75,7 +75,21 @@ pub struct Theme {
     /// The visual-mode caret. Optional, so a theme written before it still loads; without it `Theme::caret_color` falls back on `page_text`.
     #[serde(default)]
     pub caret: Option<Color>,
+    /// Status bar colours by role name (`mode_normal`, `warn`...). Optional, and so is each role: `Theme::role` derives a missing one.
+    #[serde(default)]
+    pub roles: BTreeMap<String, RoleColors>,
 }
+
+/// The colours of one block of the status bar.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleColors {
+    pub background: Color,
+    pub text: Color,
+}
+
+/// The red that `error` falls back on, for a theme that gives none.
+const ERROR_RED: Color = Color([251, 73, 52, 255]);
 
 /// How much of `page_text` a block caret keeps when the theme gives no `caret`, so the letter under it stays visible.
 const BLOCK_CARET_ALPHA: u8 = 100;
@@ -90,6 +104,32 @@ impl Theme {
                 CaretType::Bar | CaretType::Outline => self.page_text,
             }
         })
+    }
+}
+
+impl Theme {
+    /// The colours of the status bar role `name`: the theme's own, else derived from its other colours, so that a theme
+    /// written before roles still loads. A name that is no role gets the neutral colours of the bar.
+    pub fn role(&self, name: &str) -> RoleColors {
+        if let Some(colors) = self.roles.get(name) {
+            return *colors;
+        }
+        let on = |background: Color| RoleColors { background, text: self.ui_background };
+        match name {
+            "mode_normal" | "mode_tool" => on(self.ui_accent),
+            "mode_visual" | "mode_edit" => on(self.hint_key2_background),
+            "mode_hint" | "mode_place" | "warn" => RoleColors { background: self.hint_key1_background, text: self.hint_key1_text },
+            "info" => RoleColors { background: self.hint_key2_background, text: self.hint_key2_text },
+            "error" => on(ERROR_RED),
+            _ => self.neutral(),
+        }
+    }
+
+    /// The colours of a block without a role: the bar's own, a little toward the text colour so the block shows.
+    pub fn neutral(&self) -> RoleColors {
+        let (bar, text) = (self.ui_background.rgb(), self.ui_text.rgb());
+        let mix = |i: usize| ((u16::from(bar[i]) * 85 + u16::from(text[i]) * 15) / 100) as u8;
+        RoleColors { background: Color([mix(0), mix(1), mix(2), 255]), text: self.ui_text }
     }
 }
 
@@ -157,8 +197,47 @@ pub struct ViewConfig {
 #[serde(deny_unknown_fields)]
 pub struct StatusConfig {
     pub visible: bool,
-    pub left: String,
-    pub right: String,
+    /// The blocks from the left edge, in order.
+    #[serde(deserialize_with = "segments")]
+    pub left: Vec<StatusSegment>,
+    /// The blocks against the right edge, in order.
+    #[serde(deserialize_with = "segments")]
+    pub right: Vec<StatusSegment>,
+}
+
+/// Reads a list of blocks; the string form of before 0.11 gets an error that names the new one.
+fn segments<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<StatusSegment>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Form {
+        List(Vec<StatusSegment>),
+        Old(String),
+    }
+    match Form::deserialize(deserializer) {
+        Ok(Form::List(list)) => Ok(list),
+        Ok(Form::Old(old)) => Err(serde::de::Error::custom(format!(
+            "the statusbar left and right are lists of tables since 0.11, not strings like {old:?}: use [[statusbar.left]] and [[statusbar.right]] with a `text` key"
+        ))),
+        Err(_) => Err(serde::de::Error::custom("statusbar left and right must be lists of tables: [[statusbar.left]] and [[statusbar.right]]")),
+    }
+}
+
+/// One block of the status bar.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusSegment {
+    /// A template: text with `{fields}`. A block whose fields are all empty is dropped.
+    pub text: String,
+    /// A theme role (`mode_normal`, `info`, `warn`...), or `auto` for the role of the first field that has one.
+    #[serde(default = "default_style")]
+    pub style: String,
+    /// When the window is too narrow the lowest are dropped first; the default is 0.
+    #[serde(default)]
+    pub priority: i32,
+}
+
+fn default_style() -> String {
+    "auto".to_owned()
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -460,11 +539,46 @@ pub fn expand_home(given: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    /// The optional keys have serde defaults, so a built-in theme that forgot one would still load; compare the raw tables instead.
+    #[test]
+    fn every_builtin_theme_sets_the_same_keys_as_dark() {
+        let table: toml::Table = DEFAULTS.parse().unwrap();
+        let themes = table["themes"].as_table().unwrap();
+        let keys = |t: &toml::Value| t.as_table().unwrap().keys().cloned().collect::<Vec<_>>();
+        let dark = keys(&themes["dark"]);
+        for (name, theme) in themes {
+            assert_eq!(keys(theme), dark, "theme {name}");
+        }
+    }
+
+    #[test]
+    fn an_old_string_statusbar_names_the_new_format() {
+        let err = Config::load_str("[statusbar]\nleft = \"{mode}\"").unwrap_err();
+        assert!(err.contains("[[statusbar.left]]"), "{err}");
+    }
+
     #[test]
     fn the_defaults_load() {
         let config = Config::load_str("").unwrap();
         assert_eq!(config.theme, "dark");
         assert_eq!(config.active_theme().page.rgb(), [0x24, 0x24, 0x24]);
+    }
+
+    #[test]
+    fn a_theme_without_roles_derives_them_and_an_unknown_role_is_neutral() {
+        let mut theme = Config::load_str("").unwrap().active_theme().clone();
+        theme.roles.clear();
+        assert_eq!(theme.role("mode_normal").background, theme.ui_accent);
+        assert_eq!(theme.role("nonsense"), theme.neutral());
+        assert_ne!(theme.neutral().background, theme.ui_background);
+    }
+
+    #[test]
+    fn a_user_can_override_one_role() {
+        let config = Config::load_str("[themes.dark.roles]\nwarn = { background = \"#010203\", text = \"#ffffff\" }").unwrap();
+        let theme = config.active_theme();
+        assert_eq!(theme.role("warn").background.rgb(), [1, 2, 3]);
+        assert_ne!(theme.role("error").background.rgb(), [1, 2, 3]);
     }
 
     #[test]

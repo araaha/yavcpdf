@@ -3,14 +3,14 @@ use std::sync::Arc;
 
 use egui::{Align, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Sense, Vec2, pos2, vec2};
 
-use crate::app::{App, Bar, BarKind, ChoiceState, EntryKind, FillItem, Mode, PasswordState, SignPad, TocState, Tool};
+use crate::app::{App, Bar, BarKind, ChoiceState, EntryKind, FillItem, Mode, PasswordState, Severity, SignPad, TocState, Tool};
 use crate::config::{Config, Side};
 use crate::field::Field;
-use crate::hint::Purpose;
 use crate::keymap::Action;
 use crate::menu::Menu;
 use crate::panel::PickerState;
 use crate::recent::RecentState;
+use crate::status::{Block, Role, Value, blocks, hint_name, keep, tool_name, visual_name};
 use crate::view::{Layout, View, unrotate_point};
 
 const PADDING: f32 = 8.0;
@@ -122,30 +122,6 @@ pub fn apply_font_bytes(ctx: &egui::Context, bytes: Option<Vec<u8>>) {
     ctx.set_fonts(fonts);
 }
 
-/// Fills in `{fields}`. Sections are separated by ` | `, and one whose fields are all empty goes.
-pub fn expand(format: &str, field: impl Fn(&str) -> String) -> String {
-    let mut sections = Vec::new();
-    for section in format.split(" | ") {
-        let mut out = String::new();
-        let (mut fields, mut filled) = (0, 0);
-        let mut rest = section;
-        while let Some(open) = rest.find('{') {
-            let Some(close) = rest[open..].find('}') else { break };
-            out.push_str(&rest[..open]);
-            let value = field(&rest[open + 1..open + close]);
-            fields += 1;
-            filled += usize::from(!value.is_empty());
-            out.push_str(&value);
-            rest = &rest[open + close + 1..];
-        }
-        out.push_str(rest);
-        if fields == 0 || filled > 0 {
-            sections.push(out);
-        }
-    }
-    sections.join(" | ")
-}
-
 /// One button of the hotbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Item {
@@ -159,31 +135,60 @@ enum Item {
 }
 
 impl App {
-    fn status_field(&self, name: &str) -> String {
+    fn status_field(&self, name: &str) -> Value {
         let layout = &self.doc.layout;
         let page = self.view.current_page(layout);
+        let plain = |text: String| (text, None);
         match name {
-            "page" => (page + 1).to_string(),
-            "pages" => layout.len().to_string(),
-            "label" => self.doc.info.pages[page].label.clone(),
-            "percent" => format!("{:.0}%", (self.view.y / layout.total.max(1.0) * 100.0).clamp(0.0, 100.0)),
-            "zoom" => format!("{:.0}%", self.view.zoom * 100.0),
-            "chapter" => self.chapter(page),
-            "title" => self.doc.info.title.clone().unwrap_or_default(),
-            "file" => self.doc.file_name(),
-            "mode" => self.mode_name(),
-            "pending" => self.pending_text(),
-            "search" => self
-                .search
-                .as_ref()
-                .map(|s| {
-                    let status = s.status((layout.rotation != 0).then_some(&crate::search::shown_top_left(layout) as _));
-                    if s.label.is_some() { status } else { format!("/{} {status}", s.query) }
-                })
-                .unwrap_or_default(),
-            "selection" => self.selection_status(),
-            "message" => self.message().to_owned(),
-            _ => String::new(),
+            "page" => plain((page + 1).to_string()),
+            "pages" => plain(layout.len().to_string()),
+            "label" => plain(self.doc.info.pages[page].label.clone()),
+            "percent" => plain(format!("{:.0}%", (self.view.y / layout.total.max(1.0) * 100.0).clamp(0.0, 100.0))),
+            "zoom" => plain(format!("{:.0}%", self.view.zoom * 100.0)),
+            "chapter" => plain(self.chapter(page)),
+            "title" => plain(self.doc.info.title.clone().unwrap_or_default()),
+            "file" => plain(self.doc.file_name()),
+            "mode" => (self.mode_name(), self.mode_role()),
+            "pending" => plain(self.pending_text()),
+            "search" => self.search_field(),
+            "selection" => plain(self.selection_status()),
+            "message" => (self.message().to_owned(), Some(self.message_role())),
+            _ => plain(String::new()),
+        }
+    }
+
+    /// The search's status, and `warn` when it found nothing.
+    fn search_field(&self) -> Value {
+        let layout = &self.doc.layout;
+        let Some(s) = self.search.as_ref() else { return (String::new(), None) };
+        let status = s.status((layout.rotation != 0).then_some(&crate::search::shown_top_left(layout) as _));
+        let text = if s.label.is_some() { status } else { format!("/{} {status}", s.query) };
+        (text, (s.matches.is_empty() && (s.label.is_some() || s.is_complete())).then_some(Role::Warn))
+    }
+
+    /// The role that colours the message in the status bar: its severity.
+    fn message_role(&self) -> Role {
+        match self.message_severity {
+            Severity::Info => Role::Info,
+            Severity::Warn => Role::Warn,
+            Severity::Error => Role::Error,
+        }
+    }
+
+    /// The role that colours the mode name.
+    fn mode_role(&self) -> Option<Role> {
+        match &self.mode {
+            Mode::Hint(_) => return Some(Role::ModeHint),
+            Mode::Visual(_) => return Some(Role::ModeVisual),
+            Mode::Place(_) => return Some(Role::ModePlace),
+            _ => {}
+        }
+        if self.editing().is_some() {
+            Some(Role::ModeEdit)
+        } else if self.overview.is_some() {
+            Some(Role::ModeNormal)
+        } else {
+            self.tool.map(|_| Role::ModeTool)
         }
     }
 
@@ -194,26 +199,10 @@ impl App {
 
     fn mode_name(&self) -> String {
         if let Mode::Hint(state) = &self.mode {
-            return match (state.purpose, state.start) {
-                (Purpose::Select, None) => "HINT: first word".to_owned(),
-                (Purpose::Select, Some(_)) => "HINT: last word, or enter for this one".to_owned(),
-                (Purpose::Visual, _) => "HINT: word".to_owned(),
-                (Purpose::VisualLine, _) => "HINT: line".to_owned(),
-                (Purpose::VisualCaret, _) => "HINT: move caret to".to_owned(),
-                (Purpose::Link, _) => "HINT: link".to_owned(),
-                (Purpose::DeleteAnnotation, _) => "HINT: delete".to_owned(),
-                (Purpose::EditAnnotation, _) => "HINT: edit".to_owned(),
-                (Purpose::Smart, _) => "HINT: jump to".to_owned(),
-                (Purpose::Overview, _) => "HINT: overview".to_owned(),
-                (Purpose::References, _) => "HINT: what refers to".to_owned(),
-                (Purpose::Place, _) => "HINT: place".to_owned(),
-                (Purpose::Form, _) => "HINT: form field".to_owned(),
-                (Purpose::Grid(_), _) => "HINT: place at".to_owned(),
-            };
+            return hint_name(state.purpose, state.start.is_some()).to_owned();
         }
         if let Mode::Visual(state) = &self.mode {
-            let kind = if state.linewise { "VISUAL LINE" } else { "VISUAL" };
-            return format!("{kind}: {} characters", self.selection_text().chars().count());
+            return visual_name(state.linewise, self.selection_text().chars().count());
         }
         if let Some(annotation) = self.editing() {
             return format!("EDIT {}", crate::edit::label(annotation));
@@ -224,16 +213,7 @@ impl App {
         if let Some(overview) = &self.overview {
             return format!("OVERVIEW: {} ({}/{})", overview.title, overview.index + 1, overview.places.len());
         }
-        match self.tool {
-            Some(Tool::Highlight) => "HIGHLIGHT".to_owned(),
-            Some(Tool::Underline) => "UNDERLINE".to_owned(),
-            Some(Tool::Strike) => "STRIKE".to_owned(),
-            Some(Tool::Draw) => "DRAW".to_owned(),
-            Some(Tool::Erase) => "ERASE".to_owned(),
-            Some(Tool::Note) => "NOTE".to_owned(),
-            Some(Tool::Fill) => format!("FILL: {}", self.fill.label()),
-            None => String::new(),
-        }
+        tool_name(self.tool, || self.fill.label())
     }
 
     fn pending_text(&self) -> String {
@@ -304,11 +284,40 @@ impl App {
         let theme = self.config.active_theme();
         painter.rect_filled(rect, 0.0, theme.ui_background.egui());
         let bar = &self.config.statusbar;
-        let (left, right) = (expand(&bar.left, |f| self.status_field(f)), expand(&bar.right, |f| self.status_field(f)));
-        let color = theme.ui_text.egui();
-        let right_rect = text_line(painter, &self.config, rect.right_center() - vec2(PADDING, 0.0), Align2::RIGHT_CENTER, right, color);
-        let room = Rect::from_min_max(rect.min, pos2(right_rect.left() - PADDING, rect.max.y));
-        text_line(&painter.with_clip_rect(room), &self.config, rect.left_center() + vec2(PADDING, 0.0), Align2::LEFT_CENTER, left, color);
+        let field = |f: &str| self.status_field(f);
+        let (left, right) = (blocks(&bar.left, field), blocks(&bar.right, field));
+        let widths: Vec<f32> = left.iter().chain(&right).map(|b| self.block_width(painter, b)).collect();
+        let priorities: Vec<i32> = left.iter().chain(&right).map(|b| b.priority).collect();
+        let mut kept = keep(&widths, &priorities, rect.width()).into_iter().zip(widths);
+        let shown = |list: &[Block], kept: &mut dyn Iterator<Item = (bool, f32)>| -> Vec<(Block, f32)> {
+            list.iter().zip(kept).filter(|(_, (keep, _))| *keep).map(|(b, (_, w))| (b.clone(), w)).collect()
+        };
+        let (left, right) = (shown(&left, &mut kept), shown(&right, &mut kept));
+        let right_width: f32 = right.iter().map(|(_, w)| w).sum();
+        let mut x = rect.left();
+        for (block, width) in &left {
+            self.draw_block(painter, rect, block, x, *width);
+            x += width;
+        }
+        x = rect.right() - right_width;
+        for (block, width) in &right {
+            self.draw_block(painter, rect, block, x, *width);
+            x += width;
+        }
+    }
+
+    /// How wide a block is: its text with padding on both sides.
+    fn block_width(&self, painter: &Painter, block: &Block) -> f32 {
+        painter.layout_no_wrap(block.text.clone(), font(&self.config), Color32::WHITE).size().x + PADDING * 2.0
+    }
+
+    /// A flat block of the status bar: a background of its role and its text on it.
+    fn draw_block(&self, painter: &Painter, bar: Rect, block: &Block, x: f32, width: f32) {
+        let theme = self.config.active_theme();
+        let colors = block.role.map_or_else(|| theme.neutral(), |role| theme.role(role.name()));
+        let rect = Rect::from_min_max(pos2(x, bar.top()), pos2(x + width, bar.bottom()));
+        painter.rect_filled(rect, 0.0, colors.background.egui());
+        text_line(painter, &self.config, pos2(x + PADDING, rect.center().y), Align2::LEFT_CENTER, &block.text, colors.text.egui());
     }
 
     /// The bar across the top: search and commands.
@@ -853,37 +862,8 @@ fn centre_y(layout: &Layout, view: &View, page: usize) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{centre_y, expand};
+    use super::centre_y;
     use crate::view::{Layout, View};
-
-    fn field(name: &str) -> String {
-        match name {
-            "page" => "3".to_owned(),
-            "pages" => "9".to_owned(),
-            _ => String::new(),
-        }
-    }
-
-    #[test]
-    fn fields_are_filled_in() {
-        assert_eq!(expand("Page {page} / {pages}", field), "Page 3 / 9");
-    }
-
-    #[test]
-    fn a_section_with_only_empty_fields_goes() {
-        assert_eq!(expand("Page {page} | {chapter} | {message}", field), "Page 3");
-        assert_eq!(expand("{chapter} | {message}", field), "");
-    }
-
-    #[test]
-    fn literal_sections_stay_and_a_partly_empty_section_stays() {
-        assert_eq!(expand("text | {page}{chapter}", field), "text | 3");
-    }
-
-    #[test]
-    fn an_unclosed_brace_is_left_alone() {
-        assert_eq!(expand("a {page", field), "a {page");
-    }
 
     #[test]
     fn the_middle_of_the_view_is_found_in_page_points_under_rotation() {

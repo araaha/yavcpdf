@@ -35,6 +35,15 @@ const ZOOM_FOLLOW: Duration = Duration::from_millis(60);
 const SLOW_MILLIS: u32 = 500;
 /// How long saved state may lag behind.
 const SAVE_EVERY: Duration = Duration::from_secs(2);
+/// How serious a status bar message is; it picks the colour of the message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Severity {
+    #[default]
+    Info,
+    Warn,
+    Error,
+}
+
 /// How many messages the session log keeps.
 const MESSAGE_LOG: usize = 300;
 
@@ -744,6 +753,8 @@ pub struct App {
     /// What `:info` reads from the file itself, for the document whose bytes come with it: the dates and the signature count.
     pub info_extra: Option<(Arc<Vec<u8>>, crate::info::FileFacts)>,
     pub message: Option<(String, Instant)>,
+    /// The severity of `message`; every `say` resets it.
+    pub message_severity: Severity,
     /// Every message of this session with its time, oldest first, for `:messages`.
     pub message_log: Vec<(String, String)>,
     watcher: Watcher,
@@ -915,6 +926,7 @@ impl App {
             return_to: None,
             info_extra: None,
             message: None,
+            message_severity: Severity::Info,
             message_log: Vec::new(),
             watcher,
             config,
@@ -936,9 +948,24 @@ impl App {
 
     /// Shows a message in the status bar for a while.
     pub fn say(&mut self, text: impl Into<String>) {
+        self.say_as(Severity::Info, text);
+    }
+
+    /// Shows a message about something that may not be what was meant.
+    pub fn warn(&mut self, text: impl Into<String>) {
+        self.say_as(Severity::Warn, text);
+    }
+
+    /// Shows a message about something that failed.
+    pub fn error(&mut self, text: impl Into<String>) {
+        self.say_as(Severity::Error, text);
+    }
+
+    fn say_as(&mut self, severity: Severity, text: impl Into<String>) {
         let text = text.into();
         self.log_message(&text);
         self.message = Some((text, Instant::now()));
+        self.message_severity = severity;
     }
 
     /// Adds a message to the session log that `:messages` shows, dropping the oldest ones past `MESSAGE_LOG`.
@@ -953,6 +980,7 @@ impl App {
         }
         if let Some(summary) = startup_status(load_warning, problems) {
             self.message = Some((summary, Instant::now()));
+            self.message_severity = Severity::Warn;
         }
     }
 
@@ -968,7 +996,7 @@ impl App {
     pub fn save(&mut self) {
         self.side = self.live_side();
         if let Err(e) = save_sidecar(self.locked, &self.store, &self.side) {
-            self.say(format!("couldn't save: {e}"));
+            self.error(format!("couldn't save: {e}"));
         }
         self.dirty = false;
         self.last_save = Instant::now();
@@ -1137,7 +1165,7 @@ impl App {
             self.store = match self.store.clone().moved_to(key, &self.side) {
                 Ok(moved) => moved,
                 Err(e) => {
-                    self.say(format!("couldn't save: {e}"));
+                    self.error(format!("couldn't save: {e}"));
                     self.store.clone()
                 }
             };
@@ -1163,7 +1191,7 @@ impl App {
             // A change flagged for the old file says nothing about this one.
             self.watcher.doc_changed.store(false, Ordering::Release);
             if let Some(warning) = warning {
-                self.say(warning);
+                self.warn(warning);
             }
         }
         // A reload keeps the rotation it had, even if it was not saved yet.
@@ -1274,7 +1302,7 @@ impl App {
             let Some(path) = self.doc.path().map(Path::to_owned) else { return };
             // A broken file is usually a build in progress: keep showing what is open.
             if let Err(e) = self.open(ctx, &path) {
-                self.say(format!("reload failed: {e}"));
+                self.error(format!("reload failed: {e}"));
             }
         }
     }

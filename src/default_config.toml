@@ -40,11 +40,38 @@ cover_alone = true        # with two_page, the first page sits alone on the righ
 
 [statusbar]
 visible = true
-# Sections are separated by " | ". A section whose fields are all empty is dropped.
-# Fields: {page} {pages} {label} {percent} {zoom} {chapter} {title} {file} {mode} {pending}
-#         {search} {selection} {message}
-left = "Page {page} / {pages} | {chapter}"
-right = "{mode} | {pending} | {selection} | {search} | {message} | {file}"
+# The string form (left = "...") of before 0.11 was replaced by these tables; a config still using it fails to load.
+# Each [[statusbar.left]] and [[statusbar.right]] table is one coloured block, left to right in the order given.
+#   text      a template with {fields}; a block whose fields are all empty is dropped
+#             Fields: {page} {pages} {label} {percent} {zoom} {chapter} {title} {file} {mode} {pending}
+#                     {search} {selection} {message}
+#   style     a role of the theme: mode_normal mode_visual mode_hint mode_place mode_edit mode_tool info warn error;
+#             "auto" (the default) takes the role of the first field that has one ({mode}, {search}, {message}), else a neutral block
+#   priority  when the window is too narrow whole blocks are dropped, the lowest first; default 0
+[[statusbar.left]]
+text = "{mode}"
+priority = 100
+[[statusbar.left]]
+text = "Page {page} / {pages}"
+priority = 90
+[[statusbar.left]]
+text = "{chapter}"
+priority = 20
+[[statusbar.right]]
+text = "{pending}"
+priority = 60
+[[statusbar.right]]
+text = "{selection}"
+priority = 50
+[[statusbar.right]]
+text = "{search}"
+priority = 70
+[[statusbar.right]]
+text = "{message}"
+priority = 80
+[[statusbar.right]]
+text = "{file}"
+priority = 10
 
 [hints]
 alphabet = "asdfghjklqwertyuiopzxcvbnm"
@@ -97,6 +124,18 @@ link = "#0000ff55"            # links to places in the document
 field = "#fabd2f33"           # form fields that can be picked with hint_form
 # caret = "#ebdbb288"         # visual-mode caret; keep it translucent for a block; unset, page_text
 
+# Status bar block colours by role; each is optional, one missing is derived from the theme's other colours.
+[themes.dark.roles]
+mode_normal = { background = "#83a598", text = "#242424" }
+mode_visual = { background = "#d3869b", text = "#242424" }
+mode_hint = { background = "#fabd2f", text = "#242424" }
+mode_place = { background = "#fe8019", text = "#242424" }
+mode_edit = { background = "#b8bb26", text = "#242424" }
+mode_tool = { background = "#8ec07c", text = "#242424" }
+info = { background = "#504945", text = "#ebdbb2" }
+warn = { background = "#fabd2f", text = "#242424" }
+error = { background = "#fb4934", text = "#242424" }
+
 [themes.light]
 background = "#d5c4a1"
 page = "#ebdbb2"
@@ -116,6 +155,18 @@ search_current = "#d79921aa"
 selection = "#45858866"
 link = "#0000ff33"
 field = "#d7992133"
+
+# Status bar block colours by role; each is optional, one missing is derived from the theme's other colours.
+[themes.light.roles]
+mode_normal = { background = "#076678", text = "#ebdbb2" }
+mode_visual = { background = "#8f3f71", text = "#ebdbb2" }
+mode_hint = { background = "#d79921", text = "#242424" }
+mode_place = { background = "#af3a03", text = "#fbf1c7" }
+mode_edit = { background = "#6e690c", text = "#fbf1c7" }
+mode_tool = { background = "#3a6e4f", text = "#fbf1c7" }
+info = { background = "#d5c4a1", text = "#242424" }
+warn = { background = "#d79921", text = "#242424" }
+error = { background = "#9d0006", text = "#ebdbb2" }
 
 # Search the selected text on a website. Each site has `keys`, a key sequence (as in [keys]), and `url`, where `{}` is
 # replaced by the text. Override a site's `keys` or `url` alone, add a site, or turn a default off with `keys = ""`.

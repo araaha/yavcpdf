@@ -929,7 +929,7 @@ impl App {
                 Err(TryRecvError::Disconnected) => {
                     self.form.job = None;
                     self.doc.form.ready = true;
-                    self.say("the form could not be read");
+                    self.error("the form could not be read");
                 }
             }
         }
@@ -954,7 +954,7 @@ impl App {
             Err(e) => {
                 // Not read, but not waited for either.
                 self.doc.form.ready = true;
-                self.say(format!("form: {e}"));
+                self.error(format!("form: {e}"));
             }
         }
     }
@@ -964,7 +964,7 @@ impl App {
             Ok(built) => built,
             Err(e) => {
                 self.doc.form.ready = true;
-                self.say(format!("form: {e}"));
+                self.error(format!("form: {e}"));
                 return;
             }
         };

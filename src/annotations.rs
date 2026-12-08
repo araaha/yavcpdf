@@ -151,10 +151,10 @@ impl App {
         let Some(text) = markdown(&title, &items(&self.side.annotations), &labels) else {
             return self.say("no highlights or notes to export");
         };
-        self.say(match crate::export::write_atomic(&path, text.as_bytes(), force, None) {
-            Ok(()) => format!("wrote the notes to {}", path.display()),
-            Err(e) => format!("export-notes failed: {e}"),
-        });
+        match crate::export::write_atomic(&path, text.as_bytes(), force, None) {
+            Ok(()) => self.say(format!("wrote the notes to {}", path.display())),
+            Err(e) => self.error(format!("export-notes failed: {e}")),
+        }
     }
 }
 

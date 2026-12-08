@@ -31,6 +31,7 @@ mod recent;
 mod reflow;
 mod search;
 mod smart;
+mod status;
 mod store;
 mod view;
 mod visual;
