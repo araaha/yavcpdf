@@ -1,0 +1,30 @@
+# Palette: Catppuccin Latte, colour values only; see ATTRIBUTION.md.
+background = "#ccd0da"
+page = "#eff1f5"
+page_text = "#4c4f69"
+recolor = true
+ui_background = "#e6e9ef"
+ui_text = "#4c4f69"
+ui_accent = "#1e66f5"
+overview_band = "#1e66f540"
+hint_key1_background = "#df8e1d"
+hint_key1_text = "#11111b"
+hint_key2_background = "#1e66f5"
+hint_key2_text = "#ffffff"
+hint_link = "#df8e1d66"
+search = "#209fb566"
+search_current = "#df8e1daa"
+selection = "#1e66f555"
+link = "#1e66f533"
+field = "#df8e1d33"
+
+[roles]
+mode_normal = { background = "#1e66f5", text = "#ffffff" }
+mode_visual = { background = "#8839ef", text = "#eff1f5" }
+mode_hint = { background = "#df8e1d", text = "#11111b" }
+mode_place = { background = "#fe640b", text = "#11111b" }
+mode_edit = { background = "#40a02b", text = "#11111b" }
+mode_tool = { background = "#179299", text = "#11111b" }
+info = { background = "#ccd0da", text = "#4c4f69" }
+warn = { background = "#df8e1d", text = "#11111b" }
+error = { background = "#d20f39", text = "#eff1f5" }

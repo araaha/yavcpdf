@@ -1,0 +1,30 @@
+# Palette: Nord, colour values only; see ATTRIBUTION.md.
+background = "#242933"
+page = "#2e3440"
+page_text = "#e5e9f0"
+recolor = true
+ui_background = "#3b4252"
+ui_text = "#eceff4"
+ui_accent = "#88c0d0"
+overview_band = "#88c0d040"
+hint_key1_background = "#ebcb8b"
+hint_key1_text = "#2e3440"
+hint_key2_background = "#88c0d0"
+hint_key2_text = "#2e3440"
+hint_link = "#ebcb8b66"
+search = "#81a1c188"
+search_current = "#ebcb8baa"
+selection = "#88c0d077"
+link = "#81a1c155"
+field = "#ebcb8b33"
+
+[roles]
+mode_normal = { background = "#88c0d0", text = "#2e3440" }
+mode_visual = { background = "#b48ead", text = "#242933" }
+mode_hint = { background = "#ebcb8b", text = "#2e3440" }
+mode_place = { background = "#d08770", text = "#242933" }
+mode_edit = { background = "#a3be8c", text = "#2e3440" }
+mode_tool = { background = "#8fbcbb", text = "#2e3440" }
+info = { background = "#434c5e", text = "#eceff4" }
+warn = { background = "#ebcb8b", text = "#2e3440" }
+error = { background = "#bf616a", text = "#000000" }

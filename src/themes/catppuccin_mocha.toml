@@ -1,0 +1,30 @@
+# Palette: Catppuccin Mocha, colour values only; see ATTRIBUTION.md.
+background = "#11111b"
+page = "#1e1e2e"
+page_text = "#cdd6f4"
+recolor = true
+ui_background = "#181825"
+ui_text = "#cdd6f4"
+ui_accent = "#89b4fa"
+overview_band = "#89b4fa40"
+hint_key1_background = "#f9e2af"
+hint_key1_text = "#1e1e2e"
+hint_key2_background = "#89b4fa"
+hint_key2_text = "#1e1e2e"
+hint_link = "#f9e2af66"
+search = "#74c7ec88"
+search_current = "#f9e2afaa"
+selection = "#89b4fa77"
+link = "#89b4fa55"
+field = "#f9e2af33"
+
+[roles]
+mode_normal = { background = "#89b4fa", text = "#1e1e2e" }
+mode_visual = { background = "#cba6f7", text = "#1e1e2e" }
+mode_hint = { background = "#f9e2af", text = "#1e1e2e" }
+mode_place = { background = "#fab387", text = "#1e1e2e" }
+mode_edit = { background = "#a6e3a1", text = "#1e1e2e" }
+mode_tool = { background = "#94e2d5", text = "#1e1e2e" }
+info = { background = "#313244", text = "#cdd6f4" }
+warn = { background = "#f9e2af", text = "#1e1e2e" }
+error = { background = "#f38ba8", text = "#1e1e2e" }

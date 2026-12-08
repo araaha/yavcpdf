@@ -11,6 +11,29 @@ use crate::websearch::WebSite;
 const MIN_GRID_SIZE: f32 = 5.0;
 const DEFAULTS: &str = include_str!("default_config.toml");
 
+/// The themes that ship beside `dark` and `light`, one file each, by name.
+const BUILTIN_THEMES: [(&str, &str); 5] = [
+    ("gruvbox_dark", include_str!("themes/gruvbox_dark.toml")),
+    ("gruvbox_light", include_str!("themes/gruvbox_light.toml")),
+    ("nord", include_str!("themes/nord.toml")),
+    ("catppuccin_mocha", include_str!("themes/catppuccin_mocha.toml")),
+    ("catppuccin_latte", include_str!("themes/catppuccin_latte.toml")),
+];
+
+/// The built-in config: `default_config.toml` with the theme files under `[themes]`.
+fn defaults() -> Result<toml::Table, String> {
+    let mut table: toml::Table = DEFAULTS.parse().map_err(|e| format!("built-in config: {e}"))?;
+    let mut themes = toml::Table::new();
+    for (name, text) in BUILTIN_THEMES {
+        let theme: toml::Table = text.parse().map_err(|e| format!("built-in theme {name}: {e}"))?;
+        themes.insert(name.to_owned(), toml::Value::Table(theme));
+    }
+    let mut over = toml::Table::new();
+    over.insert("themes".to_owned(), toml::Value::Table(themes));
+    merge(&mut table, over);
+    Ok(table)
+}
+
 /// A colour written `#rrggbb` or `#rrggbbaa`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
@@ -374,7 +397,7 @@ impl Config {
 
     /// Builds the config from the text of a user file.
     pub fn load_str(user: &str) -> Result<Self, String> {
-        let mut table: toml::Table = DEFAULTS.parse().map_err(|e| format!("built-in config: {e}"))?;
+        let mut table = defaults()?;
         let over: toml::Table = user.parse().map_err(|e: toml::de::Error| e.to_string())?;
         merge(&mut table, over);
         let config: Self = toml::Value::Table(table).try_into().map_err(|e: toml::de::Error| e.to_string())?;
@@ -542,7 +565,7 @@ mod tests {
     /// The optional keys have serde defaults, so a built-in theme that forgot one would still load; compare the raw tables instead.
     #[test]
     fn every_builtin_theme_sets_the_same_keys_as_dark() {
-        let table: toml::Table = DEFAULTS.parse().unwrap();
+        let table = defaults().unwrap();
         let themes = table["themes"].as_table().unwrap();
         let keys = |t: &toml::Value| t.as_table().unwrap().keys().cloned().collect::<Vec<_>>();
         let dark = keys(&themes["dark"]);

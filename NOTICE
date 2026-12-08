@@ -27,7 +27,7 @@ source, license) is in ATTRIBUTION.md. Only what is compiled into the binary is 
 - Colour profile in hayro-interpret — CGATS001Compat-v2-micro.icc (CC0-1.0, Clinton Ingram; licenses/CGATS-CC0-LICENSE.txt).
 - Inter Regular (via pdfcraft-fonts) — Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),
   SIL Open Font License 1.1, licenses/Inter-OFL.txt.
-- Colour palettes in the built-in themes (values only, src/default_config.toml) — gruvbox, Copyright (c) 2018 Pavel Pertsev
+- Colour palettes in the built-in themes (values only, src/default_config.toml and src/themes/) — gruvbox, Copyright (c) 2018 Pavel Pertsev
   (MIT, licenses/gruvbox-MIT.txt); Nord, Copyright (c) 2016-present Sven Greb (MIT, licenses/nord-MIT.txt);
   Catppuccin, Copyright (c) 2021 Catppuccin (MIT, licenses/catppuccin-MIT.txt).
 

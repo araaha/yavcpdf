@@ -1,0 +1,30 @@
+# Palette: gruvbox (dark), colour values only; see ATTRIBUTION.md.
+background = "#1d2021"
+page = "#282828"
+page_text = "#ebdbb2"
+recolor = true
+ui_background = "#282828"
+ui_text = "#ebdbb2"
+ui_accent = "#83a598"
+overview_band = "#83a59840"
+hint_key1_background = "#fabd2f"
+hint_key1_text = "#282828"
+hint_key2_background = "#83a598"
+hint_key2_text = "#282828"
+hint_link = "#fabd2f66"
+search = "#45858888"
+search_current = "#fabd2faa"
+selection = "#83a59888"
+link = "#83a59855"
+field = "#fabd2f33"
+
+[roles]
+mode_normal = { background = "#83a598", text = "#282828" }
+mode_visual = { background = "#d3869b", text = "#282828" }
+mode_hint = { background = "#fabd2f", text = "#282828" }
+mode_place = { background = "#fe8019", text = "#282828" }
+mode_edit = { background = "#b8bb26", text = "#282828" }
+mode_tool = { background = "#8ec07c", text = "#282828" }
+info = { background = "#3c3836", text = "#ebdbb2" }
+warn = { background = "#fabd2f", text = "#282828" }
+error = { background = "#fb4934", text = "#1d2021" }

@@ -99,7 +99,7 @@ In visual mode keys are matched one at a time, so a multi-key binding (such as `
 
 Colours are in the themes, and one key is enough to change one. `dark`, `light`,
 `gruvbox_dark`, `gruvbox_light`, `nord`, `catppuccin_mocha` and `catppuccin_latte`
-ship by default; `theme` names the one in use, <kbd>T</kbd> cycles
+ship built in, so they need nothing in your config; `theme` names the one in use, <kbd>T</kbd> cycles
 through them and `:theme NAME` picks one. `background` is what shows around and
 between the pages, and `page` is the sheet itself. `recolor = false` shows the
 document's own colours.

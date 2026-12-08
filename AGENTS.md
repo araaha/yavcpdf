@@ -97,7 +97,7 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
 - `actions.rs`: what each action and `:` command does
 - `input.rs`: keyboard and pointer input
 - `menu.rs`, `complete.rs`, `field.rs`: the `:` bar: its menu, argument completion, the text field
-- `config.rs`, `default_config.toml`: built-in defaults with the user's TOML merged over them
+- `config.rs`, `default_config.toml`: built-in defaults with the user's TOML merged over them; the themes beside `dark` and `light` are in `themes/`, one file each
 - `doc.rs`, `cache.rs`: an open document and its render workers; rendered pages as textures
 - `view.rs`, `draw.rs`, `chrome.rs`: page layout and the view; drawing pages; bars and panels
 - `panel.rs`: what the bookmarks, annotations and `:info` panels share: state, keys, wheel and clicks

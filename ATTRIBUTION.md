@@ -37,11 +37,11 @@ crates (and craft-pdf) from https://github.com/storytold/craft-libs, each at the
 
 ## Colour palettes in the source
 
-The built-in themes in `src/default_config.toml` use the published colour values of these palettes. Only the hex values
+The built-in themes in `src/themes/` use the published colour values of these palettes. Only the hex values
 are taken; the theme layout and the mapping of colours to keys are our own.
 
 | Theme | Palette | Author | Licence | Source |
 |---|---|---|---|---|
-| `gruvbox_dark`, `gruvbox_light`; also the role colours of `dark` and `light` in `src/default_config.toml` and the `ERROR_RED` fallback in `src/config.rs` | gruvbox | Pavel Pertsev | MIT (licenses/gruvbox-MIT.txt) | https://github.com/morhetz/gruvbox |
+| `gruvbox_dark`, `gruvbox_light` (`src/themes/`); also the role colours of `dark` and `light` in `src/default_config.toml` and the `ERROR_RED` fallback in `src/config.rs` | gruvbox | Pavel Pertsev | MIT (licenses/gruvbox-MIT.txt) | https://github.com/morhetz/gruvbox |
 | `nord` | Nord | Sven Greb | MIT (licenses/nord-MIT.txt) | https://github.com/nordtheme/nord |
 | `catppuccin_mocha`, `catppuccin_latte` | Catppuccin | Catppuccin | MIT (licenses/catppuccin-MIT.txt) | https://github.com/catppuccin/catppuccin |
