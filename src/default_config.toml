@@ -48,6 +48,9 @@ visible = true
 #   style     a role of the theme: mode_normal mode_visual mode_hint mode_place mode_edit mode_tool info warn error, or a name
 #             of your own given colours under [themes.NAME.roles];
 #             "auto" (the default) takes the role of the first field that has one ({mode}, {message}), else a neutral block
+#             "mode" takes the role of the current mode whatever the fields, so {file} can follow the mode's colour
+#             "auto" and "mode" are reserved: a role of your own with one of these names cannot be chosen by style
+#   invert    true swaps the role's own background and text colours (the neutral colours for a block with no role); default false
 #   priority  when the window is too narrow whole blocks are dropped, the lowest first; default 0
 [[statusbar.left]]
 text = "{mode}"

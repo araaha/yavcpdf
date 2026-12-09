@@ -44,6 +44,8 @@ pub struct Block {
     pub text: String,
     pub role: Option<String>,
     pub priority: i32,
+    /// Draw the role's text colour as the background and its background as the text.
+    pub invert: bool,
 }
 
 /// The value of a field and the role it asks for.
@@ -71,16 +73,18 @@ pub fn expand(template: &str, field: impl Fn(&str) -> Value) -> Option<Value> {
     (fields == 0 || filled > 0).then_some((out, role))
 }
 
-/// The blocks of `segments` that have something to show. `auto` takes the role the fields asked for; any other
-/// `style` names the role, a built-in one or one of the user's own, which the theme may or may not define.
-pub fn blocks(segments: &[StatusSegment], field: impl Fn(&str) -> Value) -> Vec<Block> {
+/// The blocks of `segments` that have something to show. `auto` takes the role the fields asked for; `mode` takes
+/// `mode`, the role of the current mode; any other `style` names the role, a built-in one or one of the user's own,
+/// which the theme may or may not define.
+pub fn blocks(segments: &[StatusSegment], mode: Role, field: impl Fn(&str) -> Value) -> Vec<Block> {
     let make = |segment: &StatusSegment| {
         let (text, asked) = expand(&segment.text, &field)?;
         let role = match segment.style.as_str() {
             "auto" => asked.map(|role| role.name().to_owned()),
+            "mode" => Some(mode.name().to_owned()),
             style => Some(style.to_owned()),
         };
-        Some(Block { text, role, priority: segment.priority })
+        Some(Block { text, role, priority: segment.priority, invert: segment.invert })
     };
     segments.iter().filter_map(make).collect()
 }
@@ -147,7 +151,7 @@ mod tests {
     }
 
     fn segment(text: &str, style: &str, priority: i32) -> StatusSegment {
-        StatusSegment { text: text.to_owned(), style: style.to_owned(), priority }
+        StatusSegment { text: text.to_owned(), style: style.to_owned(), priority, invert: false }
     }
 
     #[test]
@@ -169,16 +173,25 @@ mod tests {
 
     #[test]
     fn auto_takes_the_role_of_the_first_field_that_has_one() {
-        let got = blocks(&[segment("{page} {search} {mode}", "auto", 0), segment("{page}", "auto", 0)], field);
+        let got = blocks(&[segment("{page} {search} {mode}", "auto", 0), segment("{page}", "auto", 0)], Role::ModeNormal, field);
         assert_eq!(got[0].role.as_deref(), Some(Role::Warn.name()));
         assert_eq!(got[1].role, None);
     }
 
     #[test]
     fn a_named_style_wins_over_the_fields_whether_built_in_or_the_users_own() {
-        let got = blocks(&[segment("{mode}", "error", 0), segment("{mode}", "file", 0)], field);
+        let got = blocks(&[segment("{mode}", "error", 0), segment("{mode}", "file", 0)], Role::ModeNormal, field);
         assert_eq!(got[0].role.as_deref(), Some("error"));
         assert_eq!(got[1].role.as_deref(), Some("file"));
+    }
+
+    #[test]
+    fn the_mode_style_follows_the_mode_role_given_whatever_the_fields() {
+        let segments = [segment("{page}", "mode", 0), segment("{search}", "mode", 0)];
+        let (normal, visual) = (blocks(&segments, Role::ModeNormal, field), blocks(&segments, Role::ModeVisual, field));
+        assert_eq!(normal[1].role.as_deref(), Some(Role::ModeNormal.name()));
+        assert_eq!(visual[1].role.as_deref(), Some(Role::ModeVisual.name()));
+        assert_ne!(normal[0].role, visual[0].role);
     }
 
     #[test]
@@ -222,7 +235,7 @@ mod tests {
     fn the_default_bar_keeps_mode_and_page_when_squeezed() {
         let config = crate::config::Config::load_str("").unwrap();
         let all: Vec<_> = config.statusbar.left.iter().chain(&config.statusbar.right).cloned().collect();
-        let shown = blocks(&all, |name| match name {
+        let shown = blocks(&all, Role::ModeNormal, |name| match name {
             "mode" => ("NORMAL".to_owned(), None),
             "page" | "pages" | "chapter" | "file" | "message" | "search" => ("x".to_owned(), None),
             _ => (String::new(), None),

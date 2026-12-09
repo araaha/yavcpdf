@@ -133,6 +133,13 @@ per block, drawn in the order given from the left edge and from the right edge. 
   field with one: `{mode}` has the `mode_*` role of the current mode, and
   `{message}` is `info`, `warn` or `error` by the severity of the message. A block with no such field is neutral. `style` may also be a name of your own, such as `"file"`, given colours in the
   theme as `roles.file = { background = "...", text = "..." }`; a theme that does not define it draws the block neutral.
+  `"mode"` gives the block the role of the current mode (the one `{mode}` gets) whatever its fields, so
+  `{ text = "{file}", style = "mode" }` follows the mode's colour. `auto` and `mode` are reserved style names: a role of
+  your own with one of these names cannot be chosen by `style`.
+- `invert` (default `false`): swap the background and the text colour of the block's role, for any `style`. A block with no
+  role (neutral) swaps the neutral colours, so it shows the neutral text colour as its background.
+  `{ text = "{file}", style = "mode", invert = true }` is the file name with the mode role's two colours swapped: its text
+  colour as the background and its background colour as the text.
 - `priority` (default 0): when the window is too narrow, whole blocks are dropped, the lowest priority first, until the rest
   fit. A block is never cut short. The defaults give the mode 100 and the page 90, so they stay longest.
 

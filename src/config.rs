@@ -249,12 +249,15 @@ fn segments<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Sta
 pub struct StatusSegment {
     /// A template: text with `{fields}`. A block whose fields are all empty is dropped.
     pub text: String,
-    /// A theme role (`mode_normal`, `info`, `warn`...), or `auto` for the role of the first field that has one.
+    /// A theme role (`mode_normal`, `info`, `warn`...), `auto` for the role of the first field that has one, or `mode` for the role of the current mode.
     #[serde(default = "default_style")]
     pub style: String,
     /// When the window is too narrow the lowest are dropped first; the default is 0.
     #[serde(default)]
     pub priority: i32,
+    /// Swap the background and the text colour of the block's role (of the neutral colours for a block with no role).
+    #[serde(default)]
+    pub invert: bool,
 }
 
 fn default_style() -> String {

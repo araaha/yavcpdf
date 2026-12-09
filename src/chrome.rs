@@ -148,7 +148,7 @@ impl App {
             "chapter" => plain(self.chapter(page)),
             "title" => plain(self.doc.info.title.clone().unwrap_or_default()),
             "file" => plain(self.doc.file_name()),
-            "mode" => (self.mode_name(), self.mode_role()),
+            "mode" => (self.mode_name(), Some(self.mode_role())),
             "pending" => plain(self.pending_text()),
             "search" => self.search_field(),
             "selection" => plain(self.selection_status()),
@@ -175,19 +175,19 @@ impl App {
     }
 
     /// The role that colours the mode name.
-    fn mode_role(&self) -> Option<Role> {
+    fn mode_role(&self) -> Role {
         match &self.mode {
-            Mode::Hint(_) => return Some(Role::ModeHint),
-            Mode::Visual(_) => return Some(Role::ModeVisual),
-            Mode::Place(_) => return Some(Role::ModePlace),
+            Mode::Hint(_) => return Role::ModeHint,
+            Mode::Visual(_) => return Role::ModeVisual,
+            Mode::Place(_) => return Role::ModePlace,
             _ => {}
         }
         if self.editing().is_some() {
-            Some(Role::ModeEdit)
+            Role::ModeEdit
         } else if self.overview.is_some() {
-            Some(Role::ModeNormal)
+            Role::ModeNormal
         } else {
-            Some(self.tool.map_or(Role::ModeNormal, |_| Role::ModeTool))
+            self.tool.map_or(Role::ModeNormal, |_| Role::ModeTool)
         }
     }
 
@@ -283,7 +283,7 @@ impl App {
         painter.rect_filled(rect, 0.0, theme.ui_background.egui());
         let bar = &self.config.statusbar;
         let field = |f: &str| self.status_field(f);
-        let (left, right) = (blocks(&bar.left, field), blocks(&bar.right, field));
+        let (left, right) = (blocks(&bar.left, self.mode_role(), field), blocks(&bar.right, self.mode_role(), field));
         let widths: Vec<f32> = left.iter().chain(&right).map(|b| self.block_width(painter, b)).collect();
         let priorities: Vec<i32> = left.iter().chain(&right).map(|b| b.priority).collect();
         let mut kept = keep(&widths, &priorities, rect.width()).into_iter().zip(widths);
@@ -313,9 +313,10 @@ impl App {
     fn draw_block(&self, painter: &Painter, bar: Rect, block: &Block, x: f32, width: f32) {
         let theme = self.config.active_theme();
         let colors = block.role.as_deref().map_or_else(|| theme.neutral(), |role| theme.role(role));
+        let (background, text) = if block.invert { (colors.text, colors.background) } else { (colors.background, colors.text) };
         let rect = Rect::from_min_max(pos2(x, bar.top()), pos2(x + width, bar.bottom()));
-        painter.rect_filled(rect, 0.0, colors.background.egui());
-        text_line(painter, &self.config, pos2(x + PADDING, rect.center().y), Align2::LEFT_CENTER, &block.text, colors.text.egui());
+        painter.rect_filled(rect, 0.0, background.egui());
+        text_line(painter, &self.config, pos2(x + PADDING, rect.center().y), Align2::LEFT_CENTER, &block.text, text.egui());
     }
 
     /// The bar across the top: search and commands.
