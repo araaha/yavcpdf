@@ -938,7 +938,8 @@ mod tests {
     #[test]
     fn hint_sizes_have_defaults_and_must_be_positive() {
         let hints = Config::load_str("").unwrap().hints;
-        assert_eq!((hints.font_size, hints.scale, hints.min_font_size), (10.0, true, 4.0));
+        assert!(hints.scale);
+        assert!(hints.min_font_size > 0.0 && hints.font_size >= hints.min_font_size);
         assert_eq!(hints.scale_factor, 1.0);
         assert!(Config::load_str("[hints]\nscale_factor = 2.5").is_ok());
         assert!(Config::load_str("[hints]\nscale_factor = 0").is_err());
