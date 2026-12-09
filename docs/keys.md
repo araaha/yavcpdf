@@ -29,11 +29,11 @@ choose a colour instead, so counts such as `42G` don't work then.
 | <kbd>Alt</kbd>+<kbd>O</kbd> / <kbd>Alt</kbd>+<kbd>I</kbd> | Jump history, back / forward; the last 100 places are kept per document between sessions |
 | <kbd>f</kbd> / <kbd>y</kbd> | Select by hint / copy the selection, with its lines joined and hyphenation undone (`view.copy_reflow = false` copies the lines as they are). In [`:info`](#commands-and-the--menu), the `yank` key copies the highlighted value |
 | <kbd>v</kbd> / <kbd>V</kbd> | [Visual mode](features.md#visual-mode), by character / by line, on the selection or on a word or line picked by hint |
-| In visual mode: <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Move the caret one character / one line; `visual_left`, `visual_right`, `visual_down`, `visual_up` |
-| In visual mode: <kbd>w</kbd> / <kbd>b</kbd> / <kbd>e</kbd> | Next word start / word start / word end; `visual_word`, `visual_back`, `visual_end`. Motions take a count, e.g. <kbd>3</kbd> <kbd>w</kbd> |
-| In visual mode: <kbd>f</kbd> | Hints on the words in view; the caret goes to the one picked and the anchor stays, so the selection grows or shrinks; `visual_hint`. <kbd>Esc</kbd> returns to visual mode. A count is ignored |
-| In visual mode: <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> | Start / end of the line; `visual_line_start`, `visual_line_end` |
-| In visual mode: <kbd>o</kbd> / <kbd>H</kbd> / <kbd>U</kbd> / <kbd>S</kbd> | Move the caret to the other end of the selection / highlight / underline / strike through the selection in the hotbar colour and leave; `visual_swap`, `visual_highlight`, `visual_underline`, `visual_strike` |
+| In visual mode: <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Move the caret one character / one line; `left`, `right`, `down`, `up` under `[keys.visual]` |
+| In visual mode: <kbd>w</kbd> / <kbd>b</kbd> / <kbd>e</kbd> | Next word start / word start / word end; `word`, `back`, `end` under `[keys.visual]`. Motions take a count, e.g. <kbd>3</kbd> <kbd>w</kbd> |
+| In visual mode: <kbd>f</kbd> | Hints on the words in view; the caret goes to the one picked and the anchor stays, so the selection grows or shrinks; `hint` under `[keys.visual]`. <kbd>Esc</kbd> returns to visual mode. A count is ignored |
+| In visual mode: <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> | Start / end of the line; `line_start`, `line_end` under `[keys.visual]` |
+| In visual mode: <kbd>o</kbd> / <kbd>H</kbd> / <kbd>U</kbd> / <kbd>S</kbd> | Move the caret to the other end of the selection / highlight / underline / strike through the selection in the hotbar colour and leave; `swap`, `highlight`, `underline`, `strike` under `[keys.visual]` |
 | In visual mode: <kbd>y</kbd> / <kbd>v</kbd> / <kbd>V</kbd> / <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection and leave / switch to character-wise (or leave if already) / switch to line-wise (or leave if already) / leave and clear the selection. Any other key is ignored, with a note in the status bar |
 | <kbd>s</kbd> <kbd>s</kbd> / <kbd>s</kbd> <kbd>g</kbd> / <kbd>s</kbd> <kbd>w</kbd> / <kbd>s</kbd> <kbd>a</kbd> | Search the selected text on Google Scholar / Google / Wikipedia / arXiv, in the browser; the selection stays. [Sites are configurable](configuration.md#searching-the-web) |
 | <kbd>F</kbd> | Follow a link by hint; one that names a spot lands there, snapped to its line of text (the raw spot if the page's text is not loaded yet), at `view.jump_position`. The PDF's notes (sticky notes and other comments with text) and your own sticky notes appear among the link hints; picking one pins its text |
@@ -53,7 +53,7 @@ choose a colour instead, so counts such as `42G` don't work then.
 | <kbd>a</kbd> <kbd>n</kbd> / <kbd>t</kbd> / <kbd>d</kbd> / <kbd>c</kbd> / <kbd>x</kbd> / <kbd>o</kbd> / <kbd>l</kbd> / <kbd>s</kbd> | Place a sticky note, text, date, check, cross, dot, line or signature by grid hint |
 | <kbd>1</kbd>-<kbd>5</kbd>, <kbd>[</kbd> <kbd>]</kbd> | With a tool: colour, thinner, thicker (fill & sign: smaller, larger) |
 | <kbd>d</kbd> <kbd>a</kbd> | Delete an annotation by hint |
-| <kbd>e</kbd> <kbd>a</kbd> | Edit an annotation: pick it by hint (or click it with no tool in hand, or press <kbd>e</kbd> in the <kbd>g</kbd> <kbd>a</kbd> list). Then <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> move it (counts work, except where digits recolour), <kbd>[</kbd> <kbd>]</kbd> make it smaller or larger (thinner or thicker for ink), <kbd>1</kbd>... recolour a highlight, underline, strike-through, ink or note, <kbd>Enter</kbd> ends the session and changes the text of a note, text or date (still one undo step), <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> extend or shrink a highlight, underline or strike-through by words and <kbd>o</kbd> switches its moving end (no counts: digits recolour), the mouse drags it or resizes it by a corner, <kbd>d</kbd> deletes it, <kbd>Esc</kbd> leaves and keeps the changes. The `annotation_*` actions work only in this mode |
+| <kbd>e</kbd> <kbd>a</kbd> | Edit an annotation: pick it by hint (or click it with no tool in hand, or press <kbd>e</kbd> in the <kbd>g</kbd> <kbd>a</kbd> list). Then <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> move it (counts work, except where digits recolour), <kbd>[</kbd> <kbd>]</kbd> make it smaller or larger (thinner or thicker for ink), <kbd>1</kbd>... recolour a highlight, underline, strike-through, ink or note, <kbd>Enter</kbd> ends the session and changes the text of a note, text or date (still one undo step), <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> extend or shrink a highlight, underline or strike-through by words and <kbd>o</kbd> switches its moving end (no counts: digits recolour), the mouse drags it or resizes it by a corner, <kbd>d</kbd> deletes it, <kbd>Esc</kbd> leaves and keeps the changes. The `[keys.annotation]` actions work only in this mode |
 | <kbd>u</kbd> / <kbd>Ctrl</kbd>+<kbd>R</kbd> | Undo / redo; the last 100 steps of each are kept per document between sessions (`undo_history`) |
 | <kbd>T</kbd> / <kbd>S</kbd> | Next theme / swap between the two themes of `theme_pair` (`toggle_theme`, `swap_theme`) |
 | <kbd>g</kbd> <kbd>l</kbd> / <kbd>g</kbd> <kbd>i</kbd> / <kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Alt</kbd>+<kbd>F</kbd> | Tint on links / form fields / status line / fullscreen |
@@ -122,7 +122,7 @@ keys on the right.
 - **Half pages.** <kbd>Ctrl</kbd>+<kbd>D</kbd> or <kbd>PageDown</kbd> and
   <kbd>Ctrl</kbd>+<kbd>U</kbd> or <kbd>PageUp</kbd> move by half the visible
   rows, stopping at the ends. In the `:` bar, while the menu is shown, they take
-  precedence over `edit_erase_to_start` (<kbd>Ctrl</kbd>+<kbd>U</kbd>).
+  precedence over `erase_to_start` under `[keys.edit]` (<kbd>Ctrl</kbd>+<kbd>U</kbd>).
 - **What runs.** What is highlighted is what <kbd>Enter</kbd> runs, and nothing
   else. With no highlight, <kbd>Enter</kbd> runs what you typed.
 - **Auto-highlight.** Without a choice, an entry is highlighted only on the
@@ -164,7 +164,7 @@ contents and choice filters, and the password field, have a cursor.
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Clear the [password](features.md#password-protected-pdfs) field; it does nothing in the other fields |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> <kbd>Ctrl</kbd>+<kbd>N</kbd> | In the <kbd>/</kbd> and <kbd>?</kbd> bars, recall the older or newer search; in the `:` bar they move the menu |
 
-The `edit_*` actions rebind them (`edit_history_prev` and `edit_history_next` for
+The `[keys.edit]` actions rebind them (`history_prev` and `history_next` for
 <kbd>Ctrl</kbd>+<kbd>P</kbd> and <kbd>Ctrl</kbd>+<kbd>N</kbd>).
 
 Every search run with <kbd>Enter</kbd> in the <kbd>/</kbd> or <kbd>?</kbd> bar is

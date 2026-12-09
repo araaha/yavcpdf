@@ -1,6 +1,6 @@
 //! The one-line text field of the bars: its text, a cursor, and what the editing keys do to them.
 
-/// What an editing key does. The `edit_*` actions under `[keys]` choose the keys.
+/// What an editing key does. The actions under `[keys.edit]` choose the keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
     Left,

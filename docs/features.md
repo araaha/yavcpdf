@@ -37,12 +37,12 @@ already selected (with <kbd>f</kbd> or the mouse), the mode starts on that selec
 its end; a line-wise start grows it to whole lines. Otherwise word hints appear once (one per line
 for <kbd>V</kbd>) and the picked word or line becomes the selection.
 
-<kbd>f</kbd> (`visual_hint`) puts hints on the words in view and moves the caret to the one picked, keeping the
+<kbd>f</kbd> (`hint` under `[keys.visual]`) puts hints on the words in view and moves the caret to the one picked, keeping the
 anchor: to its end if it is after the anchor, to its start if before, so the word is selected. Line-wise mode stays
 line-wise. <kbd>Esc</kbd> during the hints goes back to visual mode as it was.
 
 Only the visual keys work in the mode; any other key is ignored and the status bar says so. They
-are actions you can rebind under `[keys]`, and as with the `place_*` keys they work only in visual
+are actions you can rebind under `[keys.visual]`, and as with the `[keys.place]` keys they work only in visual
 mode, so they can share keys with normal mode. Motions take a count (<kbd>3</kbd> <kbd>w</kbd>) and
 cross page boundaries, and the view scrolls to keep the caret in sight. <kbd>y</kbd> copies the
 selection (joined as `view.copy_reflow` says) and leaves; the web search keys search it and stay in
@@ -199,8 +199,8 @@ cut the visible part of the current page into a grid of cells, each with a hint 
 of the item at the centre of that cell. Then <kbd>h</kbd> / <kbd>l</kbd> /
 <kbd>k</kbd> / <kbd>j</kbd> move the preview left, right, up and down by `hints.place_step`
 page points (4 by default), never off the page, and <kbd>[</kbd> / <kbd>]</kbd> make the
-preview smaller or larger by changing the fill size (a note is a fixed size); they are the `place_left`, `place_right`,
-`place_up` and `place_down` actions, which work only while placing, so they don't clash
+preview smaller or larger by changing the fill size (a note is a fixed size); they are the `left`, `right`,
+`up` and `down` actions under `[keys.place]`, which work only while placing, so they don't clash
 with the same keys elsewhere. <kbd>Enter</kbd> places the item as a click would
 (a note or text asks for its text, a signature for the pad if none is saved yet),
 and <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> leaves without placing.
@@ -226,14 +226,14 @@ Moving a placed annotation does not need an undo and a new placement. <kbd>e</kb
 label, or click an annotation with no tool in hand, or press <kbd>e</kbd> on a row of the
 <kbd>g</kbd> <kbd>a</kbd> list. The status bar then reads `EDIT`, and the
 annotation is outlined in the theme's accent colour. Only the edit keys work, as in visual mode; they are the
-`annotation_*` actions, which work only here:
+`[keys.annotation]` actions, which work only here:
 
-- <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> (`annotation_left`, `_down`, `_up`, `_right`) move it by `hints.place_step`
+- <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> (`left`, `down`, `up`, `right`) move it by `hints.place_step`
   page points, times a count, never off the page. A highlight, underline or strike-through sits on its text and does not move (the status bar says so).
-- <kbd>[</kbd> <kbd>]</kbd> (`annotation_smaller`, `annotation_larger`) change the size of text, a date, a mark or a signature,
+- <kbd>[</kbd> <kbd>]</kbd> (`smaller`, `larger`) change the size of text, a date, a mark or a signature,
   and the thickness of ink. A note and a highlight, underline or strike-through have no size.
-- <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> (`annotation_word_forward`, `_word_back`, `_word_end`) move an end of a highlight, underline or strike-through a word on, back
-  or to a word end, as in [visual mode](#visual-mode), and <kbd>o</kbd> (`annotation_swap_end`) switches which end moves. The
+- <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> (`word_forward`, `word_back`, `word_end`) move an end of a highlight, underline or strike-through a word on, back
+  or to a word end, as in [visual mode](#visual-mode), and <kbd>o</kbd> (`swap_end`) switches which end moves. The
   rectangles and the stored text are made again from the text now under it, so the <kbd>g</kbd> <kbd>a</kbd> list and the
   Markdown export follow. The ends stay on the page of the annotation, and the digits recolour it, so there is no count here.
 - The mouse works too: dragging the edited annotation, or one grabbed from normal mode with no tool in hand (not a highlight, underline or strike-through, whose
@@ -242,9 +242,9 @@ annotation is outlined in the theme's accent colour. Only the edit keys work, as
   everything is one undo step: <kbd>Esc</kbd> ends the session, and then <kbd>u</kbd> undoes it. A key pressed during a drag ends the drag.
 - <kbd>1</kbd> to the number of hotbar colours recolour a highlight, underline, strike-through, ink or a note. Those have no count, as the digits
   are taken: for the rest of the kinds the digits are the count of the move keys.
-- <kbd>Enter</kbd> (`annotation_text`) opens the bar with the text of a note, text or date; this ends the editing, and the new
+- <kbd>Enter</kbd> (`text`) opens the bar with the text of a note, text or date; this ends the editing, and the new
   text joins the session's undo step, so <kbd>u</kbd> takes back both at once.
-- <kbd>d</kbd> (`annotation_delete`) deletes it and leaves.
+- <kbd>d</kbd> (`delete`) deletes it and leaves.
 - The key that cancels (<kbd>Esc</kbd> by default) leaves, keeping the changes.
 
 The whole session, from picking to leaving, is one undo step: <kbd>u</kbd> puts the annotation back as it was
@@ -374,7 +374,7 @@ what is asked: "password", "owner password", "new password" or "type it again".
 Press <kbd>Enter</kbd>. A wrong one leaves the menu open with "wrong password"
 and what you typed. Every printable key types, <kbd>u</kbd> included,
 and the editing keys and pasting work as in the `:` bar. <kbd>Ctrl</kbd>+<kbd>Z</kbd>
-(`edit_undo`) clears the whole field. <kbd>Esc</kbd> closes the menu and keeps
+(`undo` under `[keys.edit]`) clears the whole field. <kbd>Esc</kbd> closes the menu and keeps
 the open document; at startup, with none to fall back to, it quits. The page,
 the hotbar and the `:` bar don't respond while the menu is open. The password is
 kept in memory only, and nothing is saved for the document until it is open.

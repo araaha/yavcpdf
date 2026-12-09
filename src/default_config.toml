@@ -2,7 +2,7 @@
 #
 # Copy only what you want to change to config.toml in the config folder (~/.config/yavcpdf/ on Linux). Your file is merged over
 # this one, and it is reloaded while the viewer runs. A binding list under [keys] replaces that
-# action's default list.
+# action's default list; the actions of a mode are in tables, as [keys.visual] with `left = [...]`.
 #
 # Colours live in the themes: `background` is what shows around and between the pages, and `page`
 # is the sheet itself. To change one, set just that key, for example:
@@ -84,8 +84,8 @@ font_size = 10.0       # label size at 100% zoom, in points; the largest before 
 scale = true           # shrink labels as you zoom out; false gives font_size * scale_factor, at least min_font_size
 min_font_size = 4.0    # the smallest label size shown, a hard floor
 scale_factor = 1.0     # multiplies the size before the min_font_size floor
-grid_size = 50.0       # the side of a cell of the grid that place_note, place_text... cut the current page into, in page points; at least 5, so that the grid stays small
-place_step = 4.0       # how far place_left, place_right, place_up and place_down move the preview, in page points
+grid_size = 50.0       # the side of a cell of the grid that the place keys cut the current page into, in page points; at least 5, so that the grid stays small
+place_step = 4.0       # how far the place keys (left, right, up and down under [keys.place]) move the preview, in page points
 
 [hotbar]
 position = "bottom"       # top, bottom, left or right
@@ -214,7 +214,6 @@ jump_back = ["<A-o>"]
 jump_forward = ["<A-i>"]
 command = [":"]
 hint_select = ["f"]
-visual = ["v"]               # move a caret over the text to select it; with a selection already, from it
 visual_line = ["V"]          # the same by whole lines
 hint_link = ["F"]
 hint_form = ["i"]            # fill in a field of the form, or press its button
@@ -222,10 +221,7 @@ yank = ["y"]
 portal = ["p"]
 smart_jump = ["gd", "<C-]>"]
 smart_references = ["gr"]    # every place that refers to a caption, heading, equation, bibliography entry or reference on the page
-overview = ["go", "<A-c>"]
 goto_overview = ["<cr>"]
-overview_next = ["<C-A-pagedown>"]
-overview_prev = ["<C-A-pageup>"]
 goto_portal = ["gp"]
 delete_portal = ["dp"]
 edit_portal = ["ep"]
@@ -236,25 +232,9 @@ show_annotations = ["ga"]     # your highlights, notes and other annotations
 add_bookmark = ["M"]          # opens the command line to name one
 toggle_statusbar = ["<C-s>"]
 toggle_hotbar = ["tt"]
-tool_highlight = ["th"]
-tool_underline = ["tu"]
-tool_strike = ["ts"]
 highlight_selection = ["gh"]  # mark the selection (from `f`, say) at once in the hotbar colour
 underline_selection = ["gu"]
 strike_selection = ["gs"]
-tool_draw = ["td"]
-tool_erase = ["te"]
-tool_note = ["tn"]
-tool_fill = ["tf"]
-fill_text = ["tT"]
-fill_date = ["tD"]
-fill_check = ["tC"]
-fill_cross = ["tX"]
-fill_dot = ["tO"]
-fill_line = ["tL"]
-fill_sign = ["tS"]
-tool_width_down = ["["]
-tool_width_up = ["]"]
 delete_annotation = ["da"]
 edit_annotation = ["ea"]       # hints over the annotations here; the one picked is edited: moved, resized, recoloured, its text changed
 undo = ["u"]
@@ -270,63 +250,98 @@ quit = ["q", "ZQ", "ZZ", "<C-w>"]
 open = ["<C-t>"]         # the desktop's file chooser
 protect = ["Pp"]          # a copy with a password
 unprotect = ["Pu"]        # a copy without one
+
+[keys.tool]
+highlight = ["th"]
+underline = ["tu"]
+strike = ["ts"]
+draw = ["td"]
+erase = ["te"]
+note = ["tn"]
+fill = ["tf"]
+width_down = ["["]
+width_up = ["]"]
+
+[keys.fill]
+text = ["tT"]
+date = ["tD"]
+check = ["tC"]
+cross = ["tX"]
+dot = ["tO"]
+line = ["tL"]
+sign = ["tS"]
+
+# `left`, `right`, `up` and `down` work only while an item is being placed.
+[keys.place]
+note = ["an"]
+text = ["at"]
+date = ["ad"]
+check = ["ac"]
+cross = ["ax"]
+dot = ["ao"]
+line = ["al"]
+sign = ["as"]
+left = ["h"]
+right = ["l"]
+up = ["k"]
+down = ["j"]
+
+# Visual mode: `enter` starts it (with a selection already, from it); the rest work only there, moving the caret or acting on what it selects.
+[keys.visual]
+enter = ["v"]               # move a caret over the text to select it; with a selection already, from it
+left = ["h", "<left>"]
+right = ["l", "<right>"]
+down = ["j", "<down>"]
+up = ["k", "<up>"]
+word = ["w"]
+back = ["b"]
+end = ["e"]
+line_start = ["0", "^"]
+line_end = ["$"]
+swap = ["o"]          # the caret to the other end of the selection
+highlight = ["H"]
+underline = ["U"]
+strike = ["S"]
+hint = ["f"]          # hints on the words in view: the caret goes to the one picked
+
+# These work only while an annotation is edited (edit_annotation). Digits recolour it from the hotbar,
+# or count the move keys when it has no colour; the key that cancels leaves, keeping the changes.
+[keys.annotation]
+left = ["h"]
+right = ["l"]
+up = ["k"]
+down = ["j"]
+smaller = ["["]   # smaller text, mark or signature; a thinner line
+larger = ["]"]
+text = ["<cr>"]   # change the text of a note, text or date
+delete = ["d"]
+word_forward = ["w"]  # a highlight: its moving end a word on, back, to a word end, as in visual mode
+word_back = ["b"]
+word_end = ["e"]
+swap_end = ["o"]      # the other end of the highlight moves
+
 # Editing in the bars, the contents filter and the password field, and nowhere else: `<left>` still scrolls in the
 # document. A key that types a character can't be used here.
-# place_left, place_right, place_up and place_down likewise work only while an item is being placed.
-place_note = ["an"]
-place_text = ["at"]
-place_date = ["ad"]
-place_check = ["ac"]
-place_cross = ["ax"]
-place_dot = ["ao"]
-place_line = ["al"]
-place_sign = ["as"]
-place_left = ["h"]
-place_right = ["l"]
-place_up = ["k"]
-place_down = ["j"]
-# visual_* likewise work only in visual mode, where they move the caret or act on what it selects.
-visual_left = ["h", "<left>"]
-visual_right = ["l", "<right>"]
-visual_down = ["j", "<down>"]
-visual_up = ["k", "<up>"]
-visual_word = ["w"]
-visual_back = ["b"]
-visual_end = ["e"]
-visual_line_start = ["0", "^"]
-visual_line_end = ["$"]
-visual_swap = ["o"]          # the caret to the other end of the selection
-visual_highlight = ["H"]
-visual_underline = ["U"]
-visual_strike = ["S"]
-visual_hint = ["f"]          # hints on the words in view: the caret goes to the one picked
-# annotation_* likewise work only while an annotation is edited (edit_annotation). Digits recolour it from the hotbar,
-# or count the move keys when it has no colour; the key that cancels leaves, keeping the changes.
-annotation_left = ["h"]
-annotation_right = ["l"]
-annotation_up = ["k"]
-annotation_down = ["j"]
-annotation_smaller = ["["]   # smaller text, mark or signature; a thinner line
-annotation_larger = ["]"]
-annotation_text = ["<cr>"]   # change the text of a note, text or date
-annotation_delete = ["d"]
-annotation_word_forward = ["w"]  # a highlight: its moving end a word on, back, to a word end, as in visual mode
-annotation_word_back = ["b"]
-annotation_word_end = ["e"]
-annotation_swap_end = ["o"]      # the other end of the highlight moves
-edit_left = ["<left>"]
-edit_right = ["<right>"]
-edit_word_left = ["<C-left>", "<A-b>"]
-edit_word_right = ["<C-right>", "<A-f>"]
-edit_start = ["<home>", "<C-a>"]
-edit_end = ["<end>", "<C-e>"]
-edit_backspace = ["<bs>", "<S-bs>"]
-edit_delete = ["<del>"]
-edit_erase_word = ["<C-bs>", "<A-bs>"]
-edit_delete_word = ["<C-del>", "<A-d>"]
-edit_erase_blank = ["<C-w>"]          # back to the last space: all of a path at once
-edit_erase_to_start = ["<C-u>"]
-edit_erase_to_end = ["<C-k>"]
-edit_undo = ["<C-z>"]                 # clears the password field; does nothing in the other fields
-edit_history_prev = ["<C-p>"]         # older search, in the / and ? bars only
-edit_history_next = ["<C-n>"]         # newer search, in the / and ? bars only
+[keys.edit]
+left = ["<left>"]
+right = ["<right>"]
+word_left = ["<C-left>", "<A-b>"]
+word_right = ["<C-right>", "<A-f>"]
+start = ["<home>", "<C-a>"]
+end = ["<end>", "<C-e>"]
+backspace = ["<bs>", "<S-bs>"]
+delete = ["<del>"]
+erase_word = ["<C-bs>", "<A-bs>"]
+delete_word = ["<C-del>", "<A-d>"]
+erase_blank = ["<C-w>"]          # back to the last space: all of a path at once
+erase_to_start = ["<C-u>"]
+erase_to_end = ["<C-k>"]
+undo = ["<C-z>"]                 # clears the password field; does nothing in the other fields
+history_prev = ["<C-p>"]         # older search, in the / and ? bars only
+history_next = ["<C-n>"]         # newer search, in the / and ? bars only
+
+# `open` shows the overview of the pages; `next` and `prev` work in it.
+[keys.overview]
+open = ["go", "<A-c>"]
+next = ["<C-A-pagedown>"]
+prev = ["<C-A-pageup>"]

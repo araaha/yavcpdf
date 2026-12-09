@@ -9,7 +9,7 @@ use serde::Deserialize;
 /// How long a sequence that is both complete and the start of a longer one waits for more keys.
 const AMBIGUOUS_WAIT: Duration = Duration::from_millis(800);
 
-/// Everything a key can be bound to. The snake_case names are the `[keys]` table's keys.
+/// Everything a key can be bound to. The snake_case names are the internal and `:` command names; `config::key_name` gives the spelling under `[keys]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
@@ -312,7 +312,7 @@ impl Action {
         Self::AnnotationSwapEnd,
     ];
 
-    /// The name under `[keys]`, which is also what `:name` runs. The match has no catch-all, so a
+    /// The internal name, which is also what `:name` runs; `config::key_name` gives the spelling under `[keys]`. The match has no catch-all, so a
     /// new action does not compile until it is named here.
     pub fn name(self) -> &'static str {
         match self {
@@ -471,7 +471,7 @@ impl Action {
     }
 
     /// Whether the command menu lists this, and `:name` runs it: not `command` and `cancel`, which
-    /// only make sense from a key, and not the `edit_*` actions, which work in a text field alone.
+    /// only make sense from a key, and not the edit actions (`edit_*` internally), which work in a text field alone.
     pub fn is_listed(self) -> bool {
         !matches!(self, Self::Command | Self::Cancel) && !self.scoped()
     }
@@ -525,7 +525,7 @@ impl Action {
         )
     }
 
-    /// What this does to a text field, if it is one of the `edit_*` actions. Those work in a text
+    /// What this does to a text field, if it is an edit action (`edit_*` internally). Those work in a text
     /// field and nowhere else, so they can share keys with what the same keys do in normal mode.
     fn edit(self) -> Option<Edit> {
         Some(match self {
@@ -1049,14 +1049,18 @@ mod tests {
     fn an_old_copied_keys_table_still_gets_the_bookmark_keys_and_pending_feed_resolves_them() {
         use crate::config::Config;
         let defaults = Config::load_str("").unwrap();
-        let mut old = String::from("[keys]\n");
+        let (mut flat, mut tables) = (String::from("[keys]\n"), std::collections::BTreeMap::<String, String>::new());
         for (action, keys) in &defaults.keys {
             if matches!(action, Action::ShowBookmarks | Action::AddBookmark) {
                 continue;
             }
             let list: Vec<String> = keys.iter().map(|k| format!("{k:?}")).collect();
-            old.push_str(&format!("{} = [{}]\n", action.name(), list.join(", ")));
+            match crate::config::key_name(action.name()).split_once('.') {
+                Some((table, sub)) => tables.entry(table.to_owned()).or_default().push_str(&format!("{sub} = [{}]\n", list.join(", "))),
+                None => flat.push_str(&format!("{} = [{}]\n", action.name(), list.join(", "))),
+            }
         }
+        let old = tables.iter().fold(flat, |all, (table, body)| format!("{all}[keys.{table}]\n{body}"));
         assert!(!old.contains("bookmark"));
         let config = Config::load_str(&old).unwrap();
         assert_eq!(config.keys[&Action::ShowBookmarks], ["gb"]);
@@ -1266,12 +1270,12 @@ mod tests {
         let config = crate::config::Config::load_str("").unwrap();
         assert_eq!(config.keys.get(&Action::EditUndo), Some(&vec!["<C-z>".to_owned()]));
         assert!(config.keys.iter().filter(|(a, _)| **a != Action::EditUndo).all(|(_, keys)| !keys.iter().any(|k| k == "<C-z>")));
-        let config = crate::config::Config::load_str("[keys]\nedit_undo = [\"<C-y>\"]").unwrap();
+        let config = crate::config::Config::load_str("[keys.edit]\nundo = [\"<C-y>\"]").unwrap();
         let (map, errors) = Keymap::new(&config.keys, &Default::default());
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(map.edit(&ctrl_z), None);
         assert_eq!(map.edit(&stroke("<C-y>")), Some(Edit::Undo));
-        let config = crate::config::Config::load_str("[keys]\nedit_undo = []").unwrap();
+        let config = crate::config::Config::load_str("[keys.edit]\nundo = []").unwrap();
         let (map, errors) = Keymap::new(&config.keys, &Default::default());
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(map.edit(&ctrl_z), None);

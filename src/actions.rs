@@ -1941,7 +1941,7 @@ impl App {
                 let bookmarks = if count == 0 { String::new() } else { format!("; {count} bookmark{}", if count == 1 { "" } else { "s" }) };
                 self.say(if marks.is_empty() { format!("no marks{bookmarks}") } else { format!("marks: {marks}{bookmarks}") });
             }
-            // An action by its name, as under `[keys]`. The commands above come first.
+            // An action by its `:` command name (see `config::key_name` for the config spelling). The commands above come first.
             other => match Action::from_name(other).filter(|a| a.is_listed()) {
                 Some(action) => self.command_action(ctx, action, argument),
                 None => self.say(format!("unknown command: {other}")),

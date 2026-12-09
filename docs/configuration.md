@@ -71,7 +71,24 @@ or `<esc>`.
 > [!IMPORTANT]
 > A list under `[keys]` **replaces** all of that action's default keys.
 
-Esc and <kbd>Ctrl</kbd>+<kbd>C</kbd> are the `cancel` action. The `edit_*`
+The actions of a mode are in a table of their own: `left = [...]` under `[keys.visual]` is the
+caret's move left in visual mode. The tables are `[keys.visual]`, `[keys.annotation]`, `[keys.edit]`,
+`[keys.place]`, `[keys.fill]`, `[keys.tool]` and `[keys.overview]`; in `[keys.visual]`, `enter` starts visual mode
+and in `[keys.overview]`, `open` shows the overview. `visual_line`, `edit_annotation`, `edit_portal` and
+`goto_overview` stay beside the other actions under `[keys]`.
+The `:` name of an action in a table is `table_name`, so `[keys.tool] highlight` is `:tool_highlight`, except that
+`[keys.visual] enter` is `:visual` and `[keys.overview] open` is `:overview`.
+
+```toml
+[keys]
+quit = ["q"]
+
+[keys.visual]
+left = ["h", "<left>"]
+enter = ["v"]
+```
+
+Esc and <kbd>Ctrl</kbd>+<kbd>C</kbd> are the `cancel` action. The `[keys.edit]`
 actions (see [Editing text](keys.md#editing-text)) apply in the bars, the contents and
 choice filters and the password field only, and a key that types a character can't be used for them.
 
@@ -82,18 +99,18 @@ a sequence, so it can always be closed; then `yank` and the keys that begin it; 
 With `yank = ["j"]`, <kbd>j</kbd> copies and the arrows still move; with `yank = ["gy"]`, <kbd>g</kbd>
 waits for the <kbd>y</kbd> and no longer goes to the first row.
 
-`hint_select` (select by hint) is on <kbd>f</kbd> by default; <kbd>v</kbd> is `visual` and
-<kbd>V</kbd> is `visual_line`. The `visual_*` actions (`visual_left`, `visual_right`, `visual_down`,
-`visual_up`, `visual_word`, `visual_back`, `visual_end`, `visual_line_start`, `visual_line_end`,
-`visual_swap`, `visual_highlight`, `visual_underline`, `visual_strike`) work only in [visual mode](features.md#visual-mode), like the
-`place_*` actions while placing, so they can share keys with normal mode.
-The `annotation_*` actions (`annotation_left`, `annotation_right`, `annotation_up`, `annotation_down`,
-`annotation_smaller`, `annotation_larger`, `annotation_text`, `annotation_delete`, `annotation_word_forward`,
-`annotation_word_back`, `annotation_word_end`, `annotation_swap_end`) work only while
+`hint_select` (select by hint) is on <kbd>f</kbd> by default; <kbd>v</kbd> is `enter` under `[keys.visual]` and
+<kbd>V</kbd> is `visual_line`. The `[keys.visual]` actions (`left`, `right`, `down`,
+`up`, `word`, `back`, `end`, `line_start`, `line_end`,
+`swap`, `highlight`, `underline`, `strike`, `hint`) work only in [visual mode](features.md#visual-mode), like the
+`[keys.place]` actions while placing, so they can share keys with normal mode.
+The `[keys.annotation]` actions (`left`, `right`, `up`, `down`,
+`smaller`, `larger`, `text`, `delete`, `word_forward`,
+`word_back`, `word_end`, `swap_end`) work only while
 [editing an annotation](features.md#editing-annotations), likewise. Keys are matched one at a time there, so
 only single-stroke bindings work; digits recolour what has a colour and otherwise count the move keys.
 In visual mode keys are matched one at a time, so a multi-key binding (such as `yy` for `yank`, or for a
-`visual_*` action) has no effect there, and a web search whose keys start with a visual-mode key can't be used in it.
+`[keys.visual]` action) has no effect there, and a web search whose keys start with a visual-mode key can't be used in it.
 
 ## Themes
 

@@ -277,9 +277,9 @@ pub struct HintConfig {
     pub min_font_size: f32,
     /// Multiplier for the label size, applied before the `min_font_size` floor.
     pub scale_factor: f32,
-    /// The side of a cell of the grid that `place_*` cuts the page into, in page points.
+    /// The side of a cell of the grid that the `[keys.place]` actions cut the page into, in page points.
     pub grid_size: f32,
-    /// How far a press of `place_left`, `place_right`, `place_up` or `place_down` moves the preview, in page points.
+    /// How far a press of a key under `[keys.place]` moves the preview, in page points.
     pub place_step: f32,
 }
 
@@ -374,10 +374,74 @@ pub struct Config {
     pub portal: PortalConfig,
     pub presentation: PresentationConfig,
     pub themes: BTreeMap<String, Theme>,
+    #[serde(deserialize_with = "deserialize_keys")]
     pub keys: BTreeMap<Action, Vec<String>>,
     /// Optional, so a config written before web searches still loads.
     #[serde(default)]
     pub web_search: BTreeMap<String, WebSite>,
+}
+
+/// The prefixes of the actions bound in a table of their own, `[keys.visual]` for `visual_left`.
+const KEY_TABLES: [&str; 7] = ["visual", "annotation", "edit", "place", "fill", "tool", "overview"];
+/// Actions that start with one of those prefixes and stay flat, as `visual_line = [...]`.
+const FLAT_PREFIXED: [&str; 4] = ["visual_line", "edit_annotation", "edit_portal", "goto_overview"];
+
+/// The action a `[keys.table]` entry binds: `visual.enter` is `visual`, `overview.open` is `overview`, else `table_sub`.
+fn nested_action(table: &str, sub: &str) -> Option<Action> {
+    let name = match (table, sub) {
+        ("visual", "enter") => "visual".to_owned(),
+        ("overview", "open") => "overview".to_owned(),
+        _ => format!("{table}_{sub}"),
+    };
+    Action::from_name(&name).filter(|_| !FLAT_PREFIXED.contains(&name.as_str()))
+}
+
+/// Whether `name` is bound beside the other actions under `[keys]`, not in a table of a mode.
+fn is_flat(name: &str) -> bool {
+    FLAT_PREFIXED.contains(&name) || !KEY_TABLES.iter().any(|t| name == *t || name.starts_with(&format!("{t}_")))
+}
+
+/// How an action is written in the config: `quit`, or `visual.left` for the table of a mode.
+pub(crate) fn key_name(name: &str) -> String {
+    match name {
+        "visual" => "visual.enter".to_owned(),
+        "overview" => "overview.open".to_owned(),
+        _ if is_flat(name) => name.to_owned(),
+        _ => KEY_TABLES.iter().find_map(|t| name.strip_prefix(&format!("{t}_")).map(|sub| format!("{t}.{sub}"))).unwrap_or_else(|| name.to_owned()),
+    }
+}
+
+/// The error for a name that is no flat action, in serde's form so that `short_problem` shortens it.
+fn unknown_action(name: &str) -> String {
+    let names: Vec<String> = Action::ALL.iter().map(|a| format!("`{}`", key_name(a.name()))).collect();
+    format!("unknown variant `{name}`, expected one of {}", names.join(", "))
+}
+
+fn key_list<E: serde::de::Error>(name: &str, value: toml::Value) -> Result<Vec<String>, E> {
+    value.try_into().map_err(|e: toml::de::Error| E::custom(format!("{name}: {}", e.message())))
+}
+
+/// Reads `[keys]`: flat actions, and the `[keys.visual]`-style tables for the actions of a mode.
+fn deserialize_keys<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<Action, Vec<String>>, D::Error> {
+    use serde::de::Error;
+    let raw = BTreeMap::<String, toml::Value>::deserialize(deserializer)?;
+    let mut keys = BTreeMap::new();
+    for (name, value) in raw {
+        let value = match value {
+            toml::Value::Table(table) if KEY_TABLES.contains(&name.as_str()) => {
+                for (sub, value) in table {
+                    let action = nested_action(&name, &sub).ok_or_else(|| D::Error::custom(unknown_action(&format!("{name}.{sub}"))))?;
+                    keys.insert(action, key_list(&format!("keys.{name}.{sub}"), value)?);
+                }
+                continue;
+            }
+            value => value,
+        };
+        let flat = Action::from_name(&name).filter(|_| is_flat(&name));
+        let action = flat.ok_or_else(|| D::Error::custom(unknown_action(&name)))?;
+        keys.insert(action, key_list(&name, value)?);
+    }
+    Ok(keys)
 }
 
 /// Merges `over` into `base`: tables key by key, anything else replaced whole.
@@ -622,6 +686,64 @@ mod tests {
         assert_eq!(theme.page_text.rgb(), [0xeb, 0xdb, 0xb2]);
         assert_eq!(config.keys[&Action::Quit], ["Q"]);
         assert_eq!(config.keys[&Action::ScrollDown], ["j", "<down>"]);
+    }
+
+    #[test]
+    fn a_nested_binding_overrides_its_default_and_the_other_defaults_stay() {
+        let config = Config::load_str("[keys.visual]\nleft = [\"a\"]\n[keys.edit]\nhistory_prev = [\"<C-j>\"]").unwrap();
+        assert_eq!(config.keys[&Action::VisualLeft], ["a"]);
+        assert_eq!(config.keys[&Action::EditHistoryPrev], ["<C-j>"]);
+        assert_eq!(config.keys[&Action::VisualRight], ["l", "<right>"]);
+        assert_eq!(config.keys[&Action::EditHistoryNext], ["<C-n>"]);
+        assert_eq!(config.keys[&Action::VisualLine], ["V"]);
+    }
+
+    #[test]
+    fn enter_and_open_rebind_the_visual_and_overview_actions() {
+        let config = Config::load_str("[keys.visual]\nenter = [\"x\"]\n[keys.overview]\nopen = [\"X\"]").unwrap();
+        assert_eq!(config.keys[&Action::Visual], ["x"]);
+        assert_eq!(config.keys[&Action::Overview], ["X"]);
+        assert_eq!(config.keys[&Action::VisualLeft], ["h", "<left>"]);
+        assert_eq!(Config::load_str("").unwrap().keys[&Action::Visual], ["v"]);
+    }
+
+    #[test]
+    fn an_old_flat_name_or_an_unknown_nested_one_is_rejected_with_a_short_message() {
+        for (text, shown) in [
+            ("[keys]\nvisual_left = [\"a\"]", "unknown action \"visual_left\""),
+            ("[keys]\nvisual = [\"a\"]", "unknown action \"visual\""),
+            ("[keys]\noverview = [\"a\"]", "unknown action \"overview\""),
+            ("[keys]\nedit_undo = [\"a\"]", "unknown action \"edit_undo\""),
+            ("[keys.visual]\nnope = [\"a\"]", "unknown action \"visual.nope\""),
+            ("[keys.visual]\nline = [\"a\"]", "unknown action \"visual.line\""),
+        ] {
+            let full = format!("config: {}", Config::load_str(text).unwrap_err().trim());
+            let short = short_problem(&full);
+            assert_eq!(short, format!("config: {shown} \u{2014} :messages"), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_nested_action_lists_the_config_spellings_in_the_full_text() {
+        let full = Config::load_str("[keys.visual]\nnope = [\"a\"]").unwrap_err();
+        assert!(full.contains("`visual.left`") && full.contains("`visual.enter`") && full.contains("`quit`"), "{full}");
+    }
+
+    #[test]
+    fn a_wrong_type_under_a_key_table_names_the_full_path() {
+        let full = Config::load_str("[keys.visual]\nleft = 5").unwrap_err();
+        assert!(full.contains("keys.visual.left"), "{full}");
+    }
+
+    #[test]
+    fn every_action_loads_by_its_config_spelling() {
+        for a in Action::ALL {
+            let spelling = key_name(a.name());
+            let (head, tail) = spelling.split_once('.').map_or((String::new(), spelling.clone()), |(t, s)| (format!("[keys.{t}]\n"), s.to_owned()));
+            let text = if head.is_empty() { format!("[keys]\n{tail} = []") } else { format!("{head}{tail} = []") };
+            let config = Config::load_str(&text).unwrap_or_else(|e| panic!("{spelling}: {e}"));
+            assert!(config.keys[&a].is_empty(), "{spelling}");
+        }
     }
 
     #[test]
