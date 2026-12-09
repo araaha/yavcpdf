@@ -55,7 +55,7 @@ choose a colour instead, so counts such as `42G` don't work then.
 | <kbd>d</kbd> <kbd>a</kbd> | Delete an annotation by hint |
 | <kbd>e</kbd> <kbd>a</kbd> | Edit an annotation: pick it by hint (or click it with no tool in hand, or press <kbd>e</kbd> in the <kbd>g</kbd> <kbd>a</kbd> list). Then <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> move it (counts work, except where digits recolour), <kbd>[</kbd> <kbd>]</kbd> make it smaller or larger (thinner or thicker for ink), <kbd>1</kbd>... recolour a highlight, underline, strike-through, ink or note, <kbd>Enter</kbd> ends the session and changes the text of a note, text or date (still one undo step), <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> extend or shrink a highlight, underline or strike-through by words and <kbd>o</kbd> switches its moving end (no counts: digits recolour), the mouse drags it or resizes it by a corner, <kbd>d</kbd> deletes it, <kbd>Esc</kbd> leaves and keeps the changes. The `annotation_*` actions work only in this mode |
 | <kbd>u</kbd> / <kbd>Ctrl</kbd>+<kbd>R</kbd> | Undo / redo; the last 100 steps of each are kept per document between sessions (`undo_history`) |
-| <kbd>T</kbd> | Next theme |
+| <kbd>T</kbd> / <kbd>S</kbd> | Next theme / swap between the two themes of `theme_pair` (`toggle_theme`, `swap_theme`) |
 | <kbd>g</kbd> <kbd>l</kbd> / <kbd>g</kbd> <kbd>i</kbd> / <kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Alt</kbd>+<kbd>F</kbd> | Tint on links / form fields / status line / fullscreen |
 | <kbd>></kbd> / <kbd><</kbd> | Turn the pages a quarter turn clockwise / counter-clockwise (a count turns more); [kept for the document](configuration.md#what-is-stored-where) |
 | <kbd>D</kbd> / <kbd>g</kbd> <kbd>D</kbd> | Show pages side by side in pairs / with the first page alone on the right, as in a printed book; [kept for the document](configuration.md#what-is-stored-where). Page keys, `:N` and the fits then work by the row |
@@ -80,6 +80,7 @@ Some actions have more default keys than shown, such as the arrow keys,
 | `:e FILE`, `:edit FILE`, `:open [FILE]` | Open a file; `:open` with none shows the file chooser |
 | `:noh`, `:nohlsearch` | Clear the search highlight |
 | `:theme NAME` | Switch theme; with an unknown name it lists them |
+| `:swap-theme` | Switch between the two themes of `theme_pair`: to the second if the first is in use, else to the first |
 | `:zoom PERCENT` | Set the zoom |
 | `:reload` | Reload the document (not one read from standard input) |
 | `:rotate [90\|180\|270\|0\|cw\|ccw]` | Turn all the pages clockwise to that angle, or a quarter turn; with no argument, clockwise. Rotation is a setting of the view, kept per document: the PDF's own `/Rotate` is never changed, not even by `:export` |

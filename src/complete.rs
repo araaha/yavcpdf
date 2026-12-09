@@ -56,6 +56,7 @@ pub const COMMANDS: &[Command] = &[
     plain("noh"),
     plain("nohlsearch"),
     takes("theme", Of::Theme, "{name}", true),
+    plain("swap-theme"),
     takes("zoom", Of::Number, "{percent}", true),
     takes("p", Of::Name, "[label]", false),
     takes("page", Of::Name, "[label]", false),

@@ -1468,6 +1468,7 @@ impl App {
             Action::ToggleStatusbar => self.statusbar_visible = !self.statusbar_visible,
             Action::ToggleHotbar => self.hotbar.toggle(self.tool.is_some()),
             Action::ToggleTheme => self.next_theme(),
+            Action::SwapTheme => self.swap_theme(),
             Action::ToggleLinks => self.links_shown = !self.links_shown,
             Action::ToggleFields => self.fields_shown = !self.fields_shown,
             Action::ToggleFullscreen => {
@@ -1494,6 +1495,16 @@ impl App {
         self.config.theme = name.to_owned();
         self.doc.apply_theme(&self.render_theme());
         self.reset_rendering();
+    }
+
+    fn swap_theme(&mut self) {
+        match self.config.swap_target().map(str::to_owned) {
+            Ok(name) => {
+                self.set_theme(&name);
+                self.say(format!("theme {name}"));
+            }
+            Err(e) => self.error(e),
+        }
     }
 
     fn next_theme(&mut self) {
@@ -1882,6 +1893,7 @@ impl App {
             "e" | "edit" | "open" => self.command_open(ctx, argument),
             "noh" | "nohlsearch" => self.search = None,
             "theme" => self.command_theme(argument),
+            "swap-theme" => self.swap_theme(),
             "zoom" => self.command_zoom(argument),
             "p" | "page" => self.command_page(argument),
             "reload" => self.run(ctx, Action::Reload, None),

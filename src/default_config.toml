@@ -11,6 +11,7 @@
 #   background = "#000000"
 
 theme = "dark"            # a name under [themes]; `toggle_theme` cycles through them
+theme_pair = ["dark", "light"]  # the two themes `swap_theme` switches between
 font = "MesloLGS NF"      # any fontconfig name; "" keeps the built-in interface font
 font_size = 20.0
 undo_history = 100        # undo and redo steps each kept per document between sessions; 0 keeps none
@@ -259,6 +260,7 @@ edit_annotation = ["ea"]       # hints over the annotations here; the one picked
 undo = ["u"]
 redo = ["<C-r>"]
 toggle_theme = ["T"]
+swap_theme = ["S"]
 toggle_links = ["gl"]
 toggle_fields = ["gi"]
 toggle_fullscreen = ["<A-f>"]

@@ -360,6 +360,8 @@ pub struct OverviewConfig {
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub theme: String,
+    /// The two themes that `swap_theme` switches between.
+    pub theme_pair: [String; 2],
     pub font: String,
     pub font_size: f32,
     /// How many steps each of the undo and redo stacks keeps between sessions.
@@ -479,6 +481,13 @@ impl Config {
         // `the_defaults_load` proves this: the text is compiled in.
         #[allow(clippy::expect_used)]
         Self::load_str("").expect("the built-in config is valid")
+    }
+
+    /// The theme `swap_theme` goes to: the second of the pair from the first, else the first. Fails if that theme does not exist.
+    pub fn swap_target(&self) -> Result<&str, String> {
+        let [first, second] = &self.theme_pair;
+        let target = if self.theme == *first { second } else { first };
+        if self.themes.contains_key(target) { Ok(target) } else { Err(format!("theme \"{target}\" is not under [themes]")) }
     }
 
     pub fn active_theme(&self) -> &Theme {
@@ -613,6 +622,21 @@ mod tests {
         assert_eq!(theme.page_text.rgb(), [0xeb, 0xdb, 0xb2]);
         assert_eq!(config.keys[&Action::Quit], ["Q"]);
         assert_eq!(config.keys[&Action::ScrollDown], ["j", "<down>"]);
+    }
+
+    #[test]
+    fn swapping_themes_goes_back_and_a_missing_one_is_an_error() {
+        let mut config = Config::load_str("").unwrap();
+        let start = config.theme.clone();
+        let there = config.swap_target().unwrap().to_owned();
+        assert_ne!(there, start);
+        config.theme = there;
+        assert_eq!(config.swap_target().unwrap(), start);
+        config.theme = "nord".into();
+        assert_eq!(config.swap_target().unwrap(), config.theme_pair[0]);
+        config.theme_pair[1] = "missing".into();
+        config.theme = config.theme_pair[0].clone();
+        assert!(config.swap_target().is_err());
     }
 
     #[test]

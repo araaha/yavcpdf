@@ -89,6 +89,7 @@ pub enum Action {
     Undo,
     Redo,
     ToggleTheme,
+    SwapTheme,
     ToggleLinks,
     ToggleFields,
     SmartJump,
@@ -162,7 +163,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 145] = [
+    pub const ALL: [Self; 146] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -239,6 +240,7 @@ impl Action {
         Self::Undo,
         Self::Redo,
         Self::ToggleTheme,
+        Self::SwapTheme,
         Self::ToggleLinks,
         Self::ToggleFields,
         Self::SmartJump,
@@ -390,6 +392,7 @@ impl Action {
             Self::Undo => "undo",
             Self::Redo => "redo",
             Self::ToggleTheme => "toggle_theme",
+            Self::SwapTheme => "swap_theme",
             Self::ToggleLinks => "toggle_links",
             Self::ToggleFields => "toggle_fields",
             Self::SmartJump => "smart_jump",
