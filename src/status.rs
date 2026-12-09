@@ -18,6 +18,8 @@ pub enum Role {
 }
 
 impl Role {
+    /// Every role, for the test that each theme defines them all.
+    #[cfg(test)]
     const ALL: [Self; 9] =
         [Self::ModeNormal, Self::ModeVisual, Self::ModeHint, Self::ModePlace, Self::ModeEdit, Self::ModeTool, Self::Info, Self::Warn, Self::Error];
 
@@ -35,17 +37,13 @@ impl Role {
             Self::Error => "error",
         }
     }
-
-    fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|role| role.name() == name)
-    }
 }
 
-/// A block of the status bar, ready to draw: its text and the role that colours it (`None`: neutral).
+/// A block of the status bar, ready to draw: its text and the name of the theme role that colours it (`None`: neutral).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     pub text: String,
-    pub role: Option<Role>,
+    pub role: Option<String>,
     pub priority: i32,
 }
 
@@ -74,12 +72,16 @@ pub fn expand(template: &str, field: impl Fn(&str) -> Value) -> Option<Value> {
     (fields == 0 || filled > 0).then_some((out, role))
 }
 
-/// The blocks of `segments` that have something to show. A `style` that names a role fixes the role; `auto`, or a name
-/// that is no role, takes the one the fields asked for.
+/// The blocks of `segments` that have something to show. `auto` takes the role the fields asked for; any other
+/// `style` names the role, a built-in one or one of the user's own, which the theme may or may not define.
 pub fn blocks(segments: &[StatusSegment], field: impl Fn(&str) -> Value) -> Vec<Block> {
     let make = |segment: &StatusSegment| {
         let (text, asked) = expand(&segment.text, &field)?;
-        Some(Block { text, role: Role::from_name(&segment.style).or(asked), priority: segment.priority })
+        let role = match segment.style.as_str() {
+            "auto" => asked.map(|role| role.name().to_owned()),
+            style => Some(style.to_owned()),
+        };
+        Some(Block { text, role, priority: segment.priority })
     };
     segments.iter().filter_map(make).collect()
 }
@@ -185,22 +187,15 @@ mod tests {
     #[test]
     fn auto_takes_the_role_of_the_first_field_that_has_one() {
         let got = blocks(&[segment("{page} {search} {mode}", "auto", 0), segment("{page}", "auto", 0)], field);
-        assert_eq!(got[0].role, Some(Role::Warn));
+        assert_eq!(got[0].role.as_deref(), Some(Role::Warn.name()));
         assert_eq!(got[1].role, None);
     }
 
     #[test]
-    fn a_named_role_wins_and_an_unknown_one_falls_back_to_auto() {
-        let got = blocks(&[segment("{mode}", "error", 0), segment("{mode}", "nonsense", 0)], field);
-        assert_eq!(got[0].role, Some(Role::Error));
-        assert_eq!(got[1].role, Some(Role::ModeHint));
-    }
-
-    #[test]
-    fn every_role_name_round_trips() {
-        for role in Role::ALL {
-            assert_eq!(Role::from_name(role.name()), Some(role));
-        }
+    fn a_named_style_wins_over_the_fields_whether_built_in_or_the_users_own() {
+        let got = blocks(&[segment("{mode}", "error", 0), segment("{mode}", "file", 0)], field);
+        assert_eq!(got[0].role.as_deref(), Some("error"));
+        assert_eq!(got[1].role.as_deref(), Some("file"));
     }
 
     #[test]

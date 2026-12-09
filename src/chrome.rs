@@ -314,7 +314,7 @@ impl App {
     /// A flat block of the status bar: a background of its role and its text on it.
     fn draw_block(&self, painter: &Painter, bar: Rect, block: &Block, x: f32, width: f32) {
         let theme = self.config.active_theme();
-        let colors = block.role.map_or_else(|| theme.neutral(), |role| theme.role(role.name()));
+        let colors = block.role.as_deref().map_or_else(|| theme.neutral(), |role| theme.role(role));
         let rect = Rect::from_min_max(pos2(x, bar.top()), pos2(x + width, bar.bottom()));
         painter.rect_filled(rect, 0.0, colors.background.egui());
         text_line(painter, &self.config, pos2(x + PADDING, rect.center().y), Align2::LEFT_CENTER, &block.text, colors.text.egui());

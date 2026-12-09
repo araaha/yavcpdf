@@ -126,7 +126,8 @@ per block, drawn in the order given from the left edge and from the right edge. 
   `{pending}` `{search}` `{selection}` `{message}`. A block whose fields are all empty is dropped.
 - `style` (default `"auto"`): a role of the theme, which gives the block its colours. `"auto"` takes the role of the first
   field with one: `{mode}` has the `mode_*` role of the current mode, `{search}` is `warn` when nothing matched and
-  `{message}` is `info`, `warn` or `error` by the severity of the message. A block with no such field is neutral, as is one whose `style` names no role.
+  `{message}` is `info`, `warn` or `error` by the severity of the message. A block with no such field is neutral. `style` may also be a name of your own, such as `"file"`, given colours in the
+  theme as `roles.file = { background = "...", text = "..." }`; a theme that does not define it draws the block neutral.
 - `priority` (default 0): when the window is too narrow, whole blocks are dropped, the lowest priority first, until the rest
   fit. A block is never cut short. The defaults give the mode 100 and the page 90, so they stay longest.
 
