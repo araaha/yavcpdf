@@ -12,7 +12,7 @@
 
 theme = "dark"            # a name under [themes]; `toggle_theme` cycles through them
 theme_pair = ["dark", "light"]  # the two themes `swap_theme` switches between
-font = "MesloLGS NF"      # any fontconfig name; "" keeps the built-in interface font
+font = ""      # any fontconfig name; "" keeps the built-in interface font
 font_size = 20.0
 undo_history = 100        # undo and redo steps each kept per document between sessions; 0 keeps none
 
