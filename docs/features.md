@@ -69,8 +69,8 @@ number could be meant, and <kbd>Enter</kbd> takes it at once (1 when there is
 also a 12).
 
 A label is drawn in two parts, each with its own colours in the theme: the key
-to press next in `hint_key1_background` and `hint_key1_text`, the keys after it
-in `hint_key2_background` and `hint_key2_text`. As you type, the next key takes
+to press next in `hint_key1`, the keys after it
+in `hint_key2`, each a table like a status bar role (`hint_key1 = { background = "#fabd2f", text = "#242424" }`). As you type, the next key takes
 the first pair in turn. Every key sits centred in a cell of the same width.
 
 Labels shrink as you zoom out, and further where the words on screen are too

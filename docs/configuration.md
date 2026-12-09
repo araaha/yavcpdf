@@ -109,6 +109,11 @@ no key by default: bind it under `[keys]`, e.g. `toggle_recolor = ["gR"]`. The
 choice holds across `T` and `:theme` switches and until the next toggle; it is
 not saved in the PDF or the sidecar, and a new session starts from the theme again.
 
+`hint_key1` (the key of a hint to press next) and `hint_key2` (the keys after it) are tables, like the
+status bar roles: `hint_key1 = { background = "#fabd2f", text = "#242424" }`. Before 0.12 they were four
+separate keys (`hint_key1_background`, `hint_key1_text`, ...); a theme that still uses them fails to load
+with an error naming the old key.
+
 `caret` is the colour of the visual-mode caret and is optional. A colour the theme gives is used as
 written for every `view.caret` type. Without it the caret uses `page_text`, and a block uses `page_text`
 at about 40% opacity so the letter under it stays visible. For a block, a colour with transparency,

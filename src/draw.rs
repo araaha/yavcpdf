@@ -755,8 +755,8 @@ impl App {
             if next.is_empty() {
                 continue;
             }
-            let (back1, text1) = (theme.hint_key1_background, theme.hint_key1_text);
-            let (back2, text2) = (theme.hint_key2_background, theme.hint_key2_text);
+            let (back1, text1) = (theme.hint_key1.background, theme.hint_key1.text);
+            let (back2, text2) = (theme.hint_key2.background, theme.hint_key2.text);
             let keys: Vec<(char, Color)> = next.chars().map(|c| (c, text1)).chain(later.chars().map(|c| (c, text2))).collect();
             let layout = place_label(&inks, &measured_inks, m_galley.size(), &target.label, state.typed.len());
             let (cells, height) = (layout.cells, layout.height);

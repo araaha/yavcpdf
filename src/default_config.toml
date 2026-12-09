@@ -113,10 +113,8 @@ ui_background = "#242424"
 ui_text = "#ebdbb2"
 ui_accent = "#83a598"
 overview_band = "#83a59840"   # over the overview's place, across its width
-hint_key1_background = "#fabd2f"   # the key of a hint to press next
-hint_key1_text = "#242424"
-hint_key2_background = "#83a598"   # the keys after it
-hint_key2_text = "#242424"
+hint_key1 = { background = "#fabd2f", text = "#242424" }   # the key of a hint to press next
+hint_key2 = { background = "#83a598", text = "#242424" }   # the keys after it
 hint_link = "#fabd2f66"        # over the links that hint_link numbers
 search = "#458588aa"
 search_current = "#fabd2faa"
@@ -146,10 +144,8 @@ ui_background = "#ebdbb2"
 ui_text = "#242424"
 ui_accent = "#458588"
 overview_band = "#45858840"
-hint_key1_background = "#d79921"
-hint_key1_text = "#242424"
-hint_key2_background = "#458588"
-hint_key2_text = "#ebdbb2"
+hint_key1 = { background = "#d79921", text = "#242424" }
+hint_key2 = { background = "#458588", text = "#ebdbb2" }
 hint_link = "#d7992166"
 search = "#45858866"
 search_current = "#d79921aa"

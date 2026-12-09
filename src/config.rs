@@ -78,11 +78,9 @@ pub struct Theme {
     #[serde(default = "default_overview_band")]
     pub overview_band: Color,
     /// The key of a hint to press next.
-    pub hint_key1_background: Color,
-    pub hint_key1_text: Color,
+    pub hint_key1: RoleColors,
     /// The keys of a hint after the next one.
-    pub hint_key2_background: Color,
-    pub hint_key2_text: Color,
+    pub hint_key2: RoleColors,
     /// Over the links that `hint_link` numbers. Optional, so a theme written before it still loads.
     #[serde(default = "default_hint_link")]
     pub hint_link: Color,
@@ -140,9 +138,9 @@ impl Theme {
         let on = |background: Color| RoleColors { background, text: self.ui_background };
         match name {
             "mode_normal" | "mode_tool" => on(self.ui_accent),
-            "mode_visual" | "mode_edit" => on(self.hint_key2_background),
-            "mode_hint" | "mode_place" | "warn" => RoleColors { background: self.hint_key1_background, text: self.hint_key1_text },
-            "info" => RoleColors { background: self.hint_key2_background, text: self.hint_key2_text },
+            "mode_visual" | "mode_edit" => on(self.hint_key2.background),
+            "mode_hint" | "mode_place" | "warn" => self.hint_key1,
+            "info" => self.hint_key2,
             "error" => on(ERROR_RED),
             _ => self.neutral(),
         }
@@ -766,8 +764,8 @@ mod tests {
     fn a_theme_without_a_field_colour_gets_the_default() {
         let theme = "background = \"#000000\"\npage = \"#000000\"\npage_text = \"#ffffff\"\nrecolor = false\n\
             ui_background = \"#000000\"\nui_text = \"#ffffff\"\nui_accent = \"#ffffff\"\n\
-            hint_key1_background = \"#ffffff\"\nhint_key1_text = \"#000000\"\n\
-            hint_key2_background = \"#ffffff\"\nhint_key2_text = \"#000000\"\nsearch = \"#ffffff\"\n\
+            hint_key1 = { background = \"#ffffff\", text = \"#000000\" }\n\
+            hint_key2 = { background = \"#ffffff\", text = \"#000000\" }\nsearch = \"#ffffff\"\n\
             search_current = \"#ffffff\"\nselection = \"#ffffff\"\n";
         let config = Config::load_str(&format!("theme = \"mine\"\n[themes.mine]\n{theme}")).unwrap();
         let mine = config.active_theme();
@@ -778,7 +776,10 @@ mod tests {
         assert_eq!(mine.overview_band.0, dark);
         assert!(mine.overview_band.0[3] < 255);
         assert_eq!(mine.hint_link.0, [250, 189, 47, 102]);
-        let old = theme.replace("hint_key1_background", "hint_background");
+        let old = theme.replace(
+            "hint_key1 = { background = \"#ffffff\", text = \"#000000\" }",
+            "hint_key1_background = \"#ffffff\"\nhint_key1_text = \"#000000\"",
+        );
         assert!(Config::load_str(&format!("theme = \"mine\"\n[themes.mine]\n{old}")).is_err());
         let config = Config::load_str(&format!("theme = \"mine\"\n[themes.mine]\n{theme}field = \"#11223344\"")).unwrap();
         assert_eq!(config.active_theme().field.0, [0x11, 0x22, 0x33, 0x44]);

@@ -7,10 +7,8 @@ ui_background = "#181825"
 ui_text = "#cdd6f4"
 ui_accent = "#89b4fa"
 overview_band = "#89b4fa40"
-hint_key1_background = "#f9e2af"
-hint_key1_text = "#1e1e2e"
-hint_key2_background = "#89b4fa"
-hint_key2_text = "#1e1e2e"
+hint_key1 = { background = "#f9e2af", text = "#1e1e2e" }
+hint_key2 = { background = "#89b4fa", text = "#1e1e2e" }
 hint_link = "#f9e2af66"
 search = "#74c7ec88"
 search_current = "#f9e2afaa"
