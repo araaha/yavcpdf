@@ -48,7 +48,7 @@ cross page boundaries, and the view scrolls to keep the caret in sight. <kbd>y</
 selection (joined as `view.copy_reflow` says) and leaves; the web search keys search it and stay in
 the mode; <kbd>H</kbd> highlights it, <kbd>U</kbd> underlines it and <kbd>S</kbd> strikes it through, in the current hotbar colour, and leaves; <kbd>Esc</kbd> or
 <kbd>Ctrl</kbd>+<kbd>C</kbd> leaves and clears the selection. The status bar shows `VISUAL` or
-`VISUAL LINE` and the number of characters selected, and the caret is drawn as a bar by default, so it does not
+`VISUAL LINE`, the number of characters selected is in the `{selection}` field, and the caret is drawn as a bar by default, so it does not
 rely on colour alone; `view.caret` ([Configuration](configuration.md)) sets its shape and the theme's `caret` colour ([Themes](configuration.md#themes)) its colour. The selection follows the PDF's text order, so across columns it goes in that order.
 
 Two limits: keys are matched one at a time in the mode, so a multi-key binding (such as `yy` for yank)
@@ -224,7 +224,7 @@ are moved in only as far as what shows of them, so they can touch the edge of th
 Moving a placed annotation does not need an undo and a new placement. <kbd>e</kbd> <kbd>a</kbd>
 (`edit_annotation`) labels the annotations on the current page like <kbd>d</kbd> <kbd>a</kbd>; type a
 label, or click an annotation with no tool in hand, or press <kbd>e</kbd> on a row of the
-<kbd>g</kbd> <kbd>a</kbd> list. The status bar then reads `EDIT` and the kind (`EDIT highlight`), and the
+<kbd>g</kbd> <kbd>a</kbd> list. The status bar then reads `EDIT`, and the
 annotation is outlined in the theme's accent colour. Only the edit keys work, as in visual mode; they are the
 `annotation_*` actions, which work only here:
 

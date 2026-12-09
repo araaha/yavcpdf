@@ -47,7 +47,7 @@ visible = true
 #                     {search} {selection} {message}
 #   style     a role of the theme: mode_normal mode_visual mode_hint mode_place mode_edit mode_tool info warn error, or a name
 #             of your own given colours under [themes.NAME.roles];
-#             "auto" (the default) takes the role of the first field that has one ({mode}, {search}, {message}), else a neutral block
+#             "auto" (the default) takes the role of the first field that has one ({mode}, {message}), else a neutral block
 #   priority  when the window is too narrow whole blocks are dropped, the lowest first; default 0
 [[statusbar.left]]
 text = "{mode}"

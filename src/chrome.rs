@@ -157,13 +157,12 @@ impl App {
         }
     }
 
-    /// The search's status, and `warn` when it found nothing.
+    /// The search's match counter.
     fn search_field(&self) -> Value {
         let layout = &self.doc.layout;
         let Some(s) = self.search.as_ref() else { return (String::new(), None) };
-        let status = s.status((layout.rotation != 0).then_some(&crate::search::shown_top_left(layout) as _));
-        let text = if s.label.is_some() { status } else { format!("/{} {status}", s.query) };
-        (text, (s.matches.is_empty() && (s.label.is_some() || s.is_complete())).then_some(Role::Warn))
+        // Only the counter: no query, no label, and nothing at all without a match.
+        (s.counter((layout.rotation != 0).then_some(&crate::search::shown_top_left(layout) as _)), None)
     }
 
     /// The role that colours the message in the status bar: its severity.
@@ -188,7 +187,7 @@ impl App {
         } else if self.overview.is_some() {
             Some(Role::ModeNormal)
         } else {
-            self.tool.map(|_| Role::ModeTool)
+            Some(self.tool.map_or(Role::ModeNormal, |_| Role::ModeTool))
         }
     }
 
@@ -198,22 +197,22 @@ impl App {
     }
 
     fn mode_name(&self) -> String {
-        if let Mode::Hint(state) = &self.mode {
-            return hint_name(state.purpose, state.start.is_some()).to_owned();
+        if matches!(self.mode, Mode::Hint(_)) {
+            return hint_name().to_owned();
         }
         if let Mode::Visual(state) = &self.mode {
-            return visual_name(state.linewise, self.selection_text().chars().count());
+            return visual_name(state.linewise).to_owned();
         }
-        if let Some(annotation) = self.editing() {
-            return format!("EDIT {}", crate::edit::label(annotation));
+        if self.editing().is_some() {
+            return "EDIT".to_owned();
         }
         if matches!(self.mode, Mode::Place(_)) {
-            return "PLACE: move, enter places, esc cancels".to_owned();
+            return "PLACE".to_owned();
         }
-        if let Some(overview) = &self.overview {
-            return format!("OVERVIEW: {} ({}/{})", overview.title, overview.index + 1, overview.places.len());
+        if self.overview.is_some() {
+            return "OVERVIEW".to_owned();
         }
-        tool_name(self.tool, || self.fill.label())
+        tool_name(self.tool).to_owned()
     }
 
     fn pending_text(&self) -> String {
@@ -236,8 +235,7 @@ impl App {
     }
 
     fn selection_status(&self) -> String {
-        // Visual mode counts them in its own name.
-        if self.selection.is_none() || matches!(&self.mode, Mode::Visual(_)) || matches!(&self.mode, Mode::Hint(h) if h.resume.is_some()) {
+        if self.selection.is_none() || matches!(&self.mode, Mode::Hint(h) if h.resume.is_some()) {
             return String::new();
         }
         format!("{} characters, y copies", self.selection_text().chars().count())

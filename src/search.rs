@@ -226,6 +226,16 @@ impl Search {
         let rank = self.rank(place);
         format!("{rank}/{}{more}", self.matches.len())
     }
+
+    /// The bare counter for the status bar, `n/m` (`+` while a text search runs on), empty when
+    /// there is no match yet; neither the query nor a reference's label is shown.
+    pub fn counter(&self, place: Place) -> String {
+        if self.matches.is_empty() {
+            return String::new();
+        }
+        let more = if self.label.is_none() && !self.is_complete() { "+" } else { "" };
+        format!("{}/{}{more}", self.rank(place), self.matches.len())
+    }
 }
 
 #[cfg(test)]
@@ -614,5 +624,7 @@ mod tests {
         assert_eq!(at(s.advance(false, None)), Some((0, 0.0)));
         let none = Search::references("Figure 3".to_owned(), Vec::new(), 2, (0, 0.0));
         assert_eq!(none.status(None), "no references to Figure 3");
+        assert!(!s.counter(None).contains("Figure") && s.counter(None).contains('/'));
+        assert!(none.counter(None).is_empty());
     }
 }

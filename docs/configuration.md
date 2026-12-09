@@ -123,16 +123,16 @@ The status bar is a row of flat coloured blocks. `[[statusbar.left]]` and `[[sta
 per block, drawn in the order given from the left edge and from the right edge. A table has:
 
 - `text`: a template with `{fields}`: `{page}` `{pages}` `{label}` `{percent}` `{zoom}` `{chapter}` `{title}` `{file}` `{mode}`
-  `{pending}` `{search}` `{selection}` `{message}`. A block whose fields are all empty is dropped.
+  `{pending}` `{search}` `{selection}` `{message}`. `{mode}` is only the name of the mode in capitals, such as `VISUAL` or `HINT`, and `NORMAL` when no other mode or tool is on, and `{search}` is only the match counter (`3/41`), never the query or a reference's label, and empty when nothing matches. A block whose fields are all empty is dropped.
 - `style` (default `"auto"`): a role of the theme, which gives the block its colours. `"auto"` takes the role of the first
-  field with one: `{mode}` has the `mode_*` role of the current mode, `{search}` is `warn` when nothing matched and
+  field with one: `{mode}` has the `mode_*` role of the current mode, and
   `{message}` is `info`, `warn` or `error` by the severity of the message. A block with no such field is neutral. `style` may also be a name of your own, such as `"file"`, given colours in the
   theme as `roles.file = { background = "...", text = "..." }`; a theme that does not define it draws the block neutral.
 - `priority` (default 0): when the window is too narrow, whole blocks are dropped, the lowest priority first, until the rest
   fit. A block is never cut short. The defaults give the mode 100 and the page 90, so they stay longest.
 
 Setting `left` or `right` in your config replaces the whole list. Before 0.11 they were strings (`left = "..."`); that
-form is gone, and a config that still uses it fails to load with an error naming `[[statusbar.left]]`. The roles are `mode_normal` (the overview), `mode_visual`,
+form is gone, and a config that still uses it fails to load with an error naming `[[statusbar.left]]`. The roles are `mode_normal` (normal mode and the overview), `mode_visual`,
 `mode_hint`, `mode_place`, `mode_edit`, `mode_tool`, `info`, `warn` and `error`. A theme gives each as
 `[themes.NAME.roles]` entries `warn = { background = "#fabd2f", text = "#242424" }`; a role it leaves out is derived from the
 theme's other colours, so a theme written before roles still loads.

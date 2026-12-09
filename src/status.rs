@@ -1,7 +1,6 @@
 //! The text of the status bar: filling in the fields of its format and naming the mode.
 use crate::app::Tool;
 use crate::config::StatusSegment;
-use crate::hint::Purpose;
 
 /// What colours a block of the status bar: a role of the theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,43 +108,27 @@ pub fn keep(widths: &[f32], priorities: &[i32], available: f32) -> Vec<bool> {
     kept
 }
 
-/// The mode name while picking with hints; `started` is whether the first word of a selection is chosen.
-pub fn hint_name(purpose: Purpose, started: bool) -> &'static str {
-    match (purpose, started) {
-        (Purpose::Select, false) => "HINT: first word",
-        (Purpose::Select, true) => "HINT: last word, or enter for this one",
-        (Purpose::Visual, _) => "HINT: word",
-        (Purpose::VisualLine, _) => "HINT: line",
-        (Purpose::VisualCaret, _) => "HINT: move caret to",
-        (Purpose::Link, _) => "HINT: link",
-        (Purpose::DeleteAnnotation, _) => "HINT: delete",
-        (Purpose::EditAnnotation, _) => "HINT: edit",
-        (Purpose::Smart, _) => "HINT: jump to",
-        (Purpose::Overview, _) => "HINT: overview",
-        (Purpose::References, _) => "HINT: what refers to",
-        (Purpose::Place, _) => "HINT: place",
-        (Purpose::Form, _) => "HINT: form field",
-        (Purpose::Grid(_), _) => "HINT: place at",
-    }
+/// The mode name while picking with hints.
+pub fn hint_name() -> &'static str {
+    "HINT"
 }
 
-/// The mode name in visual mode, with the number of characters selected.
-pub fn visual_name(linewise: bool, characters: usize) -> String {
-    let kind = if linewise { "VISUAL LINE" } else { "VISUAL" };
-    format!("{kind}: {characters} characters")
+/// The mode name in visual mode.
+pub fn visual_name(linewise: bool) -> &'static str {
+    if linewise { "VISUAL LINE" } else { "VISUAL" }
 }
 
-/// The mode name of the active tool; `fill` gives the label of the form item being filled.
-pub fn tool_name(tool: Option<Tool>, fill: impl FnOnce() -> &'static str) -> String {
+/// The mode name with no other mode on: the tool in hand, or `NORMAL` with none.
+pub fn tool_name(tool: Option<Tool>) -> &'static str {
     match tool {
-        Some(Tool::Highlight) => "HIGHLIGHT".to_owned(),
-        Some(Tool::Underline) => "UNDERLINE".to_owned(),
-        Some(Tool::Strike) => "STRIKE".to_owned(),
-        Some(Tool::Draw) => "DRAW".to_owned(),
-        Some(Tool::Erase) => "ERASE".to_owned(),
-        Some(Tool::Note) => "NOTE".to_owned(),
-        Some(Tool::Fill) => format!("FILL: {}", fill()),
-        None => String::new(),
+        Some(Tool::Highlight) => "HIGHLIGHT",
+        Some(Tool::Underline) => "UNDERLINE",
+        Some(Tool::Strike) => "STRIKE",
+        Some(Tool::Draw) => "DRAW",
+        Some(Tool::Erase) => "ERASE",
+        Some(Tool::Note) => "NOTE",
+        Some(Tool::Fill) => "FILL",
+        None => "NORMAL",
     }
 }
 
@@ -196,6 +179,13 @@ mod tests {
         let got = blocks(&[segment("{mode}", "error", 0), segment("{mode}", "file", 0)], field);
         assert_eq!(got[0].role.as_deref(), Some("error"));
         assert_eq!(got[1].role.as_deref(), Some("file"));
+    }
+
+    #[test]
+    fn mode_names_are_only_the_name_in_capitals() {
+        for name in [hint_name(), visual_name(false), visual_name(true), tool_name(Some(Tool::Fill)), tool_name(None)] {
+            assert!(name.chars().all(|c| c.is_ascii_uppercase() || c == ' '), "{name}");
+        }
     }
 
     #[test]
