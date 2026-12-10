@@ -47,7 +47,11 @@ jobs:
           ssh-keyscan github.com >> ~/.ssh/known_hosts
           cd book
           touch .nojekyll
-          git init -q -b main --object-format=sha1
+          # Use the hash format of the site's repository: 40 hex digits is SHA-1, 64 is SHA-256.
+          head=$(git ls-remote git@github.com:yavcpdf/yavcpdf.github.io.git HEAD | cut -f1)
+          format=sha1
+          [ "${#head}" -eq 64 ] && format=sha256
+          git init -q -b main --object-format="$format"
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Build the docs from araaha/yavcpdf@${GITHUB_SHA::7}"
