@@ -1,0 +1,16 @@
+[book]
+title = "yavcpdf"
+description = "A minimal, keyboard-driven PDF viewer"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/araaha/yavcpdf"
+edit-url-template = "https://github.com/araaha/yavcpdf/edit/main/{path}"
+default-theme = "ayu"
+preferred-dark-theme = "ayu"
+additional-css = ["docs/theme/video.css"]

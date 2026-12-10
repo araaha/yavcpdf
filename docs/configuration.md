@@ -1,15 +1,19 @@
 # Configuration
 
-Part of the [yavcpdf](../README.md) documentation.
+Part of the [yavcpdf](README.md) documentation.
 
-`config.toml` in the config folder (`~/.config/yavcpdf/` on Linux, other systems:
-see the [Settings folders table](../README.md#installation) under Installation),
-reloaded while the viewer runs. Put only what you want to change in it:
-[`src/default_config.toml`](../src/default_config.toml) holds every setting with
-its default. The AUR packages install it as
-`/usr/share/doc/yavcpdf/config.toml`, and the Nix package as
-`share/doc/yavcpdf/config.toml` in its output (with `nix profile`,
-`~/.nix-profile/share/doc/yavcpdf/config.toml`). A short example:
+yavcpdf reads `config.toml` from its config folder: `~/.config/yavcpdf/` on
+Linux (other systems are in the
+[Settings folders table](installation.md#settings-folders-and-fonts-on-each-system)).
+Changes apply as soon as you save; there's no need to restart.
+
+Put only what you want to change in it. Every setting and its default is in
+[`src/default_config.toml`](https://github.com/araaha/yavcpdf/blob/main/src/default_config.toml).
+The packages also install that file: as `/usr/share/doc/yavcpdf/config.toml`
+from the AUR, and as `share/doc/yavcpdf/config.toml` from Nix
+(`~/.nix-profile/share/doc/yavcpdf/config.toml` with `nix profile`).
+
+A short example:
 
 ```toml
 view.border = 2.0         # width of every interface outline, 0 to 8
@@ -22,62 +26,71 @@ link = "#0000ff55"        # links to places in the document
 quit = ["q"]              # ZQ, ZZ and Ctrl-W no longer quit
 ```
 
-`view.border` sets the width of every interface outline, 0 to 8.
-`undo_history` (default 100) is how many undo steps, and as many redo steps, are kept for each
-document between sessions; the oldest go first. Undo within a session has no limit. With 0 the
-history is forgotten when the document is closed.
-`view.jump_position` is where a
-jump puts its target, as a percentage of the window height from the bottom (0)
-to the top (100); the default is 50, the middle. The overview opens with its place at the same
-share of its own height, and <kbd>Enter</kbd> from it puts the place, moved by however far you scrolled, at that share of the window.
-Destinations at the very top of a page, common in LaTeX/hyperref chapter and section links, show the page top at that height, so at 50 the end of the previous page fills the upper half of the window; set 100 for the old top-of-window behaviour.
-At values near 0 the target sits at the bottom edge, so what follows it is below the window.
-`overview.zoom` (default `"view"`) is how the overview is zoomed. `"view"` uses the zoom of the view, follows it as it changes, and keeps the
-view's horizontal position, or moves to the place's page when that is not in sight in two-page layout. A number (range 0.25 to 4) is the share of the overview's width that the
-page's width fills: 1 fits the width, 2 zooms in to twice that, 0.5 shows twice as much around the place; it does not follow the zoom
-of the view. With a number the page is always centred on its middle; above 1 its sides are cut off and the overview cannot be scrolled sideways.
-`view.caret` is the look of the visual-mode caret: `"bar"` (default) is a line on the edge of the
-character, `"block"` fills the whole character and `"outline"` draws its box. An unknown value is reported as a config error.
-`view.two_page` (default false) shows pages side by side in pairs, and `view.cover_alone` (default true) keeps
-the first page alone on the right of the spine, as in a printed book; the second applies only in two-page mode.
-A lone cover or a trailing page is fit with the width of a full spread, so it keeps its place beside the spine.
+## Common settings
+
+**`view.border`** is the width of every outline in the interface, from 0 to 8.
+
+**`undo_history`** (default 100) is how many undo steps, and as many redo steps,
+are kept for each document between sessions. Within a session, undo has no
+limit. With 0, the history is forgotten when you close the document.
+
+**`view.jump_position`** (default 50) is where a jump puts its target: a
+percentage of the window's height, from the bottom (0) to the top (100). At 50
+the target is in the middle. The overview uses the same setting.
+
+Links to the top of a page, common for chapters in LaTeX documents, show that
+page's top at this height, so at 50 the end of the previous page fills the
+upper half. Set 100 to put targets at the top of the window instead.
+
+**`overview.zoom`** (default `"view"`) is how the overview is zoomed.
+
+- `"view"` uses the main view's zoom, follows it as it changes, and keeps its
+  sideways position.
+- A number from 0.25 to 4 is how much of the overview's width the page fills: 1
+  fits the width, 2 zooms in twice as much, 0.5 shows twice as much around the
+  place. The page is centred, and above 1 its sides are cut off.
+
+**`view.caret`** is the shape of the visual-mode caret: `"bar"` (default), a
+line at the edge of the character; `"block"`, which fills the character; or
+`"outline"`, its box.
+
+**`view.two_page`** (default false) shows the pages side by side.
+**`view.cover_alone`** (default true) then keeps the first page alone on the
+right, as in a printed book.
 
 ## Searching the web
 
-Select text (for example with <kbd>f</kbd>) and press <kbd>s</kbd> <kbd>s</kbd> to
-search it on Google Scholar. The text is read as for copying, with its lines joined, and
-opens in your browser. A count is ignored, and the selection is kept so that
-you can search it elsewhere too. The sites are under `[web_search]`:
+Select some text (with <kbd>f</kbd>, say) and press <kbd>s</kbd> <kbd>s</kbd>
+to search for it on Google Scholar in your browser. The selection stays, so you
+can search it somewhere else too.
+
+The sites are under `[web_search]`:
 
 ```toml
 [web_search]
 scholar = { keys = "ss", url = "https://scholar.google.com/scholar?q={}" }
 ```
 
-Each site has `keys`, a key sequence written as under [Key bindings](#key-bindings),
-and `url`, an `http://` or `https://` address in which every `{}` is replaced by
-the text, percent-encoded. A site's settings merge with the defaults, so you can change
-just its keys (`scholar = { keys = "sx" }`) or just its `url`, add a site under a new
-name, or turn a default off with `keys = ""`. A url without `{}` or with another scheme,
-or keys that can't be read, make the configuration fail to load. Keys that an action already uses, or
-that an earlier site (by name) uses, are reported and skipped. A site key may begin another binding, such as
-`g` and `gg`: the shorter one then runs after a short pause.
+Each site has:
+
+- `keys`, written as in [Key bindings](#key-bindings).
+- `url`, an `http://` or `https://` address. Every `{}` in it is replaced by
+  the selected text.
+
+Your settings merge with the defaults, so you can change just a site's keys
+(`scholar = { keys = "sx" }`) or just its `url`. To add a site, give it a new
+name. To turn a default site off, set `keys = ""`.
+
+A `url` without `{}` or with another scheme stops the config from loading. Keys
+that another action or an earlier site already uses are reported and skipped.
 
 ## Key bindings
 
-Keys are written as in vim, for example `j`, `gg`, `<C-f>`, `<A-o>`, `<S-space>`
-or `<esc>`.
+Keys are written as in Vim: `j`, `gg`, `<C-f>`, `<A-o>`, `<S-space>` or
+`<esc>`.
 
 > [!IMPORTANT]
 > A list under `[keys]` **replaces** all of that action's default keys.
-
-The actions of a mode are in a table of their own: `left = [...]` under `[keys.visual]` is the
-caret's move left in visual mode. The tables are `[keys.visual]`, `[keys.annotation]`, `[keys.edit]`,
-`[keys.place]`, `[keys.fill]`, `[keys.tool]` and `[keys.overview]`; in `[keys.visual]`, `enter` starts visual mode
-and in `[keys.overview]`, `open` shows the overview. `visual_line`, `edit_annotation`, `edit_portal` and
-`goto_overview` stay beside the other actions under `[keys]`.
-The `:` name of an action in a table is `table_name`, so `[keys.tool] highlight` is `:tool_highlight`, except that
-`[keys.visual] enter` is `:visual` and `[keys.overview] open` is `:overview`.
 
 ```toml
 [keys]
@@ -88,94 +101,120 @@ left = ["h", "<left>"]
 enter = ["v"]
 ```
 
-Esc and <kbd>Ctrl</kbd>+<kbd>C</kbd> are the `cancel` action. The `[keys.edit]`
-actions (see [Editing text](keys.md#editing-text)) apply in the bars, the contents and
-choice filters and the password field only, and a key that types a character can't be used for them.
+### Keys for each mode
 
-The [`:info`](keys.md#commands-and-the--menu) panel copies the highlighted value with the `yank` binding,
-sequences such as `yy` included; a key that doesn't continue a sequence counts on its own. In the panel
-the closing keys (`cancel`, <kbd>Ctrl</kbd>+<kbd>C</kbd> and <kbd>q</kbd>) come first, even in the middle of
-a sequence, so it can always be closed; then `yank` and the keys that begin it; then the keys that move.
-With `yank = ["j"]`, <kbd>j</kbd> copies and the arrows still move; with `yank = ["gy"]`, <kbd>g</kbd>
-waits for the <kbd>y</kbd> and no longer goes to the first row.
+The keys that only work in one mode have a table of their own:
 
-`hint_select` (select by hint) is on <kbd>f</kbd> by default; <kbd>v</kbd> is `enter` under `[keys.visual]` and
-<kbd>V</kbd> is `visual_line`. The `[keys.visual]` actions (`left`, `right`, `down`,
-`up`, `word`, `back`, `end`, `line_start`, `line_end`,
-`swap`, `highlight`, `underline`, `strike`, `hint`) work only in [visual mode](features.md#visual-mode), like the
-`[keys.place]` actions while placing, so they can share keys with normal mode.
-The `[keys.annotation]` actions (`left`, `right`, `up`, `down`,
-`smaller`, `larger`, `text`, `delete`, `word_forward`,
-`word_back`, `word_end`, `swap_end`) work only while
-[editing an annotation](features.md#editing-annotations), likewise. Keys are matched one at a time there, so
-only single-stroke bindings work; digits recolour what has a colour and otherwise count the move keys.
-In visual mode keys are matched one at a time, so a multi-key binding (such as `yy` for `yank`, or for a
-`[keys.visual]` action) has no effect there, and a web search whose keys start with a visual-mode key can't be used in it.
+| Table | Works |
+| --- | --- |
+| `[keys.visual]` | In [visual mode](features.md#visual-mode); `enter` starts it |
+| `[keys.annotation]` | While [editing an annotation](features.md#editing-annotations) |
+| `[keys.place]` | While [placing an item](features.md#fill--sign) from the keyboard |
+| `[keys.edit]` | Where you [type text](keys.md#editing-text) |
+| `[keys.fill]`, `[keys.tool]` | With the fill & sign tool, and with the other tools |
+| `[keys.overview]` | In the overview; `open` opens it |
+
+Because these keys only work in their mode, they can reuse keys that mean
+something else in normal mode.
+
+In the `:` menu, an action from a table is called `table_name`: `highlight` under
+`[keys.tool]` is `:tool_highlight`. The exceptions are `[keys.visual] enter`,
+which is `:visual`, and `[keys.overview] open`, which is `:overview`.
+
+A few things to know:
+
+- <kbd>Esc</kbd> and <kbd>Ctrl</kbd>+<kbd>C</kbd> are the `cancel` action.
+- A key that types a character can't be used under `[keys.edit]`.
+- In visual mode and while editing an annotation, keys are read one at a time,
+  so only single-key bindings work there.
+- In the [`:info`](keys.md#the-info-panel) panel, `yank` copies, and the
+  closing keys always work first. With `yank = ["gy"]`, <kbd>g</kbd> waits for
+  the <kbd>y</kbd> and no longer goes to the first row.
 
 ## Themes
 
-Colours are in the themes, and one key is enough to change one. `dark`, `light`,
-`gruvbox_dark`, `gruvbox_light`, `nord`, `catppuccin_mocha` and `catppuccin_latte`
-ship built in, so they need nothing in your config; `theme` names the one in use, <kbd>T</kbd> cycles
-through them, `:theme NAME` picks one, and <kbd>S</kbd> or `:swap-theme` switches between the two named in
-`theme_pair` (default `["dark", "light"]`): to the second if the first is in use, else to the first; a name
-that is not under `[themes]` is an error in the status bar. `background` is what shows around and
-between the pages, and `page` is the sheet itself. `recolor = false` shows the
-document's own colours.
+All the colours come from the theme. These ship built in:
 
-`toggle_recolor` (or `:recolor [on|off]`) overrides `recolor` at run time. It has
-no key by default: bind it under `[keys]`, e.g. `toggle_recolor = ["gR"]`. The
-choice holds across `T` and `:theme` switches and until the next toggle; it is
-not saved in the PDF or the sidecar, and a new session starts from the theme again.
+- `dark` and `light`
+- `gruvbox_dark` and `gruvbox_light`
+- `nord`
+- `catppuccin_mocha` and `catppuccin_latte`
 
-`hint_key1` (the key of a hint to press next) and `hint_key2` (the keys after it) are tables, like the
-status bar roles: `hint_key1 = { background = "#fabd2f", text = "#242424" }`. Before 0.12 they were four
-separate keys (`hint_key1_background`, `hint_key1_text`, ...); a theme that still uses them fails to load
-with an error naming the old key.
+`theme` names the one in use. <kbd>T</kbd> cycles through them, and
+`:theme NAME` picks one. <kbd>S</kbd> (or `:swap-theme`) switches between the
+two in `theme_pair`, which is `["dark", "light"]` by default.
 
-`caret` is the colour of the visual-mode caret and is optional. A colour the theme gives is used as
-written for every `view.caret` type. Without it the caret uses `page_text`, and a block uses `page_text`
-at about 40% opacity so the letter under it stays visible. For a block, a colour with transparency,
-e.g. `caret = "#ebdbb288"`, keeps the letter readable.
+Some of the colours a theme sets:
 
-`overview_band` is the translucent colour of the band across the overview at the place it shows now (it moves with the
-next and previous candidate) (`#RRGGBBAA`) and is optional; without it the band is the dark theme's accent at 25% opacity.
+- `background` shows around and between the pages, and `page` is the paper.
+- `recolor = false` shows the document in its own colours.
+- `hint_key1` is the key of a hint to press next, and `hint_key2` the keys
+  after it. Each is a table, such as
+  `hint_key1 = { background = "#fabd2f", text = "#242424" }`.
+- `caret` is the visual-mode caret. It's optional: without it, the caret is
+  the page's text colour, and a block caret is see-through so the letter under
+  it stays readable.
+- `overview_band` (`#RRGGBBAA`, optional) marks the place in the overview.
+
+**Recolouring on the fly.** `:recolor [on|off]` (or the `toggle_recolor` action)
+overrides the theme's `recolor` until you toggle it again, even across theme
+changes. It isn't saved. It has no key by default; bind one with, for example,
+`toggle_recolor = ["gR"]`.
+
+**Old themes.** Before 0.12, the hint colours were four separate keys
+(`hint_key1_background`, `hint_key1_text`, …). A theme that still uses them
+fails to load, with an error naming the old key.
 
 ## The status bar
 
-The status bar is a row of flat coloured blocks. `[[statusbar.left]]` and `[[statusbar.right]]` are lists of tables, one
-per block, drawn in the order given from the left edge and from the right edge. A table has:
+The status bar is a row of coloured blocks. `[[statusbar.left]]` and
+`[[statusbar.right]]` list them, drawn in order from each edge. Each block has:
 
-- `text`: a template with `{fields}`: `{page}` `{pages}` `{label}` `{percent}` `{zoom}` `{chapter}` `{title}` `{file}` `{mode}`
-  `{pending}` `{search}` `{selection}` `{message}`. `{mode}` is only the name of the mode in capitals, such as `VISUAL` or `HINT`, and `NORMAL` when no other mode or tool is on, and `{search}` is only the match counter (`3/41`), never the query or a reference's label, and empty when nothing matches. A block whose fields are all empty is dropped.
-- `style` (default `"auto"`): a role of the theme, which gives the block its colours. `"auto"` takes the role of the first
-  field with one: `{mode}` has the `mode_*` role of the current mode, and
-  `{message}` is `info`, `warn` or `error` by the severity of the message. A block with no such field is neutral. `style` may also be a name of your own, such as `"file"`, given colours in the
-  theme as `roles.file = { background = "...", text = "..." }`; a theme that does not define it draws the block neutral.
-  `"mode"` gives the block the role of the current mode (the one `{mode}` gets) whatever its fields, so
-  `{ text = "{file}", style = "mode" }` follows the mode's colour. `auto` and `mode` are reserved style names: a role of
-  your own with one of these names cannot be chosen by `style`.
-- `invert` (default `false`): swap the background and the text colour of the block's role, for any `style`. A block with no
-  role (neutral) swaps the neutral colours, so it shows the neutral text colour as its background.
-  `{ text = "{file}", style = "mode", invert = true }` is the file name with the mode role's two colours swapped: its text
-  colour as the background and its background colour as the text.
-- `priority` (default 0): when the window is too narrow, whole blocks are dropped, the lowest priority first, until the rest
-  fit. A block is never cut short. The defaults give the mode 100 and the page 90, so they stay longest.
+- **`text`**: what to show, with fields in braces: `{page}` `{pages}`
+  `{label}` `{percent}` `{zoom}` `{chapter}` `{title}` `{file}` `{mode}`
+  `{pending}` `{search}` `{selection}` `{message}`. A block whose fields are all
+  empty isn't shown.
+- **`style`** (default `"auto"`): which of the theme's roles gives the block its
+  colours. See below.
+- **`invert`** (default `false`): swaps the block's background and text colours.
+- **`priority`** (default 0): when the window is too narrow, the lowest-priority
+  blocks are dropped first. Blocks are never cut short. The mode has 100 and the
+  page 90 by default, so they stay longest.
 
-Setting `left` or `right` in your config replaces the whole list. Before 0.11 they were strings (`left = "..."`); that
-form is gone, and a config that still uses it fails to load with an error naming `[[statusbar.left]]`. The roles are `mode_normal` (normal mode and the overview), `mode_visual`,
-`mode_hint`, `mode_place`, `mode_edit`, `mode_tool`, `info`, `warn` and `error`. A theme gives each as
-`[themes.NAME.roles]` entries `warn = { background = "#fabd2f", text = "#242424" }`; a role it leaves out is derived from the
-theme's other colours, so a theme written before roles still loads.
+A few fields need explaining. `{mode}` is the mode's name in capitals, such as
+`VISUAL`, or `NORMAL`. `{search}` is only the match counter, such as `3/41`.
+
+**Styles.** With `"auto"`, the block takes its colours from its first field
+that has a role: `{mode}` uses the current mode's role, and `{message}` uses
+`info`, `warn` or `error`. A block with neither is neutral. `"mode"` always uses
+the current mode's role, so `{ text = "{file}", style = "mode" }` changes
+colour with the mode.
+
+You can also invent a style, such as `"file"`, and give it colours in the theme
+with `roles.file = { background = "...", text = "..." }`.
+
+**Roles.** The built-in roles are `mode_normal`, `mode_visual`, `mode_hint`,
+`mode_place`, `mode_edit`, `mode_tool`, `info`, `warn` and `error`. A theme sets
+them under `[themes.NAME.roles]`, such as
+`warn = { background = "#fabd2f", text = "#242424" }`. A role it leaves out is
+worked out from its other colours.
+
+Setting `left` or `right` replaces the whole list. Before 0.11 they were
+strings; a config that still uses that form fails to load, with an error naming
+`[[statusbar.left]]`.
 
 ## What is stored where
 
-Position, marks, bookmarks, the jump history, the rotation, the two-page layout and cover setting, portals, annotations, the values filled into a form and the undo and redo history are kept in
-`{hash}.json` in the data folder (`~/.local/share/yavcpdf/` on Linux, other
-systems: see the [Settings folders table](../README.md#installation) under Installation).
-The PDF itself is never changed, so other viewers don't show them. A file keeps
-its data when it moves, and when it is rebuilt at the same path.
+yavcpdf never changes the PDF. What it remembers for each document is kept in
+`{hash}.json` in the data folder: `~/.local/share/yavcpdf/` on Linux (other
+systems are in the
+[Settings folders table](installation.md#settings-folders-and-fonts-on-each-system)).
 
-The searches typed in the `/` and `?` bars are shared by all documents, in
-`search_history` in the same folder, readable by you alone; delete the file to
-forget them.
+That includes your position, marks, bookmarks, jump history, rotation,
+two-page layout, portals, annotations, form values, and the undo and redo
+history. Other viewers don't see any of it until you [`:export`](features.md#exporting-annotations-and-forms).
+
+A file keeps its data when it's moved, and when it's rebuilt at the same path.
+
+Your searches are shared by all documents, in `search_history` in the same
+folder, readable only by you. Delete the file to forget them.
