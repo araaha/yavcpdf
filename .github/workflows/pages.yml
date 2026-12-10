@@ -47,7 +47,7 @@ jobs:
           ssh-keyscan github.com >> ~/.ssh/known_hosts
           cd book
           touch .nojekyll
-          git init -q -b main
+          git init -q -b main --object-format=sha1
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Build the docs from araaha/yavcpdf@${GITHUB_SHA::7}"
