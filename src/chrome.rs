@@ -329,9 +329,9 @@ impl App {
             BarKind::Search { forward: true } => "/",
             BarKind::Search { forward: false } => "?",
             BarKind::Command => ":",
-            BarKind::Entry(entry) if entry.kind == EntryKind::Note => "note: ",
-            BarKind::Entry(_) => "text: ",
-            BarKind::Form => self.form.edit.as_ref().map_or("field: ", |edit| edit.prompt.as_str()),
+            BarKind::Entry(entry) if entry.kind == EntryKind::Note => "Note: ",
+            BarKind::Entry(_) => "Text: ",
+            BarKind::Form => self.form.edit.as_ref().map_or("Field: ", |edit| edit.prompt.as_str()),
         };
         self.draw_field(painter, rect, prompt, &bar.field, theme.ui_text.egui());
         if let Some(search) = self.search.as_ref().filter(|_| matches!(bar.kind, BarKind::Search { .. })) {

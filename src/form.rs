@@ -527,6 +527,12 @@ pub fn one_line(text: &str) -> String {
 
 /// The text of a field as the bar shows it: a multiline field keeps its line breaks, as the two
 /// characters `\n`, and its backslashes are doubled (`\\`); any other is on one line.
+/// `name` with its first letter in upper case, for the prompt of the bar.
+fn capitalized(name: &str) -> String {
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
 pub fn bar_text(text: &str, multiline: bool) -> String {
     if multiline { text.replace("\r\n", "\n").replace('\r', "\n").replace('\\', "\\\\").replace('\n', "\\n") } else { one_line(text) }
 }
@@ -1204,7 +1210,7 @@ impl App {
         let multiline = field.has(flags::MULTILINE);
         let shown = bar_text(text, multiline);
         let limit = field.max_len.map_or(String::new(), |m| format!(" (up to {m})"));
-        self.open_form_bar(FormEdit { name: field.name.clone(), shown, prompt: format!("{}{limit}: ", field.name), multiline });
+        self.open_form_bar(FormEdit { name: field.name.clone(), shown, prompt: format!("{}{limit}: ", capitalized(&field.name)), multiline });
     }
 
     fn open_form_choice(&mut self, field: &Field) {
