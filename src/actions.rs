@@ -1908,6 +1908,10 @@ impl App {
         if let (Purpose::Grid(item), TargetKind::Cell) = (purpose, target.kind) {
             // The cell's corner where its label is drawn, moved in so the item is where it is shown.
             // Before the preview is shown, so that placing it does not change the size behind it.
+            if item == PlaceItem::Fill(FillItem::Text) && self.fill_size != self.config.hotbar.fill_size {
+                self.fill_size = self.config.hotbar.fill_size;
+                self.say(format!("size {}", self.fill_size));
+            }
             self.shrink_to_page(target.page, item);
             let size = self.doc.layout.page_sizes.get(target.page).copied().unwrap_or_default();
             let at = hint::top_left_corner(self.doc.layout.rotation, size, target.rect);

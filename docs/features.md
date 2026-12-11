@@ -291,7 +291,8 @@ at the cell's labelled corner (it can extend beyond the cell), then:
 - <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> nudge it by
   `hints.place_step` (4 page points by default).
 - <kbd>[</kbd> and <kbd>]</kbd> make it smaller or larger. A note has a fixed
-  size.
+  size. New text (<kbd>a</kbd> <kbd>t</kbd>) starts at `hotbar.fill_size` when its cell is
+  chosen, rather than at the size last set with <kbd>[</kbd> and <kbd>]</kbd>.
 - <kbd>Enter</kbd> places it. A note or text then asks for its text.
 - <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels.
 
