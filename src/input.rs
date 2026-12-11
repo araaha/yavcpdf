@@ -1148,7 +1148,7 @@ impl App {
         for p in pointer_path(ctx, response) {
             match &mut self.stroke {
                 Some((page, points)) => {
-                    let at = self.view.transform(&self.doc.layout, *page).to_page(p);
+                    let at = crate::view::clamp_to_page(self.view.transform(&self.doc.layout, *page).to_page(p), self.doc.layout.page_sizes[*page]);
                     if points.last() != Some(&at) {
                         points.push(at);
                     }

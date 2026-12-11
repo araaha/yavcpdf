@@ -351,6 +351,11 @@ impl PageTransform {
     }
 }
 
+/// A point in page coordinates brought onto the page of the given size.
+pub fn clamp_to_page(p: [f32; 2], size: [f32; 2]) -> [f32; 2] {
+    [p[0].clamp(0.0, size[0]), p[1].clamp(0.0, size[1])]
+}
+
 /// What a run of zooming holds still: a point of the document at a place in the view. Kept apart
 /// from the view, which `clamp` moves whenever the document stops filling the window: zooming far
 /// out and back would otherwise come back to wherever that left the view.
@@ -849,6 +854,14 @@ mod tests {
 
     fn transform(rotation: u16) -> PageTransform {
         PageTransform { origin: pos2(10.0, 20.0), scale: 2.0, rotation, size: [600.0, 800.0] }
+    }
+
+    #[test]
+    fn clamping_brings_outside_points_onto_the_page_and_keeps_inside_ones() {
+        let size = [600.0, 800.0];
+        assert_eq!(clamp_to_page([100.0, 200.0], size), [100.0, 200.0]);
+        let out = clamp_to_page([-5.0, 900.0], size);
+        assert!((0.0..=size[0]).contains(&out[0]) && (0.0..=size[1]).contains(&out[1]));
     }
 
     #[test]
