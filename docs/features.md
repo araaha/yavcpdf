@@ -286,7 +286,7 @@ readable by you alone. `:sign` draws a new one.
 
 These cover the visible page with a grid of labelled cells
 (`hints.grid_size`, 50 page points by default). Type a label to drop a preview
-in that cell, then:
+at the cell's labelled corner (it can extend beyond the cell), then:
 
 - <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> nudge it by
   `hints.place_step` (4 page points by default).

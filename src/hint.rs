@@ -348,9 +348,10 @@ pub fn grid_targets(page: usize, area: [f32; 4], size: f32) -> Vec<Target> {
     out
 }
 
-/// The centre of a rectangle.
-pub fn centre(rect: [f32; 4]) -> [f32; 2] {
-    [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]
+/// The corner of `rect` that is top left on screen when the page of `size` is shown turned by `rotation`.
+pub fn top_left_corner(rotation: u16, size: [f32; 2], rect: [f32; 4]) -> [f32; 2] {
+    let dir = page_direction(rotation, size, [-1.0, -1.0]);
+    [if dir[0] < 0.0 { rect[0] } else { rect[2] }, if dir[1] < 0.0 { rect[1] } else { rect[3] }]
 }
 
 /// `at` moved by `step` points in each direction of `dir` (-1, 0 or 1), kept inside a page of `size`.
@@ -426,6 +427,17 @@ pub fn intersects(a: [f32; 4], b: [f32; 4]) -> bool {
 mod tests {
     use super::*;
     use pdfcraft_render::TextGlyph;
+
+    #[test]
+    fn the_top_left_corner_is_the_corner_of_the_rect_that_is_top_left_on_screen_at_every_rotation() {
+        use crate::view::PageTransform;
+        let (size, rect) = ([200.0, 300.0], [10.0, 20.0, 60.0, 70.0]);
+        for rotation in [0u16, 90, 180, 270] {
+            let t = PageTransform { origin: egui::pos2(5.0, 7.0), scale: 1.5, rotation, size };
+            let corner = top_left_corner(rotation, size, rect);
+            assert_eq!(t.point(corner), t.rect(rect).min, "rotation {rotation}");
+        }
+    }
 
     #[test]
     fn the_largest_fitting_size_is_kept_when_it_fits_and_otherwise_stops_where_it_stops_fitting() {
@@ -526,7 +538,6 @@ mod tests {
         assert_eq!(moved([10.0, 10.0], [0.0, -1.0], 2.0, size), [10.0, 8.0]);
         assert_eq!(moved([1.0, 49.0], [-1.0, 1.0], 2.0, size), [0.0, 50.0]);
         assert_eq!(moved([99.0, 0.5], [1.0, -1.0], 2.0, size), [100.0, 0.0]);
-        assert_eq!(centre([0.0, 0.0, 10.0, 20.0]), [5.0, 10.0]);
     }
 
     #[test]
@@ -593,15 +604,6 @@ mod tests {
         assert_eq!(moved([20.0, 20.0], [0.0, 0.0], 5.0, size), [20.0, 20.0]);
         assert_eq!(moved([20.0, 20.0], [1.0, 1.0], 5.0, size), [25.0, 25.0]);
         assert_eq!(moved([20.0, 20.0], [-1.0, -1.0], 5.0, size), [15.0, 15.0]);
-    }
-
-    #[test]
-    fn the_centre_of_a_clipped_cell_is_the_middle_of_what_is_left() {
-        assert_eq!(centre([110.0, 70.0, 125.0, 90.0]), [117.5, 80.0]);
-        assert_eq!(centre([-10.0, -10.0, 0.0, 0.0]), [-5.0, -5.0]);
-        let cells = grid_targets(0, [0.0, 0.0, 30.0, 10.0], 20.0);
-        assert_eq!(centre(cells[0].rect), [10.0, 5.0]);
-        assert_eq!(centre(cells[1].rect), [25.0, 5.0]);
     }
 
     #[test]

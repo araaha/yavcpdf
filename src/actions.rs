@@ -1906,10 +1906,12 @@ impl App {
         let purpose = if let Mode::Hint(state) = &self.mode { state.purpose } else { Purpose::Select };
         let placing = purpose == Purpose::Place;
         if let (Purpose::Grid(item), TargetKind::Cell) = (purpose, target.kind) {
-            // The cell's centre, moved in so the item is where it is shown.
+            // The cell's corner where its label is drawn, moved in so the item is where it is shown.
             // Before the preview is shown, so that placing it does not change the size behind it.
             self.shrink_to_page(target.page, item);
-            let mut state = PlaceState { page: target.page, at: hint::centre(target.rect), item, field: None };
+            let size = self.doc.layout.page_sizes.get(target.page).copied().unwrap_or_default();
+            let at = hint::top_left_corner(self.doc.layout.rotation, size, target.rect);
+            let mut state = PlaceState { page: target.page, at, item, field: None };
             state.at = self.shown_place(&state);
             self.mode = Mode::Place(state);
             return;
