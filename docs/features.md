@@ -50,7 +50,8 @@ you pick becomes the selection.
 
 **Moving.** The motions work as in Vim and take a count, such as
 <kbd>3</kbd> <kbd>w</kbd>. They cross page boundaries, and the view scrolls to
-keep the caret in sight. The full list is in [Keys](keys.md#keys).
+keep the caret in sight, centred vertically when
+`view.follow_centred` is on. The full list is in [Keys](keys.md#keys).
 
 **Jumping by hint.** <kbd>f</kbd> puts hints on the words in view. Pick one and
 the caret moves there while the other end stays put, so the selection grows or

@@ -349,7 +349,7 @@ impl Picker {
         if let Some(item) = crate::annotations::items(&app.side.annotations).get(index) {
             let id = item.id;
             app.mode = Mode::Normal;
-            app.start_edit(id);
+            app.start_edit(id, app.config.view.follow_centred);
         }
     }
 

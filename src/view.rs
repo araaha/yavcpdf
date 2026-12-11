@@ -475,12 +475,13 @@ impl View {
         self.clamp(layout);
     }
 
-    /// Scrolls so `r` (page points) shows, centring it when it is out of view.
-    pub fn reveal(&mut self, layout: &Layout, page: usize, r: [f32; 4]) {
+    /// Scrolls so `r` (page points) shows, centring it when it is out of view, or always when
+    /// `centred`. Only y is centred; x is as without it.
+    pub fn reveal(&mut self, layout: &Layout, page: usize, r: [f32; 4], centred: bool) {
         let r = layout.shown_rect(page, r);
         let [w, h] = self.span();
         let (top, bottom) = (layout.tops[page] + r[1], layout.tops[page] + r[3]);
-        if top < self.y || bottom > self.y + h {
+        if centred || top < self.y || bottom > self.y + h {
             self.y = (top + bottom) / 2.0 - h / 2.0;
         }
         let page_left = layout.lefts[page];
@@ -491,13 +492,16 @@ impl View {
         self.clamp(layout);
     }
 
-    /// Scrolls just enough that the point `p` (page points), with `margin` around it, shows.
-    pub fn keep_in_view(&mut self, layout: &Layout, page: usize, p: [f32; 2], margin: f32) {
+    /// Scrolls just enough that the point `p` (page points), with `margin` around it, shows; or,
+    /// when `centred`, puts `p` in the vertical middle. x is scrolled just enough either way.
+    pub fn keep_in_view(&mut self, layout: &Layout, page: usize, p: [f32; 2], margin: f32, centred: bool) {
         let p = rotate_point(layout.rotation, layout.page_sizes[page], p);
         let [w, h] = self.span();
         let (m_x, m_y) = (margin.min(w / 2.0), margin.min(h / 2.0));
         let y = layout.tops[page] + p[1];
-        if y - m_y < self.y {
+        if centred {
+            self.y = y - h / 2.0;
+        } else if y - m_y < self.y {
             self.y = y - m_y;
         } else if y + m_y > self.y + h {
             self.y = y + m_y - h;
@@ -742,21 +746,56 @@ mod tests {
     fn reveal_moves_only_when_it_must() {
         let l = layout();
         let mut v = view(600.0, 400.0);
-        v.reveal(&l, 0, [10.0, 100.0, 50.0, 110.0]);
+        v.reveal(&l, 0, [10.0, 100.0, 50.0, 110.0], false);
         assert_eq!(v.y, 0.0);
-        v.reveal(&l, 1, [10.0, 100.0, 50.0, 120.0]);
+        v.reveal(&l, 1, [10.0, 100.0, 50.0, 120.0], false);
         assert_eq!(v.y, 810.0 + 110.0 - 200.0);
+    }
+
+    #[test]
+    fn centred_follow_centres_y_unless_clamped() {
+        let l = layout();
+        let mut v = view(600.0, 400.0);
+        v.y = 900.0;
+        let r = [10.0, 100.0, 50.0, 120.0];
+        v.reveal(&l, 1, r, true);
+        let mid = l.tops[1] + 110.0;
+        assert!((v.y + v.span()[1] / 2.0 - mid).abs() < 1e-3);
+        v.y = 900.0;
+        v.keep_in_view(&l, 1, [10.0, 110.0], 20.0, true);
+        assert!((v.y + v.span()[1] / 2.0 - mid).abs() < 1e-3);
+        v.reveal(&l, 0, [10.0, 10.0, 50.0, 20.0], true);
+        assert_eq!(v.y, 0.0);
+    }
+
+    #[test]
+    fn centred_follow_keeps_x_and_clamps_at_the_end() {
+        let l = layout();
+        // The view is narrower than the page, scrolled right of the column centre, so a rect
+        // and a point that are in view but off its horizontal middle show whether x is centred.
+        let mut v = view(300.0, 400.0);
+        v.go_to(&l, Anchor { page: 1, x: 100.0, y: 0.0 });
+        assert_eq!(v.x, 100.0);
+        v.reveal(&l, 1, [400.0, 300.0, 420.0, 320.0], true);
+        assert_eq!(v.x, 100.0);
+        v.keep_in_view(&l, 1, [500.0, 310.0], 20.0, true);
+        assert_eq!(v.x, 100.0);
+        v.reveal(&l, 2, [10.0, 380.0, 20.0, 390.0], true);
+        let bottom = v.y;
+        v.clamp(&l);
+        assert_eq!(v.y, bottom);
+        assert!(v.y + v.span()[1] / 2.0 < l.tops[2] + 385.0);
     }
 
     #[test]
     fn keep_in_view_scrolls_just_enough() {
         let l = layout();
         let mut v = view(600.0, 400.0);
-        v.keep_in_view(&l, 0, [10.0, 100.0], 20.0);
+        v.keep_in_view(&l, 0, [10.0, 100.0], 20.0, false);
         assert_eq!(v.y, 0.0);
-        v.keep_in_view(&l, 0, [10.0, 390.0], 20.0);
+        v.keep_in_view(&l, 0, [10.0, 390.0], 20.0, false);
         assert_eq!(v.y, 10.0);
-        v.keep_in_view(&l, 0, [10.0, 20.0], 20.0);
+        v.keep_in_view(&l, 0, [10.0, 20.0], 20.0, false);
         assert_eq!(v.y, 0.0);
     }
 
@@ -775,7 +814,7 @@ mod tests {
                 let shown = [v.x, v.y + h / 2.0 - l.tops[1]];
                 let at = unrotate_point(rotation, l.page_sizes[1], [shown[0] - l.lefts[1], shown[1]]);
                 let before = (v.x, v.y);
-                v.keep_in_view(&l, 1, at, 5.0);
+                v.keep_in_view(&l, 1, at, 5.0, false);
                 assert_eq!((v.x, v.y), before, "rotation {rotation} zoom {zoom}");
             }
         }
@@ -793,7 +832,7 @@ mod tests {
                     v.zoom = zoom;
                     v.y = 0.0;
                     let margin = 20.0;
-                    v.keep_in_view(&l, 1, at, margin);
+                    v.keep_in_view(&l, 1, at, margin, false);
                     let d = rotate_point(rotation, size, at);
                     let [w, h] = [300.0 / zoom, 200.0 / zoom];
                     let (m_x, m_y) = (margin.min(w / 2.0), margin.min(h / 2.0));
@@ -816,7 +855,7 @@ mod tests {
         l.set_rotation(90);
         // Page 0 is 600 x 800 and shows as 800 x 600: (10, 100) lands at (700, 10) from its corner.
         let mut v = view(300.0, 200.0);
-        v.keep_in_view(&l, 0, [10.0, 100.0], 20.0);
+        v.keep_in_view(&l, 0, [10.0, 100.0], 20.0, false);
         assert_eq!(v.x, l.lefts[0] + 700.0 + 20.0 - 150.0);
         assert_eq!(v.y, 0.0);
     }
@@ -971,7 +1010,7 @@ mod tests {
         l.set_rotation(90);
         let mut v = view(600.0, 400.0);
         // Page 1 is 600 tall turned, from 610. Its x of 590 is at y 10 turned.
-        v.reveal(&l, 1, [590.0, 700.0, 595.0, 710.0]);
+        v.reveal(&l, 1, [590.0, 700.0, 595.0, 710.0], false);
         assert_eq!(v.y, 610.0 + 592.5 - 200.0);
     }
 
@@ -1705,7 +1744,7 @@ mod two_page_tests {
     fn reveal_uses_the_page_position() {
         let l = book(vec![[100.0, 200.0], [100.0, 200.0]], false);
         let mut v = view(50.0, 200.0);
-        v.reveal(&l, 1, [60.0, 10.0, 80.0, 20.0]);
+        v.reveal(&l, 1, [60.0, 10.0, 80.0, 20.0], false);
         assert_eq!(v.x, 5.0 + 70.0);
     }
 
@@ -2181,7 +2220,7 @@ mod two_page_fuzz_tests {
                 let mut v = View::new();
                 v.zoom = 1.0;
                 v.rect = Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 2000.0));
-                v.reveal(l, page, r);
+                v.reveal(l, page, r, false);
                 let s = l.shown_rect(page, r);
                 let top = l.tops[page] + s[1];
                 let left = l.lefts[page] + s[0];

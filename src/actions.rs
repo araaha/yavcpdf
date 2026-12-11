@@ -561,7 +561,7 @@ impl App {
         match target {
             Some((page, Some(rect))) => {
                 self.record_jump();
-                self.view.reveal(&self.doc.layout, page, rect);
+                self.view.reveal(&self.doc.layout, page, rect, self.config.view.follow_centred);
             }
             _ => {
                 let status = {
@@ -1242,7 +1242,7 @@ impl App {
         let Mode::Place(state) = &self.mode else { return };
         let (page, at) = (state.page, self.shown_place(state));
         let before = (self.view.x, self.view.y);
-        self.view.keep_in_view(&self.doc.layout, page, at, PREVIEW_MARGIN);
+        self.view.keep_in_view(&self.doc.layout, page, at, PREVIEW_MARGIN, self.config.view.follow_centred);
         if before != (self.view.x, self.view.y) {
             self.mark_dirty();
         }
@@ -1857,7 +1857,7 @@ impl App {
                 Mode::Hint(state) => state.resume.take().map_or(Mode::Normal, Mode::Visual),
                 _ => Mode::Normal,
             };
-            self.sync_visual();
+            self.update_selection();
             self.say(match purpose {
                 Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::VisualCaret | Purpose::Place => "no text here",
                 Purpose::Link => "no links or notes here",
@@ -1940,7 +1940,7 @@ impl App {
             }
             TargetKind::Annotation(id) if purpose == Purpose::EditAnnotation => {
                 self.mode = Mode::Normal;
-                self.start_edit(id);
+                self.start_edit(id, self.config.view.follow_centred);
             }
             TargetKind::Reference(index) if purpose == Purpose::References => {
                 self.mode = Mode::Normal;

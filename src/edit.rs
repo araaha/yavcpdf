@@ -360,7 +360,8 @@ fn counted(count: Option<u32>, digit: u32) -> Option<u32> {
 
 impl App {
     /// Starts editing the annotation `id`.
-    pub fn start_edit(&mut self, id: u64) {
+    /// `centred` re-centres the view on it; pointer paths pass false so the page stays under the pointer.
+    pub fn start_edit(&mut self, id: u64, centred: bool) {
         if self.locked {
             return;
         }
@@ -369,7 +370,7 @@ impl App {
             return;
         }
         let (page, bounds) = (annotation.page(), self.annotation_bounds(&annotation));
-        self.view.reveal(&self.doc.layout, page, bounds);
+        self.view.reveal(&self.doc.layout, page, bounds, centred);
         self.mode = Mode::Edit(EditState { chosen: annotation.clone(), original: annotation, count: None, ends: None, drag: None });
     }
 
@@ -408,14 +409,14 @@ impl App {
     }
 
     /// Replaces the annotation being edited by what `change` makes of it, if it makes anything.
-    fn change_edited(&mut self, why: &str, change: impl FnOnce(&Self, &Annotation) -> Option<Annotation>) {
-        let Some(current) = self.editing() else { return };
+    fn change_edited(&mut self, why: &str, change: impl FnOnce(&Self, &Annotation) -> Option<Annotation>) -> bool {
+        let Some(current) = self.editing() else { return false };
         let Some(changed) = change(self, current) else {
             self.say(format!("{} has no {why}", with_article(label(current))));
-            return;
+            return false;
         };
         self.put_edited(changed);
-        self.show_edited();
+        true
     }
 
     /// Stores `changed` in place of the annotation of the same id.
@@ -438,10 +439,10 @@ impl App {
         }
     }
 
-    /// Scrolls to the annotation, which keys may have moved off the screen.
-    fn show_edited(&mut self) {
+    /// Scrolls to the annotation, which keys may have moved off the screen; `centred` re-centres the view on it.
+    fn show_edited(&mut self, centred: bool) {
         let Some((page, bounds)) = self.editing().map(|a| (a.page(), self.annotation_bounds(a))) else { return };
-        self.view.reveal(&self.doc.layout, page, bounds);
+        self.view.reveal(&self.doc.layout, page, bounds, centred);
     }
 
     pub fn edit_key(&mut self, stroke: &Stroke) {
@@ -523,7 +524,7 @@ impl App {
         if let Mode::Edit(state) = &mut self.mode {
             state.chosen = free;
         }
-        self.show_edited();
+        self.show_edited(false);
     }
 
     /// Takes what is stored as the place the user chose, after a move or a drag.
@@ -586,7 +587,7 @@ impl App {
         if let Some(changed) = self.editing().and_then(|a| rehighlighted(a, &text, (anchor, caret))) {
             self.put_edited(changed);
             self.choose_shown();
-            self.show_edited();
+            self.show_edited(self.config.view.follow_centred);
         }
     }
 
@@ -645,11 +646,14 @@ impl App {
     fn move_edited(&mut self, dir: [f32; 2], count: u32) {
         let step = self.config.hints.place_step * count as f32;
         let rotation = self.doc.layout.rotation;
-        self.change_edited("position to move", |app, a| {
+        let changed = self.change_edited("position to move", |app, a| {
             let page = app.layout_page(a.page())?;
             let dir = page_direction(rotation, page, dir);
             moved(a, [dir[0] * step, dir[1] * step], page, &|l, s| app.text_page_width(l, s))
         });
+        if changed {
+            self.show_edited(self.config.view.follow_centred);
+        }
         self.choose_shown();
     }
 

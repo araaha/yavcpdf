@@ -54,6 +54,13 @@ upper half. Set 100 to put targets at the top of the window instead.
 line at the edge of the character; `"block"`, which fills the character; or
 `"outline"`, its box.
 
+**`view.follow_centred`** (default false) when true keeps what you are moving, in edit mode,
+visual mode, search and the place preview, vertically centred in the window on
+every step. When false, the view scrolls only once it leaves the screen (the
+place preview scrolls just enough). Clicking or dragging an annotation with
+the mouse does not re-centre the view, and neither does resizing: the view
+scrolls only when the annotation is partly off screen.
+
 **`view.two_page`** (default false) shows the pages side by side.
 **`view.cover_alone`** (default true) then keeps the first page alone on the
 right, as in a printed book.

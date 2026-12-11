@@ -1359,7 +1359,7 @@ impl App {
         let shown = crate::search::shown_top_left(layout);
         let target = search.resolve_jump((layout.rotation != 0).then_some(&shown as _)).map(|m| (m.page, m.rects.first().copied()));
         if let Some((page, Some(rect))) = target {
-            self.view.reveal(&self.doc.layout, page, rect);
+            self.view.reveal(&self.doc.layout, page, rect, self.config.view.follow_centred);
         }
     }
 

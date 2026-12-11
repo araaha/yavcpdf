@@ -28,6 +28,7 @@ prefetch_text = true      # read every page's text in the background, for search
 texture_budget_mb = 256
 smartcase = true          # an upper-case letter makes a search case sensitive
 decorations = false       # window title bar
+follow_centred = false    # true keeps what edit, visual, search and place follow vertically centred on every step
 restore_position = true   # reopen a document where you left it
 highlight_links = true    # tint links to places in the document; `toggle_links` turns it off
 highlight_fields = true   # tint the fields of a form; `toggle_fields` turns it off

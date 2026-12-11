@@ -198,6 +198,7 @@ pub struct ViewConfig {
     pub smartcase: bool,
     pub decorations: bool,
     pub restore_position: bool,
+    pub follow_centred: bool,
     pub highlight_links: bool,
     pub highlight_fields: bool,
     /// The visual-mode caret: `bar`, `block` or `outline`.

@@ -475,14 +475,20 @@ impl App {
         self.selection = None;
     }
 
-    /// Makes the selection what the caret and the anchor span, and scrolls to the caret.
-    pub fn sync_visual(&mut self) {
+    /// Makes the selection what the caret and the anchor span.
+    pub fn update_selection(&mut self) {
         let Mode::Visual(state) = &self.mode else { return };
         self.selection = Some(visual::selection(&self.doc.text, state.anchor, state.caret, state.linewise));
+    }
+
+    /// Updates the selection and scrolls to the caret, which has moved.
+    pub fn sync_visual(&mut self) {
+        self.update_selection();
+        let Mode::Visual(state) = &self.mode else { return };
         let (page, glyph) = state.caret;
         let rect = self.doc.text.get(page).and_then(Option::as_ref).and_then(|t| t.glyphs.get(glyph)).map(|g| g.rect);
         if let Some(rect) = rect.filter(|_| page < self.doc.layout.len()) {
-            self.view.reveal(&self.doc.layout, page, rect);
+            self.view.reveal(&self.doc.layout, page, rect, self.config.view.follow_centred);
         }
     }
 
@@ -531,7 +537,7 @@ impl App {
             Action::VisualLine if state.linewise => self.leave_visual(),
             Action::Visual | Action::VisualLine => {
                 state.linewise = !state.linewise;
-                self.sync_visual();
+                self.update_selection();
             }
             Action::VisualHint => {
                 let mut hints = HintState::new(Purpose::VisualCaret);
@@ -557,7 +563,7 @@ impl App {
         let Mode::Hint(state) = &mut self.mode else { return };
         if self.keymap.cancels(stroke) {
             self.mode = state.resume.take().map_or(Mode::Normal, Mode::Visual);
-            self.sync_visual();
+            self.update_selection();
         } else if stroke.is("bs") {
             state.typed.pop();
         } else if stroke.is("cr") {
@@ -1102,7 +1108,7 @@ impl App {
         let Some(id) = hit.filter(|a| !matches!(a, crate::store::Annotation::Highlight { .. })).map(crate::store::Annotation::id) else {
             return false;
         };
-        self.start_edit(id);
+        self.start_edit(id, false);
         // Starting may have scrolled, so the press is placed again.
         let at = origin.map_or(at, |p| self.view.transform(&self.doc.layout, page).to_page(p));
         self.begin_edit_drag(page, at);
@@ -1136,7 +1142,7 @@ impl App {
         let reach = 4.0 / self.view.zoom;
         let hit = self.side.annotations.iter().rfind(|a| a.page() == page && self.annotation_hit(a, at, reach)).map(crate::store::Annotation::id);
         if let Some(id) = hit {
-            self.start_edit(id);
+            self.start_edit(id, false);
         }
     }
 
