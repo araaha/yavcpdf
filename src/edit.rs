@@ -12,6 +12,9 @@ use pdfcraft_render::PageText;
 #[derive(Clone, Debug)]
 pub struct EditState {
     pub original: Annotation,
+    /// The annotation where the user last put it, before it was slid onto the page to fit: resizing starts from this, so growing
+    /// beside an edge and shrinking again returns it to where it was. Moves and drags set it; resizes do not.
+    pub chosen: Annotation,
     /// The digits typed so far, a count for the next move.
     pub count: Option<u32>,
     /// The glyphs of a highlight's fixed and moving end, once a key has taken them from what the highlight covers.
@@ -53,8 +56,8 @@ const EDIT_ACTIONS: [Action; 12] = [
     Action::AnnotationSwapEnd,
 ];
 
-/// The smallest and largest size of typed text and of a mark, in points.
-const SIZES: (f32, f32) = (4.0, 72.0);
+/// The smallest size of typed text and of a mark, in points; the largest is what still fits the page.
+const MIN_SIZE: f32 = 4.0;
 /// The thinnest and thickest ink, in points, and how much a key changes it.
 const WIDTHS: (f32, f32) = (0.5, 20.0);
 const WIDTH_STEP: f32 = 0.5;
@@ -103,40 +106,80 @@ fn translated(annotation: &Annotation, delta: [f32; 2]) -> Annotation {
     out
 }
 
-/// The annotation moved so that its box lies on a page of `page` points.
-fn kept_on_page(annotation: Annotation, page: [f32; 2]) -> Annotation {
-    let shift = keep_inside([0.0, 0.0], annotation.bounds(), page);
+/// The annotation moved so that its box, text as wide as `measure` says, lies on a page of `page` points.
+fn kept_on_page(annotation: Annotation, page: [f32; 2], measure: &impl Fn(&str, f32) -> f32) -> Annotation {
+    let shift = keep_inside([0.0, 0.0], annotation.bounds_with(measure), page);
     if shift == [0.0, 0.0] { annotation } else { translated(&annotation, shift) }
 }
 
+/// The annotation at `size`, text broken again for it as `relaid` does, so its box is what it covers once stored.
+fn at_size(annotation: &Annotation, size: f32, page: [f32; 2], measure: &impl Fn(&str, f32) -> f32) -> Annotation {
+    let mut out = annotation.clone();
+    set_size(&mut out, size);
+    relaid(out, page, |piece| measure(piece, size))
+}
+
+/// Whether the box of the annotation, text as wide as `measure` says, is no bigger than a page of `page` points.
+pub fn fits_page(annotation: &Annotation, page: [f32; 2], measure: &impl Fn(&str, f32) -> f32) -> bool {
+    let [l, t, r, b] = annotation.bounds_with(measure);
+    r - l <= page[0] && b - t <= page[1]
+}
+
 /// The annotation moved by `delta` page points and kept on the page; none for a highlight, which sits on its text.
-pub fn moved(annotation: &Annotation, delta: [f32; 2], page: [f32; 2]) -> Option<Annotation> {
+pub fn moved(annotation: &Annotation, delta: [f32; 2], page: [f32; 2], measure: &impl Fn(&str, f32) -> f32) -> Option<Annotation> {
     if matches!(annotation, Annotation::Highlight { .. }) {
         return None;
     }
-    Some(kept_on_page(translated(annotation, delta), page))
+    Some(kept_on_page(translated(annotation, delta), page, measure))
 }
 
-/// The annotation one step larger or smaller, kept on the page: the size of text and marks, the pen of ink, the whole of a
-/// signature. None for what has no size to change.
-pub fn resized(annotation: &Annotation, larger: bool, page: [f32; 2]) -> Option<Annotation> {
-    let mut out = annotation.clone();
+/// What one step larger or smaller comes to.
+#[derive(Debug, PartialEq)]
+pub enum Resize {
+    /// `shown` is kept on the page; `free` is what the step made of the annotation before that, which the next step starts from.
+    Resized { shown: Annotation, free: Annotation },
+    /// Growing would not fit the page; the size is that of text or a mark, which a signature has not.
+    Refused(Option<f32>),
+}
+
+/// The annotation one step larger or smaller, from what the user chose and not from where it was slid to on the page: the size
+/// of text and marks, the pen of ink, the whole of a signature. None for what has no size to change.
+pub fn resized_from(chosen: &Annotation, larger: bool, page: [f32; 2], measure: &impl Fn(&str, f32) -> f32) -> Option<Resize> {
+    let mut out = chosen.clone();
     match &mut out {
-        Annotation::Text { size, .. } | Annotation::Mark { size, .. } => *size = (*size + if larger { 1.0 } else { -1.0 }).clamp(SIZES.0, SIZES.1),
+        Annotation::Text { size, .. } | Annotation::Mark { size, .. } => {
+            let to = (*size + if larger { 1.0 } else { -1.0 }).max(MIN_SIZE);
+            let before = *size;
+            *size = to;
+            let shown = at_size(&out, to, page, measure);
+            if larger && !fits_page(&shown, page, measure) {
+                return Some(Resize::Refused(Some(before)));
+            }
+            return Some(Resize::Resized { shown: kept_on_page(shown, page, measure), free: out });
+        }
         Annotation::Stroke { width, .. } => *width = (*width + if larger { WIDTH_STEP } else { -WIDTH_STEP }).clamp(WIDTHS.0, WIDTHS.1),
         Annotation::Signature { strokes, width, .. } => {
-            let [l, t, r, b] = annotation.bounds();
+            let [l, t, r, b] = chosen.bounds_with(measure);
             let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
             let wanted = if larger { SIGNATURE_SCALE } else { 1.0 / SIGNATURE_SCALE };
             let (w, h) = (r - l, b - t);
             let fits = if larger { w * wanted <= page[0] && h * wanted <= page[1] } else { w.max(h) * wanted >= SIGNATURE_MIN };
+            if !fits && larger {
+                return Some(Resize::Refused(None));
+            }
             let factor = if fits { wanted } else { 1.0 };
             strokes.iter_mut().flatten().for_each(|p| *p = [cx + (p[0] - cx) * factor, cy + (p[1] - cy) * factor]);
-            *width = (*width * factor).clamp(WIDTHS.0, WIDTHS.1);
+            // The pen is kept as it comes to and only the copy on the page is clamped, so that shrinking again restores it.
+            *width *= factor;
+            let mut shown = kept_on_page(out.clone(), page, measure);
+            if let Annotation::Signature { width, .. } = &mut shown {
+                *width = width.clamp(WIDTHS.0, WIDTHS.1);
+            }
+            return Some(Resize::Resized { shown, free: out });
         }
         _ => return None,
     }
-    Some(kept_on_page(out, page))
+    Some(Resize::Resized { shown: kept_on_page(out.clone(), page, measure), free: out })
 }
 
 /// The first and last glyph of the longest run of glyphs in a row whose centres lie in one of `rects`, so that a stray glyph
@@ -193,13 +236,20 @@ pub fn is_sized(annotation: &Annotation) -> bool {
     matches!(annotation, Annotation::Text { .. } | Annotation::Mark { .. } | Annotation::Signature { .. })
 }
 
+/// Sets the size of text or a mark.
+fn set_size(annotation: &mut Annotation, to: f32) {
+    if let Annotation::Text { size, .. } | Annotation::Mark { size, .. } = annotation {
+        *size = to;
+    }
+}
+
 /// The annotation with the corner `corner` of its box dragged to `to`, the opposite corner staying; the size follows the distance
 /// along the diagonal, within the limits of `resized`, and it is kept on the page. None for what has no size.
-pub fn resized_to(annotation: &Annotation, corner: usize, to: [f32; 2], page: [f32; 2]) -> Option<Annotation> {
+pub fn resized_to(annotation: &Annotation, corner: usize, to: [f32; 2], page: [f32; 2], measure: &impl Fn(&str, f32) -> f32) -> Option<Annotation> {
     if !is_sized(annotation) {
         return None;
     }
-    let b = annotation.bounds();
+    let b = annotation.bounds_with(measure);
     let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
     let (c, o) = (corners[corner % 4], corners[(corner + 2) % 4]);
     let d = [c[0] - o[0], c[1] - o[1]];
@@ -210,7 +260,31 @@ pub fn resized_to(annotation: &Annotation, corner: usize, to: [f32; 2], page: [f
     let factor = (((to[0] - o[0]) * d[0] + (to[1] - o[1]) * d[1]) / length).max(0.001);
     let mut out = annotation.clone();
     match &mut out {
-        Annotation::Text { size, .. } | Annotation::Mark { size, .. } => *size = (*size * factor).clamp(SIZES.0, SIZES.1),
+        Annotation::Text { size, .. } | Annotation::Mark { size, .. } => {
+            let (from, wanted) = (*size, (*size * factor).max(MIN_SIZE));
+            // Whether the box at `size`, grown from the corner that stays, lies on the page.
+            let fits = |size: f32| {
+                let [l, t, r, bt] = at_size(annotation, size, page, measure).bounds_with(measure);
+                let (w, h) = (r - l, bt - t);
+                let (x, y) = (if d[0] >= 0.0 { o[0] } else { o[0] - w }, if d[1] >= 0.0 { o[1] } else { o[1] - h });
+                x >= 0.0 && y >= 0.0 && x + w <= page[0] && y + h <= page[1]
+            };
+            let mut best = wanted;
+            if factor > 1.0 && !fits(wanted) {
+                // Dragged past what fits: the largest size that does, found between the size it had and the one asked for.
+                let (mut low, mut high) = (from, wanted);
+                for _ in 0..30 {
+                    let mid = (low + high) / 2.0;
+                    if fits(mid) {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                best = low;
+            }
+            out = at_size(annotation, best, page, measure);
+        }
         Annotation::Signature { strokes, width, .. } => {
             let (w, h) = ((b[2] - b[0]).max(0.001), (b[3] - b[1]).max(0.001));
             let most = (page[0] / w).min(page[1] / h);
@@ -221,18 +295,25 @@ pub fn resized_to(annotation: &Annotation, corner: usize, to: [f32; 2], page: [f
         _ => return None,
     }
     if matches!(out, Annotation::Text { .. } | Annotation::Mark { .. }) {
-        let nb = out.bounds();
+        let nb = out.bounds_with(measure);
         let new = [[nb[0], nb[1]], [nb[2], nb[1]], [nb[2], nb[3]], [nb[0], nb[3]]][(corner + 2) % 4];
         out = translated(&out, [o[0] - new[0], o[1] - new[1]]);
     }
-    Some(kept_on_page(out, page))
+    Some(kept_on_page(out, page, measure))
 }
 
 /// The annotation as a drag that began at `start` on `base` has it with the pointer at `now` (page points).
-pub fn dragged(base: &Annotation, kind: DragKind, start: [f32; 2], now: [f32; 2], page: [f32; 2]) -> Option<Annotation> {
+pub fn dragged(
+    base: &Annotation,
+    kind: DragKind,
+    start: [f32; 2],
+    now: [f32; 2],
+    page: [f32; 2],
+    measure: &impl Fn(&str, f32) -> f32,
+) -> Option<Annotation> {
     match kind {
-        DragKind::Move => moved(base, [now[0] - start[0], now[1] - start[1]], page),
-        DragKind::Corner(corner) => resized_to(base, corner, now, page),
+        DragKind::Move => moved(base, [now[0] - start[0], now[1] - start[1]], page, measure),
+        DragKind::Corner(corner) => resized_to(base, corner, now, page, measure),
     }
 }
 
@@ -287,9 +368,9 @@ impl App {
         if self.layout_page(annotation.page()).is_none() {
             return;
         }
-        let (page, bounds) = (annotation.page(), annotation.bounds());
+        let (page, bounds) = (annotation.page(), self.annotation_bounds(&annotation));
         self.view.reveal(&self.doc.layout, page, bounds);
-        self.mode = Mode::Edit(EditState { original: annotation, count: None, ends: None, drag: None });
+        self.mode = Mode::Edit(EditState { chosen: annotation.clone(), original: annotation, count: None, ends: None, drag: None });
     }
 
     /// The annotation being edited, as it is now.
@@ -359,7 +440,7 @@ impl App {
 
     /// Scrolls to the annotation, which keys may have moved off the screen.
     fn show_edited(&mut self) {
-        let Some((page, bounds)) = self.editing().map(|a| (a.page(), a.bounds())) else { return };
+        let Some((page, bounds)) = self.editing().map(|a| (a.page(), self.annotation_bounds(a))) else { return };
         self.view.reveal(&self.doc.layout, page, bounds);
     }
 
@@ -391,6 +472,10 @@ impl App {
     fn recolor_edited(&mut self, digit: u32) {
         let Some(color) = (digit as usize).checked_sub(1).and_then(|i| self.config.hotbar.colors.get(i)).map(|c| c.rgb()) else { return };
         self.change_edited("colour", |_, a| recolored(a, color));
+        // The colour is no part of where the user put it, so the chosen annotation takes it too and the next resize keeps it.
+        if let Mode::Edit(state) = &mut self.mode {
+            state.chosen = recolored(&state.chosen, color).unwrap_or_else(|| state.chosen.clone());
+        }
     }
 
     fn edit_act(&mut self, action: Action, count: u32) {
@@ -407,11 +492,45 @@ impl App {
         match action {
             Action::AnnotationSmaller | Action::AnnotationLarger => {
                 let larger = action == Action::AnnotationLarger;
-                self.change_edited("size", |app, a| resized(a, larger, app.layout_page(a.page())?));
+                self.resize_edited(larger);
             }
             Action::AnnotationText => self.edit_text(),
             Action::AnnotationDelete => self.delete_edited(),
             _ => self.edit_ends(action, count),
+        }
+    }
+
+    /// One step larger or smaller, from where the user put the annotation rather than from where it was slid to on the page.
+    fn resize_edited(&mut self, larger: bool) {
+        let Mode::Edit(state) = &self.mode else { return };
+        let chosen = state.chosen.clone();
+        let Some(page) = self.layout_page(chosen.page()) else { return };
+        let (shown, free) = match resized_from(&chosen, larger, page, &|l, s| self.text_page_width(l, s)) {
+            None => {
+                self.say(format!("{} has no size", with_article(label(&chosen))));
+                return;
+            }
+            Some(Resize::Refused(size)) => {
+                self.say(match size {
+                    Some(size) => format!("size {size:.1}: the largest that fits the page"),
+                    None => format!("{} is the largest that fits the page", with_article(label(&chosen))),
+                });
+                return;
+            }
+            Some(Resize::Resized { shown, free }) => (shown, free),
+        };
+        self.put_edited(shown);
+        if let Mode::Edit(state) = &mut self.mode {
+            state.chosen = free;
+        }
+        self.show_edited();
+    }
+
+    /// Takes what is stored as the place the user chose, after a move or a drag.
+    fn choose_shown(&mut self) {
+        let shown = self.editing().cloned();
+        if let (Mode::Edit(state), Some(shown)) = (&mut self.mode, shown) {
+            state.chosen = shown;
         }
     }
 
@@ -466,6 +585,7 @@ impl App {
         }
         if let Some(changed) = self.editing().and_then(|a| rehighlighted(a, &text, (anchor, caret))) {
             self.put_edited(changed);
+            self.choose_shown();
             self.show_edited();
         }
     }
@@ -473,11 +593,11 @@ impl App {
     /// What a press at `at` on `page` would drag: a corner of what has a size, or else the annotation, but not a highlight.
     fn edit_grab(&self, page: usize, at: [f32; 2]) -> Option<(DragKind, Annotation)> {
         let current = self.editing().filter(|a| a.page() == page).cloned()?;
-        let b = current.bounds();
+        let b = self.annotation_bounds(&current);
         let reach = (6.0 / self.view.zoom).min((b[2] - b[0]).max(b[3] - b[1]) / 3.0);
         let kind = match corner_near(b, at, reach) {
             Some(corner) if is_sized(&current) => DragKind::Corner(corner),
-            _ if !matches!(current, Annotation::Highlight { .. }) && current.hit(at, 4.0 / self.view.zoom) => DragKind::Move,
+            _ if !matches!(current, Annotation::Highlight { .. }) && self.annotation_hit(&current, at, 4.0 / self.view.zoom) => DragKind::Move,
             _ => return None,
         };
         Some((kind, current))
@@ -508,8 +628,9 @@ impl App {
         let page = drag.base.page();
         let Some(size) = self.layout_page(page) else { return };
         let now = self.view.transform(&self.doc.layout, page).to_page(p);
-        if let Some(changed) = dragged(&drag.base, drag.kind, drag.start, now, size) {
+        if let Some(changed) = dragged(&drag.base, drag.kind, drag.start, now, size, &|l, s| self.text_page_width(l, s)) {
             self.put_edited(changed);
+            self.choose_shown();
         }
     }
 
@@ -527,8 +648,9 @@ impl App {
         self.change_edited("position to move", |app, a| {
             let page = app.layout_page(a.page())?;
             let dir = page_direction(rotation, page, dir);
-            moved(a, [dir[0] * step, dir[1] * step], page)
+            moved(a, [dir[0] * step, dir[1] * step], page, &|l, s| app.text_page_width(l, s))
         });
+        self.choose_shown();
     }
 
     /// Opens the bar with the text of a note or of typed text. The session ends first, with what it changed.
@@ -555,6 +677,10 @@ mod tests {
 
     const PAGE: [f32; 2] = [200.0, 300.0];
 
+    fn helvetica(line: &str, size: f32) -> f32 {
+        crate::store::fitted_width(line, size, 0.0)
+    }
+
     fn inside(a: &Annotation) -> bool {
         let [l, t, r, b] = a.bounds();
         l >= 0.0 && t >= 0.0 && r <= PAGE[0] && b <= PAGE[1]
@@ -574,11 +700,33 @@ mod tests {
     fn a_moved_item_stays_on_the_page() {
         for item in items() {
             for delta in [[-500.0, -500.0], [500.0, 500.0], [-500.0, 500.0], [500.0, -500.0]] {
-                let moved = moved(&item, delta, PAGE).expect("movable");
+                let moved = moved(&item, delta, PAGE, &helvetica).expect("movable");
                 assert!(inside(&moved), "{} left the page", label(&item));
                 assert_ne!(moved, item, "{} did not move", label(&item));
             }
         }
+    }
+
+    #[test]
+    fn text_moved_to_the_right_edge_ends_where_the_clamp_takes_it_to_end() {
+        let text = Annotation::Text { id: 1, page: 0, at: [10.0, 10.0], size: 12.0, text: "awesome".to_owned(), lines: vec![] };
+        let Some(Annotation::Text { at, .. }) = moved(&text, [5000.0, 0.0], PAGE, &helvetica) else { panic!("text moves") };
+        let fitted = crate::store::fitted_width("awesome", 12.0, 0.0);
+        assert!(at[0] + fitted >= PAGE[0] - 0.01, "stopped short of the edge, so the drawing does not pin it there");
+    }
+
+    #[test]
+    fn text_wider_on_screen_than_in_helvetica_is_moved_to_end_on_the_edge() {
+        // Stands for CJK or a wide interface font, which Helvetica's metrics undercount.
+        let wide = |line: &str, size: f32| helvetica(line, size) * 1.8;
+        let text = Annotation::Text { id: 1, page: 0, at: [10.0, 10.0], size: 12.0, text: "awesome".to_owned(), lines: vec![] };
+        let Some(moved) = moved(&text, [5000.0, 0.0], PAGE, &wide) else { panic!("text moves") };
+        let Annotation::Text { at, .. } = &moved else { panic!("still text") };
+        let measured = wide("awesome", 12.0);
+        assert!(at[0] + measured <= PAGE[0] + 0.01, "ends past the page");
+        assert!(at[0] + measured >= PAGE[0] - 0.01, "stops short of the edge");
+        assert!(moved.bounds_with(wide)[2] >= at[0] + measured - 0.01, "the bounds are narrower than the text");
+        assert!(moved.bounds_with(wide)[2] > moved.bounds()[2], "the bounds ignore the measure");
     }
 
     #[test]
@@ -591,31 +739,110 @@ mod tests {
             text: String::new(),
             style: Default::default(),
         };
-        assert_eq!(moved(&highlight, [5.0, 5.0], PAGE), None);
+        assert_eq!(moved(&highlight, [5.0, 5.0], PAGE, &helvetica), None);
+    }
+
+    /// One step as the session takes it: what is shown and what the next step starts from; a refused step changes nothing.
+    fn step(chosen: &Annotation, larger: bool, page: [f32; 2]) -> Option<(Annotation, Annotation)> {
+        match resized_from(chosen, larger, page, &helvetica)? {
+            Resize::Resized { shown, free } => Some((shown, free)),
+            Resize::Refused(_) => Some((kept_on_page(chosen.clone(), page, &helvetica), chosen.clone())),
+        }
+    }
+
+    /// What is shown after one step.
+    fn resized(annotation: &Annotation, larger: bool, page: [f32; 2], _measure: &impl Fn(&str, f32) -> f32) -> Option<Annotation> {
+        step(annotation, larger, page).map(|(shown, _)| shown)
     }
 
     #[test]
     fn growing_never_leaves_the_page() {
         for item in items() {
-            let mut grown = item.clone();
+            let (mut grown, mut free) = (item.clone(), item.clone());
             for _ in 0..200 {
-                if let Some(next) = resized(&grown, true, PAGE) {
-                    grown = next;
+                if let Some(next) = step(&free, true, PAGE) {
+                    (grown, free) = next;
                 }
             }
             assert!(inside(&grown) || matches!(grown, Annotation::Text { .. }), "{}", label(&item));
         }
-        assert_eq!(resized(&items()[0], true, PAGE), None, "a note has one size");
+        assert_eq!(resized(&items()[0], true, PAGE, &helvetica), None, "a note has one size");
+    }
+
+    #[test]
+    fn a_mark_grows_past_72_while_it_fits_the_page_and_no_further() {
+        let page = [1000.0, 1000.0];
+        let mark = Annotation::Mark { id: 1, page: 0, at: [500.0, 500.0], size: 72.0, mark: MarkKind::Check };
+        let (mut grown, mut free) = (mark.clone(), mark.clone());
+        for _ in 0..2000 {
+            (grown, free) = step(&free, true, page).expect("a step");
+        }
+        let Annotation::Mark { size, .. } = grown else { panic!("a mark") };
+        assert!(size > 72.0, "it grew past 72");
+        assert!(fits_page(&grown, page, &helvetica), "it still fits the page");
+        let again = resized(&grown, true, page, &helvetica).expect("a step");
+        assert_eq!(again, grown, "one more step would not fit");
+    }
+
+    #[test]
+    fn dragging_a_corner_of_text_or_a_mark_far_out_stops_at_the_page_instead_of_leaving_it() {
+        let page = [300.0, 300.0];
+        let text = Annotation::Text { id: 1, page: 0, at: [100.0, 100.0], size: 12.0, text: "some words".to_owned(), lines: vec![] };
+        let mark = Annotation::Mark { id: 2, page: 0, at: [100.0, 100.0], size: 12.0, mark: MarkKind::Check };
+        for item in [text, mark] {
+            let b = item.bounds_with(helvetica);
+            let area = |[l, t, r, bt]: [f32; 4]| (r - l) * (bt - t);
+            for corner in 0..4 {
+                let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+                let (c, o) = (corners[corner], corners[(corner + 2) % 4]);
+                let out = [c[0] + (c[0] - o[0]) * 500.0, c[1] + (c[1] - o[1]) * 500.0];
+                let dragged = resized_to(&item, corner, out, page, &helvetica).expect("sized");
+                assert!(fits_page(&dragged, page, &helvetica), "{} corner {corner}", label(&item));
+                let [l, t, r, bt] = dragged.bounds_with(helvetica);
+                assert!(l >= -0.01 && t >= -0.01 && r <= page[0] + 0.01 && bt <= page[1] + 0.01, "{} corner {corner}", label(&item));
+                assert!(area([l, t, r, bt]) > area(b), "{} corner {corner} grew", label(&item));
+                let after = [[l, t], [r, t], [r, bt], [l, bt]][(corner + 2) % 4];
+                assert!((after[0] - o[0]).abs() < 0.01 && (after[1] - o[1]).abs() < 0.01, "{} corner {corner}: {after:?} is not {o:?}", label(&item));
+                let touches = l <= 1.0 || t <= 1.0 || r >= page[0] - 1.0 || bt >= page[1] - 1.0;
+                assert!(touches, "{} corner {corner} reaches a page edge", label(&item));
+            }
+        }
+    }
+
+    #[test]
+    fn text_that_would_not_fit_the_page_once_broken_again_does_not_grow_by_key_or_drag_and_still_shrinks() {
+        // Wider than the page in one line, and two lines of it are taller than the page.
+        let page = [60.0, 40.0];
+        let text = Annotation::Text { id: 1, page: 0, at: [0.0, 5.0], size: 20.0, text: "a rather long line".to_owned(), lines: vec![] };
+        let Some(Annotation::Text { size, .. }) = resized(&text, true, page, &helvetica) else { panic!("text") };
+        assert_eq!(size, 20.0, "no growing while it does not fit");
+        assert_eq!(resized_from(&text, true, page, &helvetica), Some(Resize::Refused(Some(20.0))), "the refusal is told");
+        let Some(Annotation::Text { size, .. }) = resized(&text, false, page, &helvetica) else { panic!("text") };
+        assert!(size < 20.0, "shrinking works");
+        let b = text.bounds_with(helvetica);
+        let Some(Annotation::Text { size, .. }) = resized_to(&text, 2, [b[2] + 100.0, b[3] + 100.0], page, &helvetica) else { panic!("text") };
+        assert!(size <= 20.0, "no growing by drag either");
+    }
+
+    #[test]
+    fn text_wider_than_the_page_in_one_line_grows_while_it_fits_broken_again() {
+        let page = [60.0, 300.0];
+        let text = Annotation::Text { id: 1, page: 0, at: [0.0, 20.0], size: 20.0, text: "a rather long line".to_owned(), lines: vec![] };
+        let Some(Annotation::Text { size, lines, .. }) = resized(&text, true, page, &helvetica) else { panic!("text") };
+        assert!(size > 20.0, "grown, as typing it would allow");
+        assert!(lines.len() > 1, "broken again for the new size");
     }
 
     #[test]
     fn a_signature_stays_within_the_page_and_above_the_least_size() {
         let sig = items().into_iter().find(|a| matches!(a, Annotation::Signature { .. })).expect("a signature");
-        let (mut big, mut small) = (sig.clone(), sig);
+        let (mut big, mut small) = (sig.clone(), sig.clone());
+        let (mut big_free, mut small_free) = (sig.clone(), sig);
         for _ in 0..200 {
-            big = resized(&big, true, PAGE).unwrap_or(big);
-            small = resized(&small, false, PAGE).unwrap_or(small);
+            (big, big_free) = step(&big_free, true, PAGE).expect("a step");
+            (small, small_free) = step(&small_free, false, PAGE).expect("a step");
         }
+        assert_eq!(resized_from(&big_free, true, PAGE, &helvetica), Some(Resize::Refused(None)), "a signature at its largest says so");
         let [l, t, r, b] = big.bounds();
         assert!(r - l <= PAGE[0] + 0.01 && b - t <= PAGE[1] + 0.01);
         let [l, t, r, b] = small.bounds();
@@ -623,13 +850,59 @@ mod tests {
     }
 
     #[test]
+    fn growing_beside_an_edge_and_shrinking_again_returns_to_where_it_was() {
+        let text = Annotation::Text { id: 1, page: 0, at: [170.0, 20.0], size: 12.0, text: "word".to_owned(), lines: vec![] };
+        let mark = Annotation::Mark { id: 2, page: 0, at: [193.0, 20.0], size: 12.0, mark: MarkKind::Dot };
+        let sig = Annotation::Signature { id: 3, page: 0, strokes: vec![vec![[120.0, 10.0], [190.0, 40.0]]], width: 0.6 };
+        for start in [text, mark, sig] {
+            // The session keeps the chosen annotation; the page shows it slid inside.
+            let (mut shown, mut chosen) = (start.clone(), start.clone());
+            let mut crossed = false;
+            for larger in std::iter::repeat_n(true, 8).chain(std::iter::repeat_n(false, 8)) {
+                (shown, chosen) = step(&chosen, larger, PAGE).expect("sized");
+                assert!(inside(&shown), "{} left the page", label(&start));
+                crossed |= larger && shown.bounds()[2] >= PAGE[0] - 0.01;
+            }
+            assert!(crossed, "{} never reached the edge", label(&start));
+            if let (Annotation::Signature { width: back, .. }, Annotation::Signature { width: was, .. }) = (&chosen, &start) {
+                assert!((back - was).abs() < 0.001, "the pen did not come back: {back} {was}");
+            }
+            let (a, b) = (shown.bounds(), start.bounds());
+            assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01), "{} did not come back: {a:?} {b:?}", label(&start));
+        }
+    }
+
+    #[test]
+    fn text_that_wraps_when_grown_unwraps_to_its_lines_when_shrunk_again() {
+        let page = [120.0, 300.0];
+        let text = "one two three four".to_owned();
+        let at = [60.0, 40.0];
+        let start = Annotation::Text { id: 1, page: 0, at, size: 8.0, text, lines: vec![] };
+        let (mut shown, mut chosen) = (start.clone(), start.clone());
+        let mut wrapped = false;
+        for larger in std::iter::repeat_n(true, 10).chain(std::iter::repeat_n(false, 10)) {
+            (shown, chosen) = step(&chosen, larger, page).expect("text");
+            wrapped |= matches!(&shown, Annotation::Text { lines, .. } if lines.len() > 1);
+        }
+        assert!(wrapped, "it wrapped on the way up");
+        let (Annotation::Text { size, lines, at: back, .. }, Some(Annotation::Text { lines: first, at: was, .. })) =
+            (&shown, Some(kept_on_page(at_size(&start, 8.0, page, &helvetica), page, &helvetica)))
+        else {
+            panic!("text")
+        };
+        assert_eq!(*size, 8.0);
+        assert_eq!(lines, &first, "the lines are those of the original size");
+        assert!((back[0] - was[0]).abs() < 0.01 && (back[1] - was[1]).abs() < 0.01, "back where it was: {back:?} {was:?}");
+    }
+
+    #[test]
     fn a_session_is_one_step_and_one_undo_restores_the_original() {
         let original = items().remove(2);
         let mut current = original.clone();
         for dir in [[4.0, 0.0], [0.0, 4.0], [-400.0, 0.0]] {
-            current = moved(&current, dir, PAGE).unwrap_or(current);
+            current = moved(&current, dir, PAGE, &helvetica).unwrap_or(current);
         }
-        current = resized(&current, true, PAGE).unwrap_or(current);
+        current = resized(&current, true, PAGE, &helvetica).unwrap_or(current);
         assert_ne!(current, original);
         let step = finish(&original, &current).expect("it changed");
         let mut list = vec![current];
@@ -651,9 +924,9 @@ mod tests {
                 if !inside(&item) {
                     continue;
                 }
-                let mut grown = item.clone();
+                let (mut grown, mut free) = (item.clone(), item.clone());
                 for _ in 0..4 {
-                    grown = resized(&grown, true, PAGE).unwrap_or(grown);
+                    (grown, free) = step(&free, true, PAGE).unwrap_or((grown, free));
                     assert!(inside(&grown), "{} left the page at {at:?}", label(&item));
                 }
             }
@@ -663,7 +936,7 @@ mod tests {
     #[test]
     fn undoing_a_session_that_ends_in_deleting_restores_the_original() {
         let original = items().remove(2);
-        let moved_then = moved(&original, [30.0, 0.0], PAGE).unwrap();
+        let moved_then = moved(&original, [30.0, 0.0], PAGE, &helvetica).unwrap();
         // What delete_edited records: the original, though the stored item had moved.
         let mut list: Vec<Annotation> = vec![];
         assert_ne!(moved_then, original);
@@ -769,7 +1042,7 @@ mod tests {
     fn a_dragged_item_stays_on_the_page() {
         for item in items() {
             for now in [[-500.0, -500.0], [900.0, 900.0], [-500.0, 900.0], [900.0, -500.0]] {
-                let moved = dragged(&item, DragKind::Move, [20.0, 20.0], now, PAGE).expect("movable");
+                let moved = dragged(&item, DragKind::Move, [20.0, 20.0], now, PAGE, &helvetica).expect("movable");
                 assert!(inside(&moved), "{} left the page", label(&item));
                 assert_ne!(moved, item, "{} did not move", label(&item));
             }
@@ -783,14 +1056,14 @@ mod tests {
             let corners = [[l, t], [r, t], [r, b], [l, b]];
             for (i, c) in corners.into_iter().enumerate() {
                 let o = corners[(i + 2) % 4];
-                let grown = dragged(&item, DragKind::Corner(i), c, [o[0] + (c[0] - o[0]) * 2.0, o[1] + (c[1] - o[1]) * 2.0], PAGE);
+                let grown = dragged(&item, DragKind::Corner(i), c, [o[0] + (c[0] - o[0]) * 2.0, o[1] + (c[1] - o[1]) * 2.0], PAGE, &helvetica);
                 let grown = grown.expect("sized");
                 assert!(inside(&grown) || matches!(grown, Annotation::Text { .. }), "{} left the page", label(&item));
                 let [gl, gt, gr, gb] = grown.bounds();
                 assert!((gr - gl) * (gb - gt) > (r - l) * (b - t), "{} did not grow", label(&item));
             }
         }
-        assert_eq!(dragged(&items()[0], DragKind::Corner(0), [0.0; 2], [5.0, 5.0], PAGE), None, "a note has no size");
+        assert_eq!(dragged(&items()[0], DragKind::Corner(0), [0.0; 2], [5.0, 5.0], PAGE, &helvetica), None, "a note has no size");
     }
 
     #[test]

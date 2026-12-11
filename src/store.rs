@@ -45,9 +45,9 @@ pub enum MarkKind {
     Line,
 }
 
-/// How wide `text` is when written at `size`, never less than it really is in the interface font or
-/// the Helvetica the export uses: a rough bound by the width of each letter's kind. The clamp uses `fitted_width`;
-/// this is for picking (the bounds) and, with the Helvetica width, for the exported box, so see `wide_text_width`.
+/// A rough width of `text` written at `size`, by the width of each letter's kind. It is only a guess and can be less than the
+/// real width (CJK and emoji, or a wider interface font); the bounds and the clamp use `fitted_width` instead, and the
+/// exported box uses `wide_text_width`.
 pub fn text_width(text: &str, size: f32) -> f32 {
     let em: f32 = text
         .chars()
@@ -75,11 +75,17 @@ pub fn fitted_width(text: &str, size: f32, screen: f32) -> f32 {
     helvetica.max(screen)
 }
 
+/// How far right text is drawn so it ends on the page's right edge: when it starts at `start` and its `fitted` width
+/// (see `fitted_width`) reaches `page_width`, the drawn text, `drawn` wide and narrower than that, is moved by the difference.
+pub fn right_edge_shift(start: f32, fitted: f32, drawn: f32, page_width: f32) -> f32 {
+    if start + fitted >= page_width - 0.01 { (fitted - drawn).max(0.0) } else { 0.0 }
+}
+
 /// Where text of `lines` lines, each `size * 1.2` tall, put with its top left at `at`, starts on a page of `page` size: its
-/// start is moved left only so a box `4 * size` wide fits (`text_layout` moves it further for the text's width), and one that would end below the page is moved up, pinned to the top if
+/// start is moved left only so a box `width` wide fits, and one that would end below the page is moved up, pinned to the top if
 /// it is taller than the page.
-pub fn text_origin(at: [f32; 2], lines: usize, size: f32, page: [f32; 2]) -> [f32; 2] {
-    crate::hint::keep_inside(at, [0.0, 0.0, size * 4.0, text_height(lines, size)], page)
+pub fn text_origin(at: [f32; 2], lines: usize, width: f32, size: f32, page: [f32; 2]) -> [f32; 2] {
+    crate::hint::keep_inside(at, [0.0, 0.0, width, text_height(lines, size)], page)
 }
 
 /// How tall `lines` lines of text of `size` are, as the export lays them out.
@@ -98,9 +104,8 @@ pub fn text_layout(at: [f32; 2], text: &str, size: f32, page: [f32; 2], measure:
     let lines = wrap_lines(text, page[0], &measure);
     let paragraphs = text.replace("\r\n", "\n").split(['\n', '\r']).count();
     let widest = lines.iter().map(|l| measure(l)).fold(0.0, f32::max);
-    let start = text_origin(at, 1, size, page)[0];
-    let x = if lines.len() > paragraphs { 0.0 } else { start.min(page[0] - widest).max(0.0) };
-    (text_origin([x, at[1]], lines.len(), size, page), lines)
+    let x = if lines.len() > paragraphs { 0.0 } else { at[0].min(page[0] - widest).max(0.0) };
+    (text_origin([x, at[1]], lines.len(), widest.min(page[0]), size, page), lines)
 }
 
 /// `text` broken into lines no wider than `width` as `measure` says (the width of a piece of text in page points): at
@@ -280,16 +285,22 @@ impl Annotation {
 
     /// The box around it, in page points.
     pub fn bounds(&self) -> [f32; 4] {
+        self.bounds_with(|line, size| fitted_width(line, size, 0.0))
+    }
+
+    /// `bounds` with `measure` giving how wide a line of text is at a size, in page points.
+    pub fn bounds_with(&self, measure: impl Fn(&str, f32) -> f32) -> [f32; 4] {
         let start = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
         match self {
             Self::Highlight { rects, .. } => rects.iter().copied().fold(start, crate::hint::union),
             Self::Stroke { points, .. } => points.iter().map(|p| [p[0], p[1], p[0], p[1]]).fold(start, crate::hint::union),
             Self::Note { at, .. } => [at[0], at[1], at[0] + NOTE_SIDE, at[1] + NOTE_SIDE],
             // Near enough for picking it: the lines are those stored, and the interface font, which the screen breaks them for and
-            // which `bounds` cannot see, may give more of them and move the text up.
+            // which `bounds` cannot see, may give more of them and move the text up. As wide as the clamp takes the text to be
+            // (see `fitted_width`), so text kept on the page by its bounds ends on the edge, where the drawing pins it.
             Self::Text { at, size, text, lines, .. } => {
                 let shown = text_lines(text, lines);
-                [at[0], at[1], at[0] + widest(&shown, *size), at[1] + text_height(shown.len(), *size)]
+                [at[0], at[1], at[0] + shown.iter().map(|l| measure(l, *size)).fold(0.0, f32::max), at[1] + text_height(shown.len(), *size)]
             }
             Self::Mark { at, size, mark, .. } => mark_rect(*mark, *at, *size),
             Self::Signature { strokes, .. } => strokes.iter().flatten().map(|p| [p[0], p[1], p[0], p[1]]).fold(start, crate::hint::union),
@@ -297,7 +308,8 @@ impl Annotation {
     }
 
     /// Whether the point (page points) touches it, within `reach`.
-    pub fn hit(&self, at: [f32; 2], reach: f32) -> bool {
+    /// Text is as wide as `measure` says, as in `bounds_with`.
+    pub fn hit(&self, at: [f32; 2], reach: f32, measure: impl Fn(&str, f32) -> f32) -> bool {
         match self {
             Self::Highlight { rects, .. } => {
                 rects.iter().any(|r| (r[0] - reach..=r[2] + reach).contains(&at[0]) && (r[1] - reach..=r[3] + reach).contains(&at[1]))
@@ -308,7 +320,7 @@ impl Annotation {
                     || points.first().is_some_and(|p| distance_to_segment(at, *p, *p) <= reach)
             }
             Self::Note { .. } | Self::Text { .. } | Self::Mark { .. } | Self::Signature { .. } => {
-                let b = self.bounds();
+                let b = self.bounds_with(measure);
                 (b[0] - reach..=b[2] + reach).contains(&at[0]) && (b[1] - reach..=b[3] + reach).contains(&at[1])
             }
         }
@@ -885,11 +897,9 @@ mod tests {
         let (at, lines) = layout([150.0, 50.0], long);
         assert!(lines.len() > 1 && at[0] == 0.0);
         assert!(lines.iter().all(|l| helvetica(l) <= page[0] + 0.01));
-        // Near the edge the start still leaves room for a box four sizes wide.
-        assert!(layout([199.0, 50.0], "").0[0] + size * 4.0 <= page[0]);
         // Lines that would pass the bottom move up; too many are pinned to the top.
-        assert!(text_origin([10.0, 290.0], 3, size, page)[1] + text_height(3, size) <= page[1] + 0.001);
-        assert_eq!(text_origin([10.0, 290.0], 100, size, page)[1], 0.0);
+        assert!(text_origin([10.0, 290.0], 3, 40.0, size, page)[1] + text_height(3, size) <= page[1] + 0.001);
+        assert_eq!(text_origin([10.0, 290.0], 100, 40.0, size, page)[1], 0.0);
         assert_eq!(layout([0.0, 290.0], &"word ".repeat(200)).0[1], 0.0);
     }
 
@@ -906,6 +916,50 @@ mod tests {
             assert_eq!(wrap_lines(text, short, helvetica).len(), 1, "{text}");
             let (at, lines) = text_layout([page[0] - 1.0, 50.0], text, size, page, helvetica);
             assert_eq!(lines, [text], "{at:?}");
+        }
+    }
+
+    #[test]
+    fn text_pinned_to_the_right_edge_is_drawn_to_end_on_it() {
+        let page = 200.0;
+        // Helvetica is wider than the interface font: the drawn text is moved right to the edge.
+        let shift = right_edge_shift(page - 50.0, 50.0, 46.0, page);
+        assert!(shift > 0.0);
+        assert!((page - 50.0 + shift + 46.0 - page).abs() < 0.01);
+        // Text that stops short of the edge is drawn where it is.
+        assert_eq!(right_edge_shift(20.0, 50.0, 46.0, page), 0.0);
+        // Drawn wider than fitted (the interface font is wider): no shift, never negative.
+        assert_eq!(right_edge_shift(150.0, 50.0, 55.0, 200.0), 0.0);
+    }
+
+    #[test]
+    fn text_layout_at_the_edges_keeps_every_line_on_the_page() {
+        let (page, size) = ([200.0, 300.0], 12.0);
+        // Empty text has no width to slide for: it stays where it was put.
+        assert_eq!(text_layout([199.0, 50.0], "", size, page, helvetica).0, [199.0, 50.0]);
+        // Lines the user broke slide as a block so the widest ends on the edge.
+        let (at, lines) = text_layout([199.0, 50.0], "ab\nabcdef", size, page, helvetica);
+        assert_eq!(lines.len(), 2);
+        assert!((at[0] + helvetica("abcdef") - page[0]).abs() < 0.01);
+        // Wrapped text starts at the left edge, and its box fits the page at the bottom too.
+        let (at, lines) = text_layout([150.0, 290.0], &"word ".repeat(40), size, page, helvetica);
+        assert!(lines.len() > 1 && at[0] == 0.0);
+        assert!(at[1] >= 0.0 && at[1] + text_height(lines.len(), size) <= page[1] + 0.001);
+        // Near the bottom-right corner a single line moves up and left, never off the page.
+        let (at, _) = text_layout([199.0, 299.0], "Hi", size, page, helvetica);
+        assert!(at[0] + helvetica("Hi") <= page[0] + 0.01 && at[1] + text_height(1, size) <= page[1] + 0.001);
+    }
+
+    #[test]
+    fn text_put_at_the_right_edge_ends_at_it_and_slides_left_as_it_grows() {
+        let (page, size) = ([200.0, 300.0], 12.0);
+        let mut last_start = f32::MAX;
+        for text in ["a", "ab", "abc d", "abc def ghi"] {
+            let (at, lines) = text_layout([page[0] - 1.0, 50.0], text, size, page, helvetica);
+            assert_eq!(lines.len(), 1);
+            assert!((at[0] + helvetica(text) - page[0]).abs() < 0.01, "{text}: {at:?}");
+            assert!(at[0] < last_start);
+            last_start = at[0];
         }
     }
 
@@ -1410,7 +1464,7 @@ mod tests {
     #[test]
     fn notes_and_marks_are_hit_inside_their_box() {
         let note = Annotation::Note { id: 1, page: 0, at: [10.0, 10.0], color: [0; 3], text: String::new() };
-        assert!(note.hit([20.0, 20.0], 0.0) && !note.hit([40.0, 20.0], 0.0));
+        assert!(note.hit([20.0, 20.0], 0.0, |l, s| fitted_width(l, s, 0.0)) && !note.hit([40.0, 20.0], 0.0, |l, s| fitted_width(l, s, 0.0)));
         let line = Annotation::Mark { id: 1, page: 0, at: [50.0, 50.0], size: 12.0, mark: MarkKind::Line };
         assert_eq!(line.bounds(), [32.0, 48.0, 68.0, 52.0]);
     }
@@ -1453,14 +1507,14 @@ mod tests {
 
     #[test]
     fn hits_follow_the_shape() {
-        assert!(highlight(1).hit([30.0, 15.0], 0.0));
-        assert!(!highlight(1).hit([30.0, 25.0], 0.0));
-        assert!(highlight(1).hit([30.0, 25.0], 6.0));
+        assert!(highlight(1).hit([30.0, 15.0], 0.0, |l, s| fitted_width(l, s, 0.0)));
+        assert!(!highlight(1).hit([30.0, 25.0], 0.0, |l, s| fitted_width(l, s, 0.0)));
+        assert!(highlight(1).hit([30.0, 25.0], 6.0, |l, s| fitted_width(l, s, 0.0)));
         let line = Annotation::Stroke { id: 1, page: 0, points: vec![[0.0, 0.0], [100.0, 0.0]], color: [0, 0, 0], width: 2.0 };
-        assert!(line.hit([50.0, 2.0], 2.0));
-        assert!(!line.hit([50.0, 9.0], 2.0));
+        assert!(line.hit([50.0, 2.0], 2.0, |l, s| fitted_width(l, s, 0.0)));
+        assert!(!line.hit([50.0, 9.0], 2.0, |l, s| fitted_width(l, s, 0.0)));
         let dot = Annotation::Stroke { id: 1, page: 0, points: vec![[5.0, 5.0]], color: [0, 0, 0], width: 2.0 };
-        assert!(dot.hit([5.0, 6.0], 0.0));
+        assert!(dot.hit([5.0, 6.0], 0.0, |l, s| fitted_width(l, s, 0.0)));
     }
 
     #[test]

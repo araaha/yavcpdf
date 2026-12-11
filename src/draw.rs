@@ -5,7 +5,7 @@ use egui::epaint::{TextShape, Vertex};
 use egui::{Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, ViewportBuilder, ViewportId, pos2, vec2};
 use pdfcraft_render::{RenderRequest, Tile, device_pixels, effective_scale};
 
-use crate::app::{App, Bar, BarKind, Entry, EntryKind, FieldSign, FillItem, Mode, PlaceItem, PlaceState, SignPlace, Tool, ZOOM_SETTLE};
+use crate::app::{App, Bar, BarKind, Entry, EntryKind, FieldSign, FillItem, Mode, PlaceItem, PlaceState, Tool, ZOOM_SETTLE};
 use crate::cache::TileKey;
 use crate::config::{CaretType, Color};
 use crate::hint::{HintState, LabelLayout, Metrics, PAD, Purpose, Target, fitted_size, ink_extent, label_chars, label_layout, next_and_later};
@@ -26,15 +26,30 @@ const NOTE_WIDTH: f32 = 280.0;
 /// how many sizes zooming goes through. Rounded down, so the text is never wider on screen than `size` makes it
 /// (the width kept on the page is measured from `size`). Below 4 px it goes in quarter pixels, as a 4 px floor would be wider; under a
 /// quarter pixel it is 0, which is not drawn at all (nothing shows, and each size would be a font of its own). Above 48 px it goes in
-/// steps of 4, losing at most a twelfth.
+/// steps of 4, losing at most a twelfth. Fonts are rasterised only up to `MAX_FONT_PIXELS` (see `raster_pixels`).
 fn text_pixels(size: f32) -> f32 {
     if size < 4.0 {
         if size < 0.25 { 0.0 } else { (size * 4.0).floor() / 4.0 }
     } else if size < 48.0 {
         size.floor()
     } else {
-        ((size / 4.0).floor() * 4.0).min(512.0)
+        (size / 4.0).floor() * 4.0
     }
+}
+
+/// The largest font rasterised; text wanted larger is laid out at this and scaled up.
+const MAX_FONT_PIXELS: f32 = 512.0;
+
+/// The font size to lay `pixels` of text out at, and how much the laid-out text is scaled to reach `pixels`. Text above the
+/// limit is an upscaled bitmap, so it looks softer than text rasterised at its size.
+fn raster_pixels(pixels: f32) -> (f32, f32) {
+    let raster = pixels.min(MAX_FONT_PIXELS);
+    (raster, if raster > 0.0 { pixels / raster } else { 1.0 })
+}
+
+/// The transform that scales by `scale` about `pos`, which it leaves where it is.
+fn scaled_about(pos: Pos2, scale: f32) -> egui::emath::TSTransform {
+    egui::emath::TSTransform::new(pos.to_vec2() * (1.0 - scale), scale)
 }
 
 /// The ink of a mark as a colour with no transparency, what it makes of a page of `page` colour: strokes that overlap then do not
@@ -378,56 +393,70 @@ impl App {
     }
 
     /// Lines of text, the first with its top left at `top`, each below the last as the export lays them out. Returns how wide
-    /// the widest is, in page points, and how tall they are all together.
-    fn draw_text_lines(&self, painter: &Painter, view: &View, page: usize, top: [f32; 2], size: f32, lines: &[&str]) -> [f32; 2] {
+    /// the widest is, in page points, and how tall they are all together, and how far right they were drawn
+    /// so text that reaches the page's right edge ends on it.
+    fn draw_text_lines(&self, painter: &Painter, view: &View, page: usize, top: [f32; 2], size: f32, lines: &[&str]) -> ([f32; 2], f32) {
         let t = view.transform(&self.doc.layout, page);
         // Turned with the page, as the export writes it.
         let angle = f32::from(self.doc.layout.rotation).to_radians();
         let pixels = text_pixels(size * view.zoom);
         if pixels <= 0.0 {
-            return [crate::store::widest(lines, size), crate::store::text_height(lines.len(), size)];
+            return ([crate::store::widest(lines, size), crate::store::text_height(lines.len(), size)], 0.0);
         }
-        let font = FontId::proportional(pixels);
-        let (mut width, mut last) = (0.0_f32, 0.0_f32);
-        for (i, line) in lines.iter().enumerate() {
-            let galley = painter.layout_no_wrap((*line).to_owned(), font.clone(), self.ink());
-            width = width.max(galley.size().x / view.zoom);
-            last = galley.size().y / view.zoom;
-            let start = [top[0], top[1] + i as f32 * size * 1.2];
-            painter.add(TextShape::new(t.point(start), galley, self.ink()).with_angle(angle));
+        let (raster, scale) = raster_pixels(pixels);
+        let font = FontId::proportional(raster);
+        let galleys: Vec<_> = lines.iter().map(|line| painter.layout_no_wrap((*line).to_owned(), font.clone(), self.ink())).collect();
+        let width = galleys.iter().map(|g| g.size().x * scale / view.zoom).fold(0.0, f32::max);
+        let last = galleys.last().map_or(0.0, |g| g.size().y * scale / view.zoom);
+        let fitted = lines.iter().map(|l| self.text_page_width(l, size)).fold(0.0, f32::max);
+        let page_width = self.doc.layout.page_sizes.get(page).map_or(f32::MAX, |p| p[0]);
+        let shift = crate::store::right_edge_shift(top[0], fitted, width, page_width);
+        for (i, galley) in galleys.into_iter().enumerate() {
+            let start = [top[0] + shift, top[1] + i as f32 * size * 1.2];
+            let mut shape = TextShape::new(t.point(start), galley, self.ink());
+            if scale != 1.0 {
+                // Scaled about its own origin, so large text is drawn at its size although it was laid out smaller.
+                shape.transform(scaled_about(shape.pos, scale));
+            }
+            painter.add(shape.with_angle(angle));
         }
-        [width, lines.len().saturating_sub(1) as f32 * size * 1.2 + last]
+        ([width, lines.len().saturating_sub(1) as f32 * size * 1.2 + last], shift)
     }
 
     /// Text with its top left at `top`, outlined in the accent colour.
-    fn draw_text_preview(&self, painter: &Painter, view: &View, page: usize, top: [f32; 2], lines: &[&str]) {
+    fn draw_text_preview(&self, painter: &Painter, view: &View, page: usize, top: [f32; 2], size: f32, lines: &[&str]) {
         let t = view.transform(&self.doc.layout, page);
         let accent = self.config.active_theme().ui_accent.egui();
-        let extent = self.draw_text_lines(painter, view, page, top, self.fill_size, lines);
-        painter.rect_stroke(t.rect(text_preview_rect(top, extent)), 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Outside);
+        let (extent, shift) = self.draw_text_lines(painter, view, page, top, size, lines);
+        painter.rect_stroke(t.rect(text_preview_rect([top[0] + shift, top[1]], extent)), 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Outside);
+    }
+
+    /// The empty box and caret of text not typed yet, with its top left at `top`, kept on the page for show.
+    fn draw_empty_text_box(&self, painter: &Painter, view: &View, page: usize, top: [f32; 2], size: f32) {
+        let t = view.transform(&self.doc.layout, page);
+        let page_width = self.doc.layout.page_sizes.get(page).map_or(f32::MAX, |p| p[0]);
+        let rect = empty_text_box(top, size, self.text_page_width("W", size), page_width);
+        let [from, to] = caret_segment(rect, size * 0.1);
+        painter.line_segment([t.point(from), t.point(to)], Stroke::new(1.5, self.ink()));
+        let accent = self.config.active_theme().ui_accent.egui();
+        painter.rect_stroke(t.rect(rect), 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Outside);
     }
 
     /// The text being typed for the page, where it will land.
     fn draw_text_entry(&self, painter: &Painter, view: &View, entry: &Entry, typed: &str) {
         let text = typed.trim();
+        let size = self.entry_text_size(entry);
         if text.is_empty() {
-            let (size, t) = (self.fill_size, view.transform(&self.doc.layout, entry.page));
-            let page_width = self.doc.layout.page_sizes.get(entry.page).map_or(f32::MAX, |p| p[0]);
-            let at = [entry.at[0].min(page_width - size * 4.0).max(0.0), entry.at[1]];
-            let rect = text_preview_rect(at, [size * 4.0, size]);
-            let [from, to] = caret_segment(rect, size * 0.1);
-            painter.line_segment([t.point(from), t.point(to)], Stroke::new(1.5, self.ink()));
-            let accent = self.config.active_theme().ui_accent.egui();
-            painter.rect_stroke(t.rect(rect), 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Outside);
+            self.draw_empty_text_box(painter, view, entry.page, entry.at, size);
             return;
         }
-        let (top, lines) = self.text_layout(entry.page, entry.at, text);
-        self.draw_text_preview(painter, view, entry.page, top, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let (top, lines) = self.text_layout_sized(entry.page, entry.at, text, size);
+        self.draw_text_preview(painter, view, entry.page, top, size, &lines.iter().map(String::as_str).collect::<Vec<_>>());
     }
 
     /// Where the item being placed will go: the item itself, outlined in the accent colour.
     fn draw_place_preview(&self, painter: &Painter, view: &View, state: &PlaceState) {
-        let (page, at) = (state.page, state.at);
+        let (page, at) = (state.page, self.shown_place(state));
         let t = view.transform(&self.doc.layout, page);
         let accent = self.config.active_theme().ui_accent.egui();
         let size = self.fill_size;
@@ -445,12 +474,9 @@ impl App {
                 let top = self.text_top(at);
                 if state.item == PlaceItem::Fill(FillItem::Date) {
                     let (top, lines) = self.text_layout(page, top, &self.date_text());
-                    self.draw_text_preview(painter, view, page, top, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+                    self.draw_text_preview(painter, view, page, top, self.fill_size, &lines.iter().map(String::as_str).collect::<Vec<_>>());
                 } else {
-                    let rect = text_preview_rect(top, [size * 4.0, size]);
-                    let [from, to] = caret_segment(rect, size * 0.1);
-                    painter.line_segment([t.point(from), t.point(to)], Stroke::new(1.5, self.ink()));
-                    outline(rect);
+                    self.draw_empty_text_box(painter, view, page, top, self.fill_size);
                 }
             }
             PlaceItem::Fill(FillItem::Sign) => {
@@ -458,10 +484,11 @@ impl App {
                 match &self.signature {
                     Some(saved) => {
                         let [r, g, b, _] = accent.to_array();
-                        let (place, offset) = match state.field {
-                            Some(field) => (SignPlace::Field(page, field.rect), field.offset(at)),
-                            None => (SignPlace::At(page, at), [0.0, 0.0]),
-                        };
+                        let (place, offset) =
+                            match crate::actions::placing(*state, self.state_extent(state), self.doc.layout.page_sizes.get(page).copied()) {
+                                crate::actions::Placing::Sign { place, offset, .. } => (place, offset),
+                                crate::actions::Placing::Item { page, at, .. } => (crate::app::SignPlace::At(page, at), [0.0, 0.0]),
+                            };
                         let (_, strokes, pen) = crate::actions::sign_strokes(saved, place, size, offset);
                         for stroke in strokes {
                             self.draw_stroke(painter, view, page, &stroke, [r, g, b], pen);
@@ -518,7 +545,7 @@ impl App {
         }
         if let Some(edited) = self.editing().filter(|a| shown.contains(&a.page())) {
             let outline = egui::Stroke::new(self.config.view.border.max(1.0), theme.ui_accent.egui());
-            let rect = view.transform(&self.doc.layout, edited.page()).rect(edited.bounds()).expand(2.0);
+            let rect = view.transform(&self.doc.layout, edited.page()).rect(self.annotation_bounds(edited)).expand(2.0);
             painter.rect_stroke(rect, 0.0, outline, egui::StrokeKind::Outside);
         }
         self.draw_note_texts(painter, view);
@@ -586,7 +613,7 @@ impl App {
                     let wrap = || crate::store::wrap_lines(text, wide, |s| self.text_page_width(s, *size));
                     cache.lines(*id, text, *size, wide, measured, wrap).iter().map(String::as_str).collect()
                 };
-                let top = page_size.map_or(*at, |p| [at[0], crate::store::text_origin(*at, shown.len(), *size, *p)[1]]);
+                let top = page_size.map_or(*at, |p| [at[0], crate::store::text_origin(*at, shown.len(), 0.0, *size, *p)[1]]);
                 self.draw_text_lines(painter, view, *page, top, *size, &shown);
             }
             Annotation::Mark { page, at, size, mark, .. } => self.draw_mark(painter, view, *page, *at, *size, *mark),
@@ -860,6 +887,13 @@ fn text_preview_rect(top: [f32; 2], size: [f32; 2]) -> [f32; 4] {
     [top[0], top[1], top[0] + size[0], top[1] + size[1]]
 }
 
+/// The box of text not typed yet whose first character will appear at `top`: it starts there, so the caret is where the character
+/// lands, and is cut at the page's right edge (`page_width`); `top` is kept far enough inside for a wide character, `glyph` wide, to fit.
+fn empty_text_box(top: [f32; 2], size: f32, glyph: f32, page_width: f32) -> [f32; 4] {
+    let left = top[0].min(page_width - glyph).max(0.0);
+    text_preview_rect([left, top[1]], [(size * 4.0).min(page_width - left), size])
+}
+
 /// A text caret: a vertical line along the box's height, `inset` in from its left edge.
 fn caret_segment(rect: [f32; 4], inset: f32) -> [[f32; 2]; 2] {
     [[rect[0] + inset, rect[1]], [rect[0] + inset, rect[3]]]
@@ -912,6 +946,15 @@ mod tests {
             assert_eq!(line[0][1], line[1][1]);
         }
         assert!(highlight_line(r, HighlightStyle::Highlight).is_none());
+    }
+
+    #[test]
+    fn the_empty_text_box_starts_where_the_first_character_appears_and_stays_on_the_page() {
+        let (page, size) = (612.0, 12.0);
+        let rect = super::empty_text_box([600.0, 50.0], size, 9.0, page);
+        assert!(rect[0] <= 600.0 && rect[0] > 600.0 - size && rect[0] + 9.0 <= page, "the caret jumps from where the first character is drawn");
+        assert!(rect[2] <= page);
+        assert_eq!(super::empty_text_box([100.0, 50.0], size, 9.0, page)[0], 100.0);
     }
 
     #[test]
@@ -973,7 +1016,7 @@ mod tests {
         assert!(sizes.len() < 200, "{} sizes", sizes.len());
         assert!(super::text_pixels(13.4) <= 13.4 && super::text_pixels(13.4) > 12.0);
         assert!(super::text_pixels(101.0) <= 101.0 && super::text_pixels(101.0) > 90.0);
-        assert!(super::text_pixels(9000.0) <= 512.0);
+        assert!(super::text_pixels(9000.0) <= 9000.0 && super::text_pixels(9000.0) > 8900.0, "large text keeps its size");
     }
 
     #[test]
@@ -983,7 +1026,7 @@ mod tests {
         for i in 480..5000 {
             let wanted = i as f32 * 0.1;
             let drawn = super::text_pixels(wanted);
-            assert!(drawn <= wanted && drawn >= wanted * 0.9 || wanted > 512.0, "{wanted} drawn at {drawn}");
+            assert!(drawn <= wanted && drawn >= wanted * 0.9, "{wanted} drawn at {drawn}");
         }
     }
 
@@ -1015,6 +1058,24 @@ mod tests {
         cache.clear();
         ask(&mut cache, "a b c", 40.0);
         assert_eq!(calls.get(), 4);
+    }
+
+    #[test]
+    fn text_laid_out_at_the_font_limit_is_scaled_to_the_size_wanted() {
+        let (raster, scale) = super::raster_pixels(super::text_pixels(2000.0));
+        assert!(raster <= super::MAX_FONT_PIXELS);
+        assert!((raster * scale - super::text_pixels(2000.0)).abs() < 0.01);
+        assert_eq!(super::raster_pixels(40.0), (40.0, 1.0));
+    }
+
+    #[test]
+    fn scaling_about_a_point_keeps_it_fixed_and_scales_distances_from_it() {
+        let (pos, v, scale) = (pos2(30.0, -7.0), vec2(4.0, 10.0), 2.5);
+        let t = super::scaled_about(pos, scale);
+        let moved = t * pos;
+        assert!((moved - pos).length() < 1e-4, "the point stays");
+        let far = t * (pos + v);
+        assert!((far - (pos + v * scale)).length() < 1e-4, "distances from it scale");
     }
 
     #[test]

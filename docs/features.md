@@ -298,9 +298,15 @@ These keys are the `[keys.place]` actions and work only while placing.
 
 **Staying on the page.** Items are always kept on their page. One near an edge
 is moved in; one bigger than the page is pinned to its top-left corner.
+Resizing an item while placing it keeps it where you put it: it only moves in
+from the edge while it would not fit. Text, marks and signatures keep growing while
+they fit the page (the smallest text is 4 points); at the largest that does, the
+status bar says so. A signature for a form field is kept on the page and stops growing
+at its field. An item placed on a page too small for the size you grew it to
+is placed at the largest size that fits, and the status bar says so.
 
 Text grows to the right as you type, and moves left if it reaches the right
-edge. Only text wider than the whole page wraps onto new lines. If a different
+edge, so it ends on it. Only text wider than the whole page wraps onto new lines. If a different
 interface font makes the text need more lines, it moves up to stay on the page.
 
 The exported PDF has the same line breaks, so other viewers show the text the
@@ -319,7 +325,9 @@ keys work (the `[keys.annotation]` actions):
   `hints.place_step`, times a count. Highlights, underlines and strike-throughs
   sit on their text and don't move.
 - <kbd>[</kbd> and <kbd>]</kbd> change the size of text, a date, a mark or a
-  signature, and the thickness of ink.
+  signature, and the thickness of ink. Text and marks grow while they fit the
+  page, and the status bar says when they can't grow further. Growing beside an
+  edge and then shrinking again returns the item to where it was.
 - <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> move one end of a highlight,
   underline or strike-through by a word, as in [visual mode](#visual-mode).
   <kbd>o</kbd> switches which end moves.

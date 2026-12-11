@@ -1098,7 +1098,7 @@ impl App {
             return false;
         };
         let reach = 4.0 / self.view.zoom;
-        let hit = self.side.annotations.iter().rfind(|a| a.page() == page && a.hit(at, reach));
+        let hit = self.side.annotations.iter().rfind(|a| a.page() == page && self.annotation_hit(a, at, reach));
         let Some(id) = hit.filter(|a| !matches!(a, crate::store::Annotation::Highlight { .. })).map(crate::store::Annotation::id) else {
             return false;
         };
@@ -1134,7 +1134,7 @@ impl App {
     fn click_annotation(&mut self, under: Option<(usize, [f32; 2])>) {
         let (Some((page, at)), None, Mode::Normal) = (under, self.tool, &self.mode) else { return };
         let reach = 4.0 / self.view.zoom;
-        let hit = self.side.annotations.iter().rfind(|a| a.page() == page && a.hit(at, reach)).map(crate::store::Annotation::id);
+        let hit = self.side.annotations.iter().rfind(|a| a.page() == page && self.annotation_hit(a, at, reach)).map(crate::store::Annotation::id);
         if let Some(id) = hit {
             self.start_edit(id);
         }
@@ -1206,7 +1206,7 @@ impl App {
         let under = response.interact_pointer_pos().and_then(|p| self.view.page_under(&self.doc.layout, p));
         let Some((page, at)) = under else { return };
         let reach = 4.0 / self.view.zoom;
-        let hit = self.side.annotations.iter().rfind(|a| a.page() == page && a.hit(at, reach)).map(crate::store::Annotation::id);
+        let hit = self.side.annotations.iter().rfind(|a| a.page() == page && self.annotation_hit(a, at, reach)).map(crate::store::Annotation::id);
         if let Some(id) = hit {
             self.remove_annotation(id);
         }

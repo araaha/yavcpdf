@@ -50,6 +50,36 @@ fn sign_choice(signed: bool, saved: Option<&store::Strokes>, existing: Option<u6
     }
 }
 
+/// The box a signature in the field `rect` covers, pen included, relative to the place chosen for it: the field's bottom left
+/// corner is where it stands with no offset.
+pub fn field_sign_extent(saved: &store::Strokes, rect: [f32; 4], fill_size: f32) -> [f32; 4] {
+    let (_, strokes, width) = sign_strokes(saved, SignPlace::Field(0, rect), fill_size, [0.0, 0.0]);
+    let pen = width / 2.0;
+    match store::signature_extent(&strokes) {
+        Some([l, t, r, b]) => [l - pen - rect[0], t - pen - rect[3], r + pen - rect[0], b + pen - rect[3]],
+        None => [0.0; 4],
+    }
+}
+
+/// The box a signature put freely covers at `size`, pen included, relative to the place it is put at; without a saved signature, the
+/// room one is taken to need.
+pub fn free_sign_extent(saved: Option<&store::Strokes>, size: f32) -> [f32; 4] {
+    let free = |signature| sign_strokes(signature, SignPlace::At(0, [0.0, 0.0]), size, [0.0, 0.0]).1;
+    // The pen is wider than the points it follows: half of it shows beyond them.
+    let pen = size / 10.0 / 2.0;
+    let grown = |[l, t, r, b]: [f32; 4]| [l - pen, t - pen, r + pen, b + pen];
+    saved.and_then(|s| store::signature_extent(&free(s))).map_or([0.0, -size, size * 12.5, size], grown)
+}
+
+/// Where a signature placed at `at` on `page` is signed, and how far its strokes move from there: for a field, from the field's
+/// bottom left corner. `at` is where the preview is shown, which is where Enter signs.
+pub fn sign_target(page: usize, at: [f32; 2], field: Option<FieldSign>) -> (SignPlace, [f32; 2]) {
+    match field {
+        Some(field) => (SignPlace::Field(page, field.rect), field.offset(at)),
+        None => (SignPlace::At(page, at), [0.0, 0.0]),
+    }
+}
+
 /// The page, strokes and pen width of a signature at `place`, the strokes moved by `offset`
 /// (the preview moved from where a field puts it). A signature is never wider than a free one
 /// at `fill_size`, which a field shrinks further to fit.
@@ -66,6 +96,27 @@ pub fn sign_strokes(saved: &store::Strokes, place: SignPlace, fill_size: f32, of
             }
             (page, strokes, width)
         }
+    }
+}
+
+/// What placing the item of a `PlaceState` does: where it is shown, which is where Enter puts it, not the place chosen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Placing {
+    /// Sign at `place`, the strokes moved by `offset`, swapping the signature `old` if given.
+    Sign { place: SignPlace, offset: [f32; 2], old: Option<u64> },
+    /// Place `item` at `at` on `page`.
+    Item { page: usize, at: [f32; 2], item: PlaceItem },
+}
+
+/// `placing` for `state`, whose item covers `extent` relative to its place, on a page of `page_size` if there is one.
+pub fn placing(state: PlaceState, extent: [f32; 4], page_size: Option<[f32; 2]>) -> Placing {
+    let shown = page_size.map_or(state.at, |size| hint::shown_place(state.at, extent, size));
+    match state.field {
+        Some(field) => {
+            let (place, offset) = sign_target(state.page, shown, Some(field));
+            Placing::Sign { place, offset, old: field.old }
+        }
+        None => Placing::Item { page: state.page, at: shown, item: state.item },
     }
 }
 
@@ -823,21 +874,59 @@ impl App {
 
     /// Makes what fill & sign writes, and so the preview of what is being placed, smaller or larger.
     pub fn resize_fill(&mut self, larger: bool) {
-        self.fill_size = (self.fill_size + if larger { 1.0 } else { -1.0 }).clamp(4.0, 72.0);
-        self.keep_preview_on_page();
-        self.say(format!("size {}", self.fill_size));
+        if matches!(&self.mode, Mode::Bar(Bar { kind: BarKind::Entry(Entry { kind: EntryKind::Text, editing: Some(_), .. }), .. })) {
+            return self.say("text being edited keeps its own size");
+        }
+        let (item, page) = self.sizing_target();
+        let Some(page_size) = self.doc.layout.page_sizes.get(page).copied() else { return };
+        // Never beyond the page's longer side, for items whose box does not grow with the size.
+        let fits = |size: f32| size <= page_size[0].max(page_size[1]) && hint::fits_page(self.sizing_extent(item, size), page_size);
+        let before = self.fill_size;
+        match hint::stepped_size(before, larger, 4.0, fits) {
+            Some(size) => {
+                let in_field = matches!(&self.mode, Mode::Place(PlaceState { field: Some(_), .. }));
+                let limited = in_field && larger && self.sizing_extent(item, size) == self.sizing_extent(item, before);
+                if limited {
+                    return self.say(format!("size {before}: the signature is as large as its field allows"));
+                }
+                self.fill_size = size;
+                self.say(format!("size {size}"));
+            }
+            None => self.say(format!("size {}: the largest that fits the page", self.fill_size)),
+        }
     }
 
-    /// Moves the preview of the item being placed in from the page edges, so what is shown is where Enter places it.
-    /// A signature for a field stays in its field's reach instead.
-    fn keep_preview_on_page(&mut self) {
-        let Mode::Place(state) = &self.mode else { return };
-        if state.field.is_some() {
-            return;
+    /// What the size keys resize now and the page it is on: the item being placed, else the one the fill tool puts.
+    fn sizing_target(&self) -> (PlaceItem, usize) {
+        match &self.mode {
+            Mode::Place(state) => (state.item, state.page),
+            Mode::Bar(Bar { kind: BarKind::Entry(entry), .. }) if entry.kind == EntryKind::Text => (PlaceItem::Fill(FillItem::Text), entry.page),
+            _ => (PlaceItem::Fill(self.fill), self.view.anchor(&self.doc.layout).page),
         }
-        let at = self.keep_on_page(state.page, state.at, self.place_extent(state.item));
-        if let Mode::Place(state) = &mut self.mode {
-            state.at = at;
+    }
+
+    /// The box the thing the size keys resize covers at `size`: for a signature in a field, where the field puts it; for text being
+    /// typed, the typed text laid out.
+    fn sizing_extent(&self, item: PlaceItem, size: f32) -> [f32; 4] {
+        match &self.mode {
+            Mode::Place(PlaceState { field: Some(field), .. }) if self.signature.is_some() => {
+                self.signature.as_ref().map_or([0.0; 4], |saved| field_sign_extent(saved, field.rect, size))
+            }
+            Mode::Bar(Bar { kind: BarKind::Entry(entry), field, .. }) if entry.kind == EntryKind::Text && !field.text.trim().is_empty() => {
+                let (_, lines) = self.text_layout_sized(entry.page, entry.at, field.text.trim(), size);
+                let widest = lines.iter().map(|l| self.text_page_width(l, size)).fold(0.0, f32::max);
+                [0.0, 0.0, widest, store::text_height(lines.len(), size)]
+            }
+            _ => self.place_extent_at(item, size),
+        }
+    }
+
+    /// Where the preview of `state` is shown, and where Enter places it: the place chosen, moved in from the page edges so the
+    /// item fits. The chosen place itself is kept, so growing an item and shrinking it again brings it back.
+    pub fn shown_place(&self, state: &PlaceState) -> [f32; 2] {
+        match self.doc.layout.page_sizes.get(state.page) {
+            Some(size) => hint::shown_place(state.at, self.state_extent(state), *size),
+            None => state.at,
         }
     }
 
@@ -982,9 +1071,32 @@ impl App {
         store::fitted_width(text, size, measured / PROBE * size)
     }
 
+    /// The box around `a` in page points, text as wide as it is drawn on screen: see `Annotation::bounds_with`.
+    pub fn annotation_bounds(&self, a: &Annotation) -> [f32; 4] {
+        a.bounds_with(|line, size| self.text_page_width(line, size))
+    }
+
+    /// Whether the point touches `a` within `reach`, text as wide as it is drawn on screen.
+    pub fn annotation_hit(&self, a: &Annotation, at: [f32; 2], reach: f32) -> bool {
+        a.hit(at, reach, |line, size| self.text_page_width(line, size))
+    }
+
     /// Where `text` put at `at` on `page` starts, and the lines it is in: see `store::text_layout`.
     pub fn text_layout(&self, page: usize, at: [f32; 2], text: &str) -> ([f32; 2], Vec<String>) {
-        let size = self.fill_size;
+        self.text_layout_sized(page, at, text, self.fill_size)
+    }
+
+    /// The size text typed in `entry` is shown and placed at: that of the text annotation being edited, else the fill size.
+    pub fn entry_text_size(&self, entry: &Entry) -> f32 {
+        let own = entry.editing.and_then(|id| self.side.annotations.iter().find(|a| a.id() == id));
+        match own {
+            Some(Annotation::Text { size, .. }) => *size,
+            _ => self.fill_size,
+        }
+    }
+
+    /// `text_layout` for text of `size`.
+    pub fn text_layout_sized(&self, page: usize, at: [f32; 2], text: &str, size: f32) -> ([f32; 2], Vec<String>) {
         let Some(page_size) = self.doc.layout.page_sizes.get(page) else { return (at, vec![text.to_owned()]) };
         store::text_layout(at, text, size, *page_size, |piece| self.text_page_width(piece, size))
     }
@@ -999,23 +1111,29 @@ impl App {
 
     /// The box an item covers, relative to the place `place_item` is given for it.
     fn place_extent(&self, item: PlaceItem) -> [f32; 4] {
-        let size = self.fill_size;
+        self.place_extent_at(item, self.fill_size)
+    }
+
+    /// The box the item being placed covers, relative to its chosen place: for a signature in a field, where the field puts it.
+    pub fn state_extent(&self, state: &PlaceState) -> [f32; 4] {
+        match (state.field, &self.signature) {
+            (Some(field), Some(saved)) => field_sign_extent(saved, field.rect, self.fill_size),
+            _ => self.place_extent(state.item),
+        }
+    }
+
+    /// `place_extent` for an item of `size`.
+    fn place_extent_at(&self, item: PlaceItem, size: f32) -> [f32; 4] {
         let half = NOTE_SIDE / 2.0;
         if let Some(mark) = item.mark() {
             return store::mark_ink(mark, size);
         }
         match item {
             PlaceItem::Note => store::note_ink([-half, -half]),
-            // Its width is not known until it is typed, and it moves left, then wraps, at the page's edge: room for a short start.
-            PlaceItem::Fill(FillItem::Text) => [0.0, -size * 0.6, size * 4.0, size * 0.6],
+            // Its width is not known until it is typed, and it moves left, then wraps, at the page's edge: room for a wide glyph is kept.
+            PlaceItem::Fill(FillItem::Text) => [0.0, -size * 0.6, self.text_page_width("W", size), size * 0.6],
             PlaceItem::Fill(FillItem::Date) => [0.0, -size * 0.6, self.text_page_width(&self.date_text(), size), size * 0.6],
-            PlaceItem::Fill(FillItem::Sign) => {
-                let free = |signature| sign_strokes(signature, SignPlace::At(0, [0.0, 0.0]), size, [0.0, 0.0]).1;
-                // The pen is wider than the points it follows: half of it shows beyond them.
-                let pen = size / 10.0 / 2.0;
-                let grown = |[l, t, r, b]: [f32; 4]| [l - pen, t - pen, r + pen, b + pen];
-                self.signature.as_ref().and_then(|s| store::signature_extent(&free(s))).map_or([0.0, -size, size * 12.5, size], grown)
-            }
+            PlaceItem::Fill(FillItem::Sign) => free_sign_extent(self.signature.as_ref(), size),
             PlaceItem::Fill(_) => [0.0; 4],
         }
     }
@@ -1026,7 +1144,7 @@ impl App {
     }
 
     fn note_at(&self, page: usize, at: [f32; 2]) -> Option<u64> {
-        let is_note = |a: &&Annotation| matches!(a, Annotation::Note { .. }) && a.page() == page && a.hit(at, 0.0);
+        let is_note = |a: &&Annotation| matches!(a, Annotation::Note { .. }) && a.page() == page && self.annotation_hit(a, at, 0.0);
         self.side.annotations.iter().rfind(is_note).map(Annotation::id)
     }
 
@@ -1039,17 +1157,38 @@ impl App {
         }
     }
 
+    /// Makes the fill size the largest, up to what it is, at which `item` fits `page`: a size grown on a large page may be too big
+    /// for a smaller one. Items whose box does not depend on the size are left alone.
+    fn shrink_to_page(&mut self, page: usize, item: PlaceItem) {
+        let Some(page_size) = self.doc.layout.page_sizes.get(page).copied() else { return };
+        if item == PlaceItem::Note || self.place_extent_at(item, self.fill_size) == [0.0; 4] {
+            return;
+        }
+        let fits = |size: f32| hint::fits_page(self.place_extent_at(item, size), page_size);
+        let size = hint::largest_fitting(self.fill_size, 4.0, fits);
+        let fitting = fits(size);
+        if size < self.fill_size {
+            self.fill_size = size;
+            self.say(if fitting {
+                format!("size {size}: the largest that fits this page")
+            } else {
+                format!("size {size}: it does not fit this page even at the smallest size")
+            });
+        }
+    }
+
     /// Puts an item at a place on a page, as a click with its tool would.
     pub fn place_item(&mut self, page: usize, at: [f32; 2], item: PlaceItem) {
         if self.locked {
             return;
         }
+        self.shrink_to_page(page, item);
         let kept = |app: &Self| app.keep_on_page(page, at, app.place_extent(item));
         if let Some(mark) = item.mark() {
             return self.add_mark(page, kept(self), mark);
         }
         match item {
-            PlaceItem::Note => match self.note_at(page, at) {
+            PlaceItem::Note => match self.note_at(page, kept(self)) {
                 Some(id) => self.edit_note(id),
                 None => {
                     let at = kept(self);
@@ -1092,14 +1231,16 @@ impl App {
 
     /// Moves the preview of the item being placed one step in a direction.
     pub fn move_preview(&mut self, dir: [f32; 2]) {
-        let Mode::Place(state) = &mut self.mode else { return };
+        let Mode::Place(state) = &self.mode else { return };
         let Some(size) = self.doc.layout.page_sizes.get(state.page) else { return };
         let dir = hint::page_direction(self.doc.layout.rotation, *size, dir);
         let page_size = *size;
-        state.at = hint::moved(state.at, dir, self.config.hints.place_step, page_size);
-        self.keep_preview_on_page();
+        // Steps start from where the preview is shown, so a press at an edge moves it at once.
+        let next = hint::next_place(state.at, self.state_extent(state), page_size, dir, self.config.hints.place_step);
+        let Mode::Place(state) = &mut self.mode else { return };
+        state.at = next;
         let Mode::Place(state) = &self.mode else { return };
-        let (page, at) = (state.page, state.at);
+        let (page, at) = (state.page, self.shown_place(state));
         let before = (self.view.x, self.view.y);
         self.view.keep_in_view(&self.doc.layout, page, at, PREVIEW_MARGIN);
         if before != (self.view.x, self.view.y) {
@@ -1109,11 +1250,12 @@ impl App {
 
     /// Places the item being placed, where its preview is.
     pub fn finish_placing(&mut self) {
-        let Mode::Place(PlaceState { page, at, item, field }) = self.mode else { return };
+        let Mode::Place(state) = &self.mode else { return };
+        let placing = placing(*state, self.state_extent(state), self.doc.layout.page_sizes.get(state.page).copied());
         self.mode = Mode::Normal;
-        match field {
-            Some(field) => self.sign_now(SignPlace::Field(page, field.rect), field.offset(at), field.old),
-            None => self.place_item(page, at, item),
+        match placing {
+            Placing::Sign { place, offset, old } => self.sign_now(place, offset, old),
+            Placing::Item { page, at, item } => self.place_item(page, at, item),
         }
     }
 
@@ -1555,8 +1697,9 @@ impl App {
     }
 
     fn annotation_targets(&self, areas: &[(usize, [f32; 4])]) -> Vec<Target> {
-        let shown = |a: &&Annotation| areas.iter().any(|(page, area)| *page == a.page() && hint::intersects(a.bounds(), *area));
-        let target = |a: &Annotation| Target { label: String::new(), page: a.page(), rect: a.bounds(), kind: TargetKind::Annotation(a.id()) };
+        let shown = |a: &&Annotation| areas.iter().any(|(page, area)| *page == a.page() && hint::intersects(self.annotation_bounds(a), *area));
+        let target =
+            |a: &Annotation| Target { label: String::new(), page: a.page(), rect: self.annotation_bounds(a), kind: TargetKind::Annotation(a.id()) };
         self.side.annotations.iter().filter(shown).map(target).collect()
     }
 
@@ -1763,8 +1906,12 @@ impl App {
         let purpose = if let Mode::Hint(state) = &self.mode { state.purpose } else { Purpose::Select };
         let placing = purpose == Purpose::Place;
         if let (Purpose::Grid(item), TargetKind::Cell) = (purpose, target.kind) {
-            self.mode = Mode::Place(PlaceState { page: target.page, at: hint::centre(target.rect), item, field: None });
-            self.keep_preview_on_page();
+            // The cell's centre, moved in so the item is where it is shown.
+            // Before the preview is shown, so that placing it does not change the size behind it.
+            self.shrink_to_page(target.page, item);
+            let mut state = PlaceState { page: target.page, at: hint::centre(target.rect), item, field: None };
+            state.at = self.shown_place(&state);
+            self.mode = Mode::Place(state);
             return;
         }
         if let (Purpose::Visual | Purpose::VisualLine, TargetKind::Word(first, last)) = (purpose, target.kind) {
@@ -2458,9 +2605,12 @@ mod turn_anchor_tests {
 
 #[cfg(test)]
 mod sign_tests {
-    use super::{SignChoice, apply_annotation_edit, sign_choice, sign_strokes};
+    use super::{
+        FieldSign, Placing, SignChoice, apply_annotation_edit, field_sign_extent, free_sign_extent, placing, sign_choice, sign_strokes, sign_target,
+    };
     use crate::app::Edit;
     use crate::app::SignPlace;
+    use crate::app::{FillItem, PlaceItem, PlaceState};
     use crate::store::Annotation;
 
     fn signing(
@@ -2490,6 +2640,56 @@ mod sign_tests {
         let [l, _, r, b] = crate::store::signature_extent(&strokes).unwrap();
         assert!((r - l - 125.0).abs() < 1e-3, "capped at twelve and a half times the size");
         assert!((l - 34.0).abs() < 1e-3 && (b - 146.0).abs() < 1e-3, "left aligned on the bottom with a margin");
+    }
+
+    #[test]
+    fn a_field_signature_moved_to_a_page_edge_is_shown_inside_the_page() {
+        let (rect, page) = ([10.0, 10.0, 200.0, 60.0], [300.0, 400.0]);
+        let extent = field_sign_extent(&saved(), rect, 12.0);
+        for chosen in [[290.0, 395.0], [0.0, 0.0], [rect[0], rect[3]]] {
+            let at = crate::hint::shown_place(chosen, extent, page);
+            let (_, strokes, width) = sign_strokes(&saved(), SignPlace::Field(0, rect), 12.0, [at[0] - rect[0], at[1] - rect[3]]);
+            let [l, t, r, b] = crate::store::signature_extent(&strokes).expect("strokes");
+            let pen = width / 2.0;
+            assert!(l - pen >= -1e-3 && t - pen >= -1e-3 && r + pen <= page[0] + 1e-3 && b + pen <= page[1] + 1e-3, "{chosen:?}");
+        }
+    }
+
+    #[test]
+    fn a_tall_free_signature_kept_on_the_page_by_its_own_extent_lies_inside_it() {
+        // Twice as tall as wide, so its height, not its width, decides where the page's edge is.
+        let tall = vec![vec![[0.0, 0.0], [0.5, 1.0]], vec![[0.25, 0.5]]];
+        let (size, page) = (10.0, [300.0, 200.0]);
+        let extent = free_sign_extent(Some(&tall), size);
+        assert!(crate::hint::fits_page(extent, page));
+        for chosen in [[299.0, 199.0], [0.0, 0.0], [150.0, 100.0]] {
+            let at = crate::hint::keep_inside(chosen, extent, page);
+            let (_, strokes, pen) = sign_strokes(&tall, SignPlace::At(0, at), size, [0.0, 0.0]);
+            let [l, t, r, b] = crate::store::signature_extent(&strokes).expect("strokes");
+            let half = pen / 2.0;
+            assert!(l - half >= -1e-3 && t - half >= -1e-3 && r + half <= page[0] + 1e-3 && b + half <= page[1] + 1e-3, "{chosen:?}");
+        }
+    }
+
+    #[test]
+    fn placing_a_field_signature_chosen_at_a_page_edge_signs_it_where_it_is_shown_on_the_page() {
+        let (rect, page, size) = ([10.0, 10.0, 200.0, 60.0], [300.0, 400.0], 12.0);
+        let extent = field_sign_extent(&saved(), rect, size);
+        let on_page = |strokes: &crate::store::Strokes| {
+            let [l, t, r, b] = crate::store::signature_extent(strokes).expect("strokes");
+            l >= -1e-3 && t >= -1e-3 && r <= page[0] + 1e-3 && b <= page[1] + 1e-3
+        };
+        for chosen in [[299.0, 399.0], [0.0, 0.0]] {
+            let field = Some(FieldSign { rect, old: Some(7) });
+            let state = PlaceState { page: 0, at: chosen, item: PlaceItem::Fill(FillItem::Sign), field };
+            let Placing::Sign { place, offset, old } = placing(state, extent, Some(page)) else { panic!("a signature") };
+            assert_eq!(old, Some(7));
+            let (_, strokes, _) = sign_strokes(&saved(), place, size, offset);
+            assert!(on_page(&strokes), "{chosen:?}: Enter's strokes lie on the page");
+            let (place, offset) = sign_target(0, chosen, field);
+            let (_, unshown, _) = sign_strokes(&saved(), place, size, offset);
+            assert!(!on_page(&unshown), "{chosen:?}: the chosen place itself would leave it");
+        }
     }
 
     #[test]

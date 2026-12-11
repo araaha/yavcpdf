@@ -165,7 +165,8 @@ pub struct VisualState {
     pub pending: Vec<crate::keymap::Stroke>,
 }
 
-/// An item being placed with the keys: where its preview is, in page points.
+/// An item being placed with the keys. `at` is the place chosen, in page points; the preview is at
+/// `App::shown_place`, which moves it in from the page edges while the item would not fit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaceState {
     pub page: usize,

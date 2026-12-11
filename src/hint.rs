@@ -365,6 +365,48 @@ pub fn keep_inside(at: [f32; 2], extent: [f32; 4], size: [f32; 2]) -> [f32; 2] {
     [fit(at[0], extent[0], extent[2], size[0]), fit(at[1], extent[1], extent[3], size[1])]
 }
 
+/// Where an item with the box `extent` chosen at `at` is shown on a page of `size`: moved in from the edges so it fits. `at` itself
+/// is kept by the caller, so growing an item and shrinking it again brings it back.
+pub fn shown_place(at: [f32; 2], extent: [f32; 4], size: [f32; 2]) -> [f32; 2] {
+    keep_inside(at, extent, size)
+}
+
+/// The place chosen after a step of `step` points in the page direction `dir`, taken from where the item is shown now (see
+/// `shown_place`), so a press at an edge, where it is shown moved in, moves it at once.
+pub fn next_place(at: [f32; 2], extent: [f32; 4], size: [f32; 2], dir: [f32; 2], step: f32) -> [f32; 2] {
+    moved(shown_place(at, extent, size), dir, step, size)
+}
+
+/// Whether the box `extent` is no bigger than a page of `size`, so that it can be moved in to lie on it.
+pub fn fits_page(extent: [f32; 4], size: [f32; 2]) -> bool {
+    extent[2] - extent[0] <= size[0] && extent[3] - extent[1] <= size[1]
+}
+
+/// The fill size after a step: smaller never below `least`, larger only if `fits` says the item still fits at that size.
+/// None if it does not, and the size stays.
+pub fn stepped_size(size: f32, larger: bool, least: f32, fits: impl Fn(f32) -> bool) -> Option<f32> {
+    let next = (size + if larger { 1.0 } else { -1.0 }).max(least);
+    (!larger || fits(next)).then_some(next)
+}
+
+/// `size` if `fits` says it does, else the largest whole size between `least` and it that does (`least` if none), taking `fits` to
+/// hold for every size below one that fits.
+pub fn largest_fitting(size: f32, least: f32, fits: impl Fn(f32) -> bool) -> f32 {
+    if fits(size) || size <= least {
+        return size;
+    }
+    let (mut low, mut high) = (least, size);
+    for _ in 0..40 {
+        let mid = (low + high) / 2.0;
+        if fits(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low.floor().max(least)
+}
+
 /// A step `dir` on screen (x right, y down) as a direction in the points of an unrotated page of `size`
 /// shown turned by `rotation`.
 pub fn page_direction(rotation: u16, size: [f32; 2], dir: [f32; 2]) -> [f32; 2] {
@@ -384,6 +426,44 @@ pub fn intersects(a: [f32; 4], b: [f32; 4]) -> bool {
 mod tests {
     use super::*;
     use pdfcraft_render::TextGlyph;
+
+    #[test]
+    fn the_largest_fitting_size_is_kept_when_it_fits_and_otherwise_stops_where_it_stops_fitting() {
+        let fits = |size: f32| size <= 37.5;
+        assert_eq!(largest_fitting(20.0, 4.0, fits), 20.0);
+        let shrunk = largest_fitting(200.0, 4.0, fits);
+        assert!(fits(shrunk) && !fits(shrunk + 1.0));
+        assert_eq!(largest_fitting(200.0, 4.0, |_| false), 4.0);
+    }
+
+    #[test]
+    fn a_larger_item_is_shown_further_in_from_the_same_chosen_place() {
+        let (page, at) = ([100.0, 100.0], [95.0, 50.0]);
+        let (small, large) = ([0.0, -5.0, 10.0, 5.0], [0.0, -5.0, 40.0, 5.0]);
+        let before = shown_place(at, small, page);
+        let grown = shown_place(at, large, page);
+        assert!(grown[0] < before[0]);
+    }
+
+    #[test]
+    fn stepping_from_the_shown_place_at_an_edge_moves_it_at_once() {
+        let (page, extent) = ([100.0, 100.0], [0.0, -5.0, 10.0, 5.0]);
+        let chosen = [100.0, 50.0];
+        let shown = shown_place(chosen, extent, page);
+        assert!(shown[0] < chosen[0], "the item is shown moved in");
+        let left = shown_place(next_place(chosen, extent, page, [-1.0, 0.0], 5.0), extent, page);
+        assert!(left[0] < shown[0], "the step did not show");
+    }
+
+    #[test]
+    fn an_item_grows_past_72_while_it_fits_and_stops_when_it_would_not() {
+        let page = [1000.0, 800.0];
+        let fits = |size: f32| fits_page([0.0, -size * 0.6, size * 8.0, size * 0.6], page);
+        assert_eq!(stepped_size(80.0, true, 4.0, fits), Some(81.0), "room to grow beyond 72");
+        assert_eq!(stepped_size(125.0, true, 4.0, fits), None, "eight times 126 is wider than the page");
+        assert_eq!(stepped_size(125.0, false, 4.0, fits), Some(124.0), "smaller always works");
+        assert_eq!(stepped_size(4.0, false, 4.0, fits), Some(4.0));
+    }
 
     #[test]
     fn an_item_pushed_past_the_right_or_bottom_edge_ends_up_inside_the_page() {

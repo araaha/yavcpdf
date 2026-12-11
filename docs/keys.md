@@ -98,7 +98,7 @@ character or by line. These keys work only inside it, and are set under
 | <kbd>t</kbd> <kbd>f</kbd> | Fill & sign tool |
 | <kbd>t</kbd> <kbd>T</kbd> / <kbd>D</kbd> / <kbd>C</kbd> / <kbd>X</kbd> / <kbd>O</kbd> / <kbd>L</kbd> / <kbd>S</kbd> | Fill & sign: text, date, check, cross, dot, line, signature |
 | <kbd>t</kbd> <kbd>t</kbd> | Show or hide the hotbar; the tool stays in hand |
-| <kbd>1</kbd>–<kbd>5</kbd>, <kbd>[</kbd> <kbd>]</kbd> | With a tool: colour; thinner / thicker (fill & sign: smaller / larger) |
+| <kbd>1</kbd>–<kbd>5</kbd>, <kbd>[</kbd> <kbd>]</kbd> | With a tool: colour; thinner / thicker (fill & sign: smaller / larger, up to what fits the page) |
 | <kbd>g</kbd> <kbd>h</kbd> / <kbd>g</kbd> <kbd>u</kbd> / <kbd>g</kbd> <kbd>s</kbd> | Highlight / underline / strike through the selection, without a tool |
 | <kbd>a</kbd> <kbd>n</kbd> / <kbd>t</kbd> / <kbd>d</kbd> / <kbd>c</kbd> / <kbd>x</kbd> / <kbd>o</kbd> / <kbd>l</kbd> / <kbd>s</kbd> | [Place](features.md#fill--sign) a note, text, date, check, cross, dot, line or signature from the keyboard |
 | <kbd>g</kbd> <kbd>a</kbd> | [List your annotations](features.md#the-list) |
