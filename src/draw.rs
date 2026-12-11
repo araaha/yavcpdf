@@ -8,7 +8,9 @@ use pdfcraft_render::{RenderRequest, Tile, device_pixels, effective_scale};
 use crate::app::{App, Bar, BarKind, Entry, EntryKind, FieldSign, FillItem, Mode, PlaceItem, PlaceState, Tool, ZOOM_SETTLE};
 use crate::cache::TileKey;
 use crate::config::{CaretType, Color};
-use crate::hint::{HintState, LabelLayout, Metrics, PAD, Purpose, Target, fitted_size, ink_extent, label_chars, label_layout, next_and_later};
+use crate::hint::{
+    HintState, LabelLayout, Metrics, PAD, Purpose, Target, TargetKind, fitted_size, ink_extent, label_chars, label_layout, next_and_later,
+};
 use crate::present::{PREFETCH_AHEAD, PREFETCH_BEHIND};
 use crate::store::{Annotation, HighlightStyle, MarkKind, NOTE_SIDE, Portal, mark_rect};
 use crate::view::{View, rotate_point, tile_side, tile_uv, tiles_crossing, visible_pixels};
@@ -144,10 +146,11 @@ fn translucent(color: [u8; 3], alpha: u8) -> Color32 {
 /// Moves a label right, out of the one before it on the same line: a label is often wider than
 /// the short word it stands for. It moves no further than keeps it clear of `next`, where the next
 /// word on the line starts, so a line of crowded labels does not drift off its words: there the
-/// labels overlap instead.
+/// labels overlap instead. Only a label to the left on screen counts: on a turned page the one
+/// before in reading order may be to the right, and then this one stays at its target.
 fn clear_of(previous: Option<Rect>, label: Rect, next: Option<f32>) -> Rect {
     match previous {
-        Some(p) if p.right() >= label.left() && p.bottom() > label.center().y && p.top() < label.center().y => {
+        Some(p) if p.left() <= label.left() && p.right() >= label.left() && p.bottom() > label.center().y && p.top() < label.center().y => {
             let furthest = next.map_or(f32::INFINITY, |n| (n - 1.0 - label.width()).max(label.left()));
             label.translate(vec2((p.right() + 1.0).min(furthest) - label.left(), 0.0))
         }
@@ -788,8 +791,10 @@ impl App {
             let layout = place_label(&inks, &measured_inks, m_galley.size(), &target.label, state.typed.len());
             let (cells, height) = (layout.cells, layout.height);
             // The label stays upright at the corner of the target that is top left on screen.
+            // Cells never overlap, so they are not moved.
+            let before = if target.kind == TargetKind::Cell { None } else { previous };
             let box_rect =
-                clear_of(previous, Rect::from_min_size(rects[i].min, vec2(cells.box_width, height)), next_on_line(rects[i], rects.get(i + 1)));
+                clear_of(before, Rect::from_min_size(rects[i].min, vec2(cells.box_width, height)), next_on_line(rects[i], rects.get(i + 1)));
             // The next key is the first cell; the keys after it share the second background.
             let meet = box_rect.left() + cells.cell_x(next.chars().count());
             let (first, rest) = box_rect.split_left_right_at_x(meet);
@@ -1099,6 +1104,8 @@ mod tests {
     #[test]
     fn labels_with_room_stay_where_they_are() {
         assert_eq!(clear_of(None, label(5.0, 5.0), None), label(5.0, 5.0));
+        // The one before in reading order is to the right on screen (a page turned 180 degrees).
+        assert_eq!(clear_of(Some(label(108.0, 50.0)), label(105.0, 50.0), None), label(105.0, 50.0));
         assert_eq!(clear_of(Some(label(0.0, 50.0)), label(40.0, 50.0), None), label(40.0, 50.0));
     }
 
