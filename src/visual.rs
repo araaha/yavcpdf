@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pdfcraft_render::PageText;
+use crate::text::PageText;
 
 use crate::app::Selection;
 use crate::hint::{Target, TargetKind, intersects, union};
@@ -448,7 +448,7 @@ pub fn line_targets(text: &PageText, page: usize, area: [f32; 4]) -> Vec<Target>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pdfcraft_render::TextGlyph;
+    use crate::text::TextGlyph;
 
     #[test]
     fn the_caret_goes_to_the_far_side_of_a_word_so_it_is_selected() {
@@ -467,17 +467,17 @@ mod tests {
         for (n, line) in lines.iter().enumerate() {
             for (c, ch) in line.chars().enumerate() {
                 let (x, y) = (c as f32 * 10.0, n as f32 * 12.0);
-                glyphs.push(TextGlyph {
-                    text: ch.to_string(),
-                    rect: [x, y, x + 10.0, y + 10.0],
-                    quad: [[x, y], [x + 10.0, y], [x + 10.0, y + 10.0], [x, y + 10.0]],
-                    direction: [1.0, 0.0],
-                });
+                glyphs.push(TextGlyph::new(
+                    ch.to_string(),
+                    [x, y, x + 10.0, y + 10.0],
+                    [[x, y], [x + 10.0, y], [x + 10.0, y + 10.0], [x, y + 10.0]],
+                    [1.0, 0.0],
+                ));
                 line_of.push(n as u32);
                 space_before.push(c > 0 && line.chars().nth(c - 1) == Some(' '));
             }
         }
-        Some(Arc::new(PageText { glyphs, line_of, space_before, truncated: false }))
+        Some(Arc::new(PageText { glyphs, line_of, space_before }))
     }
 
     /// A page from pieces of text at (x, y), glyphs 6 wide and 8 high.
@@ -491,17 +491,17 @@ mod tests {
         for (n, (s, x, y)) in pieces.iter().enumerate() {
             for (c, ch) in s.chars().enumerate() {
                 let x = x + c as f32 * 6.0;
-                glyphs.push(TextGlyph {
-                    text: ch.to_string(),
-                    rect: [x, *y, x + 6.0, y + high],
-                    quad: [[x, *y], [x + 6.0, *y], [x + 6.0, y + high], [x, y + high]],
-                    direction: [1.0, 0.0],
-                });
+                glyphs.push(TextGlyph::new(
+                    ch.to_string(),
+                    [x, *y, x + 6.0, y + high],
+                    [[x, *y], [x + 6.0, *y], [x + 6.0, y + high], [x, y + high]],
+                    [1.0, 0.0],
+                ));
                 line_of.push(n as u32);
                 space_before.push(c > 0 && s.chars().nth(c - 1) == Some(' '));
             }
         }
-        Some(Arc::new(PageText { glyphs, line_of, space_before, truncated: false }))
+        Some(Arc::new(PageText { glyphs, line_of, space_before }))
     }
 
     /// A page from rows of cells: each row is one line of the text layer, its cells at (text, x), glyphs 6 wide and 8 high, at `y`.
@@ -511,18 +511,18 @@ mod tests {
             for (s, x) in cells.iter() {
                 for (c, ch) in s.chars().enumerate() {
                     let x = x + c as f32 * 6.0;
-                    glyphs.push(TextGlyph {
-                        text: ch.to_string(),
-                        rect: [x, *y, x + 6.0, y + 8.0],
-                        quad: [[x, *y], [x + 6.0, *y], [x + 6.0, y + 8.0], [x, y + 8.0]],
-                        direction: [1.0, 0.0],
-                    });
+                    glyphs.push(TextGlyph::new(
+                        ch.to_string(),
+                        [x, *y, x + 6.0, y + 8.0],
+                        [[x, *y], [x + 6.0, *y], [x + 6.0, y + 8.0], [x, y + 8.0]],
+                        [1.0, 0.0],
+                    ));
                     line_of.push(n as u32);
                     space_before.push(c > 0 && s.chars().nth(c - 1) == Some(' '));
                 }
             }
         }
-        Some(Arc::new(PageText { glyphs, line_of, space_before, truncated: false }))
+        Some(Arc::new(PageText { glyphs, line_of, space_before }))
     }
 
     /// The glyph of `rows` (see `lined`) at the start of the cell `cell` of the row at `y`, and the page.
@@ -824,17 +824,17 @@ mod tests {
         for (n, (s, x, y)) in pieces.iter().enumerate() {
             for (c, ch) in s.chars().enumerate() {
                 let x = x + c as f32 * 6.0;
-                glyphs.push(TextGlyph {
-                    text: ch.to_string(),
-                    rect: [x, *y, x + 6.0, y + 8.0],
-                    quad: [[x, *y], [x + 6.0, *y], [x + 6.0, y + 8.0], [x, y + 8.0]],
-                    direction: [1.0, 0.0],
-                });
+                glyphs.push(TextGlyph::new(
+                    ch.to_string(),
+                    [x, *y, x + 6.0, y + 8.0],
+                    [[x, *y], [x + 6.0, *y], [x + 6.0, y + 8.0], [x, y + 8.0]],
+                    [1.0, 0.0],
+                ));
                 line_of.push(n as u32);
                 space_before.push(false);
             }
         }
-        PageText { glyphs, line_of, space_before, truncated: false }
+        PageText { glyphs, line_of, space_before }
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use pdfcraft_render::{PageText, TextGlyph};
+use crate::text::{PageText, TextGlyph};
 
 use crate::app::Selection;
 
@@ -139,7 +139,7 @@ impl Part {
             let keep: std::collections::HashSet<usize> = glyphs.iter().copied().collect();
             for (i, g) in masked.glyphs.iter_mut().enumerate() {
                 if !keep.contains(&i) {
-                    g.text.clear();
+                    g.text = Default::default();
                 }
             }
         }
@@ -1445,9 +1445,11 @@ pub fn row_text_with(text: &PageText, page: &Page, glyphs: &[usize], flip: Optio
                 _ => groups.push((turned, members)),
             }
         }
+        let turned_groups: Vec<&[usize]> = groups.iter().filter(|(t, _)| *t).map(|(_, members)| members.as_slice()).collect();
+        let mut turned_texts = text.column_texts(&turned_groups).into_iter();
         let piece = |(t, members): &(bool, Vec<usize>)| {
             if *t {
-                text.column_text(members)
+                turned_texts.next().unwrap_or_default()
             } else {
                 let mut members = members.clone();
                 members.sort_unstable();
@@ -1642,7 +1644,7 @@ fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 
 /// The font size of a glyph: the side of its em box across the writing direction.
 fn em_size(g: &TextGlyph) -> f32 {
-    (g.quad[3][0] - g.quad[0][0]).hypot(g.quad[3][1] - g.quad[0][1])
+    (g.quad()[3][0] - g.quad()[0][0]).hypot(g.quad()[3][1] - g.quad()[0][1])
 }
 
 fn centre_x(g: &TextGlyph) -> f32 {
@@ -1653,7 +1655,7 @@ fn centre_x(g: &TextGlyph) -> f32 {
 /// right-to-left script.
 fn left_to_right(g: &TextGlyph) -> bool {
     let rtl = |c: char| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF);
-    g.direction[0] > 0.9 && !g.text.chars().any(rtl)
+    g.direction()[0] > 0.9 && !g.text.chars().any(rtl)
 }
 
 /// The pages' rows, kept while the text of a page is what they were made from: building them costs more than a key press may.
@@ -2128,17 +2130,17 @@ mod tests {
         for (n, (s, x, y)) in pieces.iter().enumerate() {
             for (c, ch) in s.chars().enumerate() {
                 let x = x + c as f32 * 6.0;
-                glyphs.push(TextGlyph {
-                    text: ch.to_string(),
-                    rect: [x, *y, x + 6.0, y + 8.0],
-                    quad: [[x, *y], [x + 6.0, *y], [x + 6.0, y + 8.0], [x, y + 8.0]],
-                    direction: [1.0, 0.0],
-                });
+                glyphs.push(TextGlyph::new(
+                    ch.to_string(),
+                    [x, *y, x + 6.0, y + 8.0],
+                    [[x, *y], [x + 6.0, *y], [x + 6.0, y + 8.0], [x, y + 8.0]],
+                    [1.0, 0.0],
+                ));
                 line_of.push(n as u32);
                 space_before.push(c > 0 && s.chars().nth(c - 1) == Some(' '));
             }
         }
-        PageText { glyphs, line_of, space_before, truncated: false }
+        PageText { glyphs, line_of, space_before }
     }
 
     /// A table read column by column, as pdfcraft reads Table 4 of the KAN paper: the label column, the caption, then the
@@ -2417,10 +2419,12 @@ mod tests {
     fn turned_and_right_to_left_writing_is_selected_as_the_caret_passes_it() {
         let mut text = table();
         let (a, c) = (glyph(&text, "a"), glyph(&text, "c"));
-        text.glyphs[c].direction = [0.0, 1.0];
+        let g = &text.glyphs[c];
+        text.glyphs[c] = TextGlyph::new(g.text.clone(), g.rect, g.quad(), [0.0, 1.0]);
         let rows = between(&text, a, c, false).unwrap();
         assert!(rows.contains(&a) && rows.contains(&c), "vertical text");
-        text.glyphs[c].direction = [1.0, 0.0];
+        let g = &text.glyphs[c];
+        text.glyphs[c] = TextGlyph::new(g.text.clone(), g.rect, g.quad(), [1.0, 0.0]);
         text.glyphs[c].text = "\u{05D0}".into();
         let rows = between(&text, a, c, false).unwrap();
         assert!(rows.contains(&a) && rows.contains(&c), "Hebrew");
@@ -3519,17 +3523,12 @@ mod tests {
             let w = (r[2] - r[0]) / s.chars().count() as f32;
             for (c, ch) in s.chars().enumerate() {
                 let x = r[0] + c as f32 * w;
-                glyphs.push(TextGlyph {
-                    text: ch.to_string(),
-                    rect: [x, r[1], x + w, r[3]],
-                    quad: [[x, r[1]], [x + w, r[1]], [x + w, r[3]], [x, r[3]]],
-                    direction: [1.0, 0.0],
-                });
+                glyphs.push(TextGlyph::new(ch.to_string(), [x, r[1], x + w, r[3]], [[x, r[1]], [x + w, r[1]], [x + w, r[3]], [x, r[3]]], [1.0, 0.0]));
                 line_of.push(n as u32);
                 space_before.push(false);
             }
         }
-        PageText { glyphs, line_of, space_before, truncated: false }
+        PageText { glyphs, line_of, space_before }
     }
 
     #[test]
@@ -3647,19 +3646,19 @@ mod tests {
                         x += gap(ch);
                         continue;
                     }
-                    glyphs.push(TextGlyph {
-                        text: ch.to_string(),
-                        rect: [x, r[1], x + w, r[3]],
-                        quad: [[x, r[1]], [x + w, r[1]], [x + w, r[3]], [x, r[3]]],
-                        direction: [1.0, 0.0],
-                    });
+                    glyphs.push(TextGlyph::new(
+                        ch.to_string(),
+                        [x, r[1], x + w, r[3]],
+                        [[x, r[1]], [x + w, r[1]], [x + w, r[3]], [x, r[3]]],
+                        [1.0, 0.0],
+                    ));
                     line_of.push(n as u32);
                     space_before.push(false);
                     x += w;
                 }
             }
         }
-        PageText { glyphs, line_of, space_before, truncated: false }
+        PageText { glyphs, line_of, space_before }
     }
 
     /// The row of `sequence` that the glyph `first` is in.
@@ -3861,12 +3860,12 @@ mod tests {
             let h = (y[1] - y[0]) / s.chars().count() as f32;
             for (k, ch) in s.chars().enumerate() {
                 let top = y[1] - (k + 1) as f32 * h;
-                text.glyphs.push(TextGlyph {
-                    text: ch.to_string(),
-                    rect: [x[0], top, x[1], top + h],
-                    quad: [[x[0], top + h], [x[0], top], [x[1], top], [x[1], top + h]],
-                    direction: [0.0, -1.0],
-                });
+                text.glyphs.push(TextGlyph::new(
+                    ch.to_string(),
+                    [x[0], top, x[1], top + h],
+                    [[x[0], top + h], [x[0], top], [x[1], top], [x[1], top + h]],
+                    [0.0, -1.0],
+                ));
                 text.line_of.push(n + line);
                 text.space_before.push(false);
             }
@@ -4159,18 +4158,14 @@ mod tests {
                     } else {
                         [left as f32 + at, top as f32, left as f32 + at + cell, bottom as f32]
                     };
-                    glyphs.push(TextGlyph {
-                        text: ch.to_string(),
-                        rect,
-                        quad: [[rect[0], rect[1]], [rect[2], rect[1]], [rect[2], rect[3]], [rect[0], rect[3]]],
-                        direction: if up { [0.0, -1.0] } else { [1.0, 0.0] },
-                    });
+                    let quad = [[rect[0], rect[1]], [rect[2], rect[1]], [rect[2], rect[3]], [rect[0], rect[3]]];
+                    glyphs.push(TextGlyph::new(ch.to_string(), rect, quad, if up { [0.0, -1.0] } else { [1.0, 0.0] }));
                     line_of.push(n as u32);
                     space_before.push(if c == 0 { run > 0 } else { s.chars().nth(c - 1) == Some(' ') });
                 }
             }
         }
-        PageText { glyphs, line_of, space_before, truncated: false }
+        PageText { glyphs, line_of, space_before }
     }
 
     /// The text copied for the words at `from` and `to` picked in turn by hints, as `finish_selection` makes the selection.
@@ -4215,7 +4210,7 @@ mod tests {
         let (left, right) = (text.glyphs[at - 1].rect[2], text.glyphs[at].rect[0]);
         let (top, bottom) = (text.glyphs[at].rect[1], text.glyphs[at].rect[3]);
         let rect = [left, top, right, bottom];
-        let blank = TextGlyph { text: " ".into(), rect, quad: [[left, top], [right, top], [right, bottom], [left, bottom]], direction: [1.0, 0.0] };
+        let blank = TextGlyph::new(" ", rect, [[left, top], [right, top], [right, bottom], [left, bottom]], [1.0, 0.0]);
         text.line_of.insert(at, text.line_of[at]);
         text.glyphs.insert(at, blank);
         text.space_before.insert(at, false);

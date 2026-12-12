@@ -1,5 +1,5 @@
 //! Hint mode: labels over what can be picked, chosen by typing.
-use pdfcraft_render::PageText;
+use crate::text::PageText;
 
 use crate::app::PlaceItem;
 use crate::config::HintConfig;
@@ -309,7 +309,7 @@ impl HintState {
 pub fn word_targets(text: &PageText, page: usize, area: [f32; 4]) -> Vec<Target> {
     let mut out = Vec::new();
     let mut i = 0;
-    let blank = |g: &pdfcraft_render::TextGlyph| g.text.trim().is_empty();
+    let blank = |g: &crate::text::TextGlyph| g.text.trim().is_empty();
     while i < text.glyphs.len() {
         // `word_at` on a blank glyph spans the words on both sides of it, so start on a letter.
         if blank(&text.glyphs[i]) {
@@ -426,7 +426,7 @@ pub fn intersects(a: [f32; 4], b: [f32; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pdfcraft_render::TextGlyph;
+    use crate::text::TextGlyph;
 
     #[test]
     fn the_top_left_corner_is_the_corner_of_the_rect_that_is_top_left_on_screen_at_every_rotation() {
@@ -831,14 +831,14 @@ mod tests {
     fn glyph(c: char, x: f32, y: f32) -> TextGlyph {
         let rect = [x, y, x + 5.0, y + 10.0];
         let quad = [[x, y + 10.0], [x + 5.0, y + 10.0], [x + 5.0, y], [x, y]];
-        TextGlyph { text: c.to_string(), rect, quad, direction: [1.0, 0.0] }
+        TextGlyph::new(c.to_string(), rect, quad, [1.0, 0.0])
     }
 
     /// "ab cd" on one line, then "ef" on the next.
     fn page() -> PageText {
         let line = |s: &str, y: f32| s.chars().enumerate().map(|(i, c)| glyph(c, i as f32 * 5.0, y)).collect::<Vec<_>>();
         let glyphs: Vec<_> = line("abcd", 0.0).into_iter().chain(line("ef", 20.0)).collect();
-        PageText { glyphs, line_of: vec![0, 0, 0, 0, 1, 1], space_before: vec![false, false, true, false, false, false], truncated: false }
+        PageText { glyphs, line_of: vec![0, 0, 0, 0, 1, 1], space_before: vec![false, false, true, false, false, false] }
     }
 
     #[test]
@@ -880,8 +880,8 @@ mod tests {
     #[test]
     fn blank_glyphs_are_not_words() {
         let mut text = page();
-        text.glyphs[2].text = " ".to_owned();
-        text.glyphs[3].text = " ".to_owned();
+        text.glyphs[2].text = " ".into();
+        text.glyphs[3].text = " ".into();
         let targets = word_targets(&text, 0, [0.0, 0.0, 100.0, 100.0]);
         assert_eq!(targets.len(), 2);
     }
@@ -929,7 +929,7 @@ mod tests {
     fn line_page(s: &str) -> PageText {
         let glyphs: Vec<_> = s.chars().enumerate().map(|(i, c)| glyph(c, i as f32 * 5.0, 0.0)).collect();
         let n = glyphs.len();
-        PageText { glyphs, line_of: vec![0; n], space_before: vec![false; n], truncated: false }
+        PageText { glyphs, line_of: vec![0; n], space_before: vec![false; n] }
     }
 
     const ALL: [f32; 4] = [-100.0, -100.0, 1000.0, 1000.0];

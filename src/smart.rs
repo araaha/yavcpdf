@@ -2,7 +2,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use pdfcraft_render::PageText;
+use crate::text::PageText;
 
 /// The kinds of thing a document numbers and refers to by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -820,17 +820,11 @@ mod tests {
 
     #[test]
     fn lines_keep_their_words_and_map_back_to_glyphs() {
-        let glyph = |c: &str, y: f32| pdfcraft_render::TextGlyph {
-            text: c.to_owned(),
-            rect: [0.0, y, 1.0, y + 1.0],
-            quad: [[0.0; 2]; 4],
-            direction: [1.0, 0.0],
-        };
+        let glyph = |c: &str, y: f32| crate::text::TextGlyph::new(c, [0.0, y, 1.0, y + 1.0], [[0.0; 2]; 4], [1.0, 0.0]);
         let text = PageText {
             glyphs: vec![glyph("a", 5.0), glyph("fi", 5.0), glyph("b", 5.0), glyph("c", 9.0)],
             line_of: vec![0, 0, 0, 1],
             space_before: vec![false, false, true, false],
-            truncated: false,
         };
         let lines = lines_of(&text);
         assert_eq!(lines.len(), 2);

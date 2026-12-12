@@ -6,8 +6,8 @@ use crate::hint::{keep_inside, page_direction};
 use crate::keymap::{Action, Stroke, notation_of};
 use crate::select::{Page, Part};
 use crate::store::Annotation;
+use crate::text::PageText;
 use crate::visual::{self, Motion};
-use pdfcraft_render::PageText;
 
 /// An annotation being edited. The annotation itself lives in the sidecar and changes as keys are pressed; `original` is what it
 /// was when the session began, which leaving turns into one undo step.
@@ -187,7 +187,7 @@ pub fn resized_from(chosen: &Annotation, larger: bool, page: [f32; 2], measure: 
 /// The first and last glyph of the longest run of glyphs in a row whose centres lie in one of `rects`, so that a stray glyph
 /// elsewhere on the page does not stretch it.
 pub fn glyph_span(text: &PageText, rects: &[[f32; 4]]) -> Option<(usize, usize)> {
-    let covered = |g: &pdfcraft_render::TextGlyph| {
+    let covered = |g: &crate::text::TextGlyph| {
         let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
         rects.iter().any(|r| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y))
     };
@@ -210,7 +210,7 @@ pub fn glyph_span(text: &PageText, rects: &[[f32; 4]]) -> Option<(usize, usize)>
 
 /// The glyphs whose centres lie in one of `rects`, not blank.
 fn covered_glyphs(text: &PageText, rects: &[[f32; 4]]) -> Vec<usize> {
-    let covered = |g: &pdfcraft_render::TextGlyph| {
+    let covered = |g: &crate::text::TextGlyph| {
         let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
         !g.text.trim().is_empty() && rects.iter().any(|r| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y))
     };
@@ -1009,15 +1009,15 @@ mod tests {
         let mut glyphs = Vec::new();
         for (c, ch) in line.chars().enumerate() {
             let x = c as f32 * 10.0;
-            glyphs.push(pdfcraft_render::TextGlyph {
-                text: ch.to_string(),
-                rect: [x, 0.0, x + 10.0, 10.0],
-                quad: [[x, 0.0], [x + 10.0, 0.0], [x + 10.0, 10.0], [x, 10.0]],
-                direction: [1.0, 0.0],
-            });
+            glyphs.push(crate::text::TextGlyph::new(
+                ch.to_string(),
+                [x, 0.0, x + 10.0, 10.0],
+                [[x, 0.0], [x + 10.0, 0.0], [x + 10.0, 10.0], [x, 10.0]],
+                [1.0, 0.0],
+            ));
         }
         let space_before = line.chars().enumerate().map(|(c, _)| c > 0 && line.chars().nth(c - 1) == Some(' ')).collect();
-        PageText { line_of: vec![0; glyphs.len()], glyphs, space_before, truncated: false }
+        PageText { line_of: vec![0; glyphs.len()], glyphs, space_before }
     }
 
     fn width_of(r: &[[f32; 4]]) -> f32 {
@@ -1059,7 +1059,7 @@ mod tests {
         let rects = [[0.0, 0.0, 20.0, 10.0]];
         // A glyph late in reading order, such as a watermark, whose centre lies in the rectangle too.
         let mut stray = page.glyphs[0].clone();
-        stray.text = "x".to_owned();
+        stray.text = "x".into();
         page.glyphs.push(stray);
         page.line_of.push(1);
         page.space_before.push(false);
@@ -1086,10 +1086,8 @@ mod tests {
     fn table_page() -> PageText {
         let mut page = line_page("a");
         for (n, (ch, x, y)) in [("b", 0.0, 12.0), ("1", 200.0, 0.0), ("2", 200.0, 12.0)].into_iter().enumerate() {
-            let mut glyph = page.glyphs[0].clone();
-            glyph.text = ch.to_owned();
-            glyph.rect = [x, y, x + 10.0, y + 10.0];
-            glyph.quad = [[x, y], [x + 10.0, y], [x + 10.0, y + 10.0], [x, y + 10.0]];
+            let glyph =
+                crate::text::TextGlyph::new(ch, [x, y, x + 10.0, y + 10.0], [[x, y], [x + 10.0, y], [x + 10.0, y + 10.0], [x, y + 10.0]], [1.0, 0.0]);
             page.glyphs.push(glyph);
             page.line_of.push(n as u32 + 1);
             page.space_before.push(false);

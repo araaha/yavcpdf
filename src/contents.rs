@@ -2,7 +2,7 @@
 //! their entries are links. A word processor's export often has those and no bookmarks.
 use std::collections::BTreeMap;
 
-use pdfcraft_render::PageText;
+use crate::text::PageText;
 
 use crate::doc::TocEntry;
 
@@ -151,7 +151,7 @@ pub fn entries(rows: &[Row], text_of: impl Fn(usize) -> Option<std::sync::Arc<Pa
 mod tests {
     use std::sync::Arc;
 
-    use pdfcraft_render::TextGlyph;
+    use crate::text::TextGlyph;
 
     use super::*;
 
@@ -166,7 +166,7 @@ mod tests {
     }
 
     fn page_text(lines: &[(f32, &str)]) -> Arc<PageText> {
-        let mut text = PageText { glyphs: Vec::new(), line_of: Vec::new(), space_before: Vec::new(), truncated: false };
+        let mut text = PageText { glyphs: Vec::new(), line_of: Vec::new(), space_before: Vec::new() };
         for (number, (left, line)) in lines.iter().enumerate() {
             let top = 100.0 + number as f32 * 15.0;
             let mut space = false;
@@ -178,7 +178,7 @@ mod tests {
                 let x = left + i as f32 * 6.0;
                 let rect = [x, top, x + 6.0, top + 12.0];
                 let quad = [[x, top], [x + 6.0, top], [x + 6.0, top + 12.0], [x, top + 12.0]];
-                text.glyphs.push(TextGlyph { text: c.to_string(), rect, quad, direction: [1.0, 0.0] });
+                text.glyphs.push(TextGlyph::new(c.to_string(), rect, quad, [1.0, 0.0]));
                 text.line_of.push(number as u32);
                 text.space_before.push(space);
                 space = false;

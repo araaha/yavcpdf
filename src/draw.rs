@@ -570,7 +570,7 @@ impl App {
         {
             let kind = self.config.view.caret;
             let t = view.transform(&self.doc.layout, page);
-            let points = caret_points(g.quad, kind, state.caret >= state.anchor);
+            let points = caret_points(g.quad(), kind, state.caret >= state.anchor);
             painter.add(caret_shape(points, kind, theme.caret_color(kind).egui(), |p| t.point(p)));
         }
     }

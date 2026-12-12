@@ -1,5 +1,5 @@
 //! Finding text across the document. Pages are scanned as their text arrives.
-use pdfcraft_render::PageText;
+use crate::text::PageText;
 
 use crate::view::Layout;
 
@@ -241,7 +241,7 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pdfcraft_render::TextGlyph;
+    use crate::text::TextGlyph;
 
     /// A page with one line per entry of `lines`, 20 points apart.
     fn page(lines: &[&str]) -> PageText {
@@ -249,12 +249,12 @@ mod tests {
         for (n, line) in lines.iter().enumerate() {
             for (i, c) in line.chars().enumerate() {
                 let (x, y) = (i as f32 * 5.0, n as f32 * 20.0);
-                text.glyphs.push(TextGlyph {
-                    text: c.to_string(),
-                    rect: [x, y, x + 5.0, y + 10.0],
-                    quad: [[x, y + 10.0], [x + 5.0, y + 10.0], [x + 5.0, y], [x, y]],
-                    direction: [1.0, 0.0],
-                });
+                text.glyphs.push(TextGlyph::new(
+                    c.to_string(),
+                    [x, y, x + 5.0, y + 10.0],
+                    [[x, y + 10.0], [x + 5.0, y + 10.0], [x + 5.0, y], [x, y]],
+                    [1.0, 0.0],
+                ));
                 text.line_of.push(n as u32);
                 text.space_before.push(false);
             }

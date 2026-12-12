@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pdfcraft_render::PageText;
+use crate::text::PageText;
 
 /// One line of the selection, with the geometry that tells paragraphs apart.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,7 +87,7 @@ pub fn rows_of(text: &PageText, range: Range<usize>, rows: &mut Vec<Row>) {
         row.right = row.right.max(glyph.rect[2]);
         tops.push(glyph.rect[1]);
         bottoms.push(glyph.rect[3]);
-        if glyph.direction[1].abs() > ROTATED {
+        if glyph.direction()[1].abs() > ROTATED {
             rotated += 1;
         }
     }
@@ -557,15 +557,15 @@ mod tests {
         assert_eq!(reflow(&[full("a co\u{ad}op\u{ad}er\u{ad}ate b", 0.0), full("next", 1.0)]), "a cooperate b next");
     }
 
-    fn glyph(c: char, x: f32, y: f32, w: f32) -> pdfcraft_render::TextGlyph {
+    fn glyph(c: char, x: f32, y: f32, w: f32) -> crate::text::TextGlyph {
         let rect = [x, y, x + w, y + 10.0];
         let quad = [[x, y + 10.0], [x + w, y + 10.0], [x + w, y], [x, y]];
-        pdfcraft_render::TextGlyph { text: c.to_string(), rect, quad, direction: [1.0, 0.0] }
+        crate::text::TextGlyph::new(c.to_string(), rect, quad, [1.0, 0.0])
     }
 
     /// Lays `lines` out as justified lines 12 points apart from `top`, `indent` points in for the first, 200 points wide.
     fn page_of(lines: &[(&str, f32)], top: f32) -> PageText {
-        let mut text = PageText { glyphs: vec![], line_of: vec![], space_before: vec![], truncated: false };
+        let mut text = PageText { glyphs: vec![], line_of: vec![], space_before: vec![] };
         for (n, (line, indent)) in lines.iter().enumerate() {
             let count = line.chars().count() as f32;
             let w = (200.0 - indent) / count;
@@ -837,7 +837,7 @@ mod tests {
     fn rotated_text_only_joins_lines() {
         let mut page = page_of(&[("one", 0.0), ("two", 100.0), ("three", 0.0)], 50.0);
         for glyph in &mut page.glyphs {
-            glyph.direction = [0.0, 1.0];
+            *glyph = crate::text::TextGlyph::new(glyph.text.clone(), glyph.rect, glyph.quad(), [0.0, 1.0]);
         }
         let mut rows = Vec::new();
         rows_of(&page, 0..page.glyphs.len(), &mut rows);
@@ -1046,12 +1046,12 @@ mod tests {
         // shared and the glyph order alternates column one, column two, line by line. Each word is one glyph here.
         let left = ["Lorem ipsum dolor sit amet,", "consectetur adipiscing elit,", "sed do eiusmod tempor"];
         let right = ["doleamus animo, cum", "pore dolemus, fieri", "permagna accessio potest,"];
-        let mut text = PageText { glyphs: vec![], line_of: vec![], space_before: vec![], truncated: false };
+        let mut text = PageText { glyphs: vec![], line_of: vec![], space_before: vec![] };
         for n in 0..3 {
             for (line, x) in [(left[n], 42.5), (right[n], 175.2)] {
                 for (k, word) in line.split(' ').enumerate() {
                     let mut g = glyph('x', x + k as f32 * 20.0, 58.4 + n as f32 * 13.1, 18.0);
-                    g.text = word.to_owned();
+                    g.text = word.into();
                     text.glyphs.push(g);
                     text.line_of.push(n as u32);
                     text.space_before.push(k > 0);

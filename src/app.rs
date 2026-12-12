@@ -21,8 +21,8 @@ use crate::protect::Job;
 use crate::search::Search;
 use crate::smart::Reference;
 use crate::store::{self, Annotation, Sidecar, Store, Strokes};
+use crate::text::PageText;
 use crate::view::{Anchor, View};
-use pdfcraft_render::PageText;
 
 /// How long zooming has to stop for before it counts as over: a slow page waits this long to
 /// re-render, and prefetching to resume.
@@ -1367,8 +1367,9 @@ impl App {
         while let Some(done) = self.doc.text_pool.try_recv() {
             let page = done.request.page;
             if let Some(slot) = self.doc.text.get_mut(page) {
-                // A page whose text can't be read counts as empty, so nothing waits for it.
-                *slot = Some(done.text.unwrap_or_default());
+                // A page whose text can't be read counts as empty, so nothing waits for it. PdfCraft's text is dropped here, and
+                // the compact copy kept.
+                *slot = Some(Arc::new(done.text.map(|text| PageText::from(&*text)).unwrap_or_default()));
             }
         }
     }

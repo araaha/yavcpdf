@@ -35,6 +35,7 @@ mod select;
 mod smart;
 mod status;
 mod store;
+mod text;
 mod view;
 mod visual;
 mod websearch;

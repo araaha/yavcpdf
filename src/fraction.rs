@@ -6,9 +6,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
+use crate::text::PageText;
 use pdfcraft_cos::Document;
 use pdfcraft_measure::snap;
-use pdfcraft_render::{PageInfo, PageText};
+use pdfcraft_render::PageInfo;
 
 use crate::select::{Page, Part};
 
@@ -114,11 +115,11 @@ pub fn fractions(text: &PageText, bars: &[Bar]) -> Vec<Fraction> {
     let lines = crate::select::lines(text);
     for bar in bars {
         let height_of = |i: usize| crate::select::line_of(&lines, i).map_or(text.glyphs[i].rect[3] - text.glyphs[i].rect[1], |k| lines[k].height());
-        let candidate = |g: &pdfcraft_render::TextGlyph| {
+        let candidate = |g: &crate::text::TextGlyph| {
             let across = (g.rect[0] + g.rect[2]) / 2.0;
-            !g.text.trim().is_empty() && g.direction[0] > 0.9 && across >= bar.x0 && across <= bar.x1
+            !g.text.trim().is_empty() && g.direction()[0] > 0.9 && across >= bar.x0 && across <= bar.x1
         };
-        let centre_of = |g: &pdfcraft_render::TextGlyph| (g.rect[1] + g.rect[3]) / 2.0;
+        let centre_of = |g: &crate::text::TextGlyph| (g.rect[1] + g.rect[3]) / 2.0;
         // A script is a small glyph a long way down its line: what is near the bar is measured by the tallest line of what is near it.
         let tallest = text
             .glyphs
@@ -230,7 +231,7 @@ pub fn inlined(text: &PageText, glyphs: &[usize], fractions: &[Fraction]) -> Opt
         let (across, tallest, down) = extent(text, &all);
         let own: HashSet<usize> = all.iter().copied().collect();
         let first = host(text, fraction, &selected, across);
-        copy.glyphs[first].text = format!("{}/{}", operand(text, &fraction.numerator), operand(text, &fraction.denominator));
+        copy.glyphs[first].text = format!("{}/{}", operand(text, &fraction.numerator), operand(text, &fraction.denominator)).into();
         // It sits on the row of what is beside the fraction: it takes that text's line and height, and the fraction's width. A box as
         // tall as the fraction would read as a line of another size. With nothing beside it, it is the fraction's box.
         let beside = beside(text, &own, across, down, tallest * NEIGHBOUR);
@@ -245,7 +246,7 @@ pub fn inlined(text: &PageText, glyphs: &[usize], fractions: &[Fraction]) -> Opt
             }
         }
         for &i in all.iter().filter(|&&i| i != first) {
-            copy.glyphs[i].text.clear();
+            copy.glyphs[i].text = Default::default();
         }
     }
     Some(copy)
@@ -267,7 +268,7 @@ fn host(text: &PageText, fraction: &Fraction, selected: &HashSet<usize>, across:
 
 /// The glyph of the text beside a fraction, on its rows, nearest to its sides: the one whose line the fraction is read with.
 fn beside(text: &PageText, own: &HashSet<usize>, across: [f32; 2], down: [f32; 2], reach: f32) -> Option<usize> {
-    let gap = |g: &pdfcraft_render::TextGlyph| (across[0] - g.rect[2]).max(g.rect[0] - across[1]).max(0.0);
+    let gap = |g: &crate::text::TextGlyph| (across[0] - g.rect[2]).max(g.rect[0] - across[1]).max(0.0);
     text.glyphs
         .iter()
         .enumerate()
@@ -351,7 +352,7 @@ fn is_atom(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pdfcraft_render::TextGlyph;
+    use crate::text::TextGlyph;
 
     /// A page from pieces of text, `(text, x, y)` each its own line, glyphs 6 wide and 8 tall.
     fn page(pieces: &[(&str, f32, f32)]) -> PageText {
@@ -365,17 +366,12 @@ mod tests {
             for (c, ch) in s.chars().enumerate() {
                 let x = x + c as f32 * size * 0.75;
                 let (w, h) = (size * 0.75, *size);
-                glyphs.push(TextGlyph {
-                    text: ch.to_string(),
-                    rect: [x, *y, x + w, y + h],
-                    quad: [[x, *y], [x + w, *y], [x + w, y + h], [x, y + h]],
-                    direction: [1.0, 0.0],
-                });
+                glyphs.push(TextGlyph::new(ch.to_string(), [x, *y, x + w, y + h], [[x, *y], [x + w, *y], [x + w, y + h], [x, y + h]], [1.0, 0.0]));
                 line_of.push(n as u32);
                 space_before.push(c > 0 && s.chars().nth(c - 1) == Some(' '));
             }
         }
-        PageText { glyphs, line_of, space_before, truncated: false }
+        PageText { glyphs, line_of, space_before }
     }
 
     /// A label, then a fraction beside it: `ab` over `c+d` with a bar as wide as the denominator.

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pdfcraft_render::{
-    DestView, DocInfo, LinkTarget, OpenError, OutlineItem, PageInfo, PageText, ReadingColors, ReadingParams, RenderConfig, RenderPool, inspect,
+    DestView, DocInfo, LinkTarget, OpenError, OutlineItem, PageInfo, ReadingColors, ReadingParams, RenderConfig, RenderPool, inspect,
 };
 
 use crate::config::Theme;
@@ -223,7 +223,7 @@ pub struct Doc {
     pub internal_links: Vec<Vec<[f32; 4]>>,
     /// The text annotations the PDF carries, to read.
     pub notes: Vec<PdfNote>,
-    pub text: Vec<Option<Arc<PageText>>>,
+    pub text: Vec<Option<Arc<crate::text::PageText>>>,
     pub pool: RenderPool,
     pub text_pool: RenderPool,
     password: Option<Arc<str>>,

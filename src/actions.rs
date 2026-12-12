@@ -6,8 +6,9 @@ use std::rc::Rc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
+use crate::text::PageText;
 use egui::Pos2;
-use pdfcraft_render::{LinkTarget, PageText};
+use pdfcraft_render::LinkTarget;
 
 use crate::app::{
     App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, Mode, PasswordState, PendingPortal, PlaceItem, PlaceState,
