@@ -156,6 +156,8 @@ pub struct VisualState {
     /// The glyph the selection started at, and the one the caret is on, which is part of it.
     pub anchor: crate::visual::Pos,
     pub caret: crate::visual::Pos,
+    /// The glyph the selection began at: `anchor` until `o` swaps the ends, and then still this one (see `Selection::origin`).
+    pub origin: crate::visual::Pos,
     pub linewise: bool,
     /// The column up and down aim for.
     pub goal_x: Option<f32>,
@@ -515,16 +517,40 @@ fn save_sidecar(locked: bool, store: &Store, side: &Sidecar) -> Result<(), Strin
     if locked { Ok(()) } else { store.save(side) }
 }
 
-/// A text selection between two glyphs, in reading order and inclusive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A text selection between two glyphs, inclusive. `start` and `end` bound it in reading order; on one page, what it covers is
+/// what lies between its ends on the page, row by row, where reading order strays from that (see `select::parts_in`).
+#[derive(Clone, Copy, Debug)]
 pub struct Selection {
     pub start: (usize, usize),
     pub end: (usize, usize),
+    /// The glyphs rows are picked between, when not `start` and `end`: the outer ends of two words picked with hints.
+    pub outer: Option<((usize, usize), (usize, usize))>,
+    /// Whether it takes whole rows (`visual_line`).
+    pub linewise: bool,
+    /// The glyph it began at, kept whichever end it is, and whichever end the caret is at: a paragraph that wraps round a figure is
+    /// read before the figure, unless the selection began in the figure (see `Page::flip_of`).
+    pub origin: (usize, usize),
 }
 
+/// Selections are equal when they cover the same ends: the same text selected from either end is one selection (see `origin`).
+impl PartialEq for Selection {
+    fn eq(&self, other: &Self) -> bool {
+        (self.start, self.end, self.outer, self.linewise) == (other.start, other.end, other.outer, other.linewise)
+    }
+}
+
+impl Eq for Selection {}
+
 impl Selection {
+    /// The selection that began at `a` and was taken to `b`.
     pub fn new(a: (usize, usize), b: (usize, usize)) -> Self {
-        if a <= b { Self { start: a, end: b } } else { Self { start: b, end: a } }
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        Self { start, end, outer: None, linewise: false, origin: a }
+    }
+
+    /// The two glyphs it runs between on the page.
+    pub fn ends(&self) -> ((usize, usize), (usize, usize)) {
+        self.outer.unwrap_or((self.start, self.end))
     }
 }
 
@@ -697,6 +723,12 @@ pub struct App {
     pub history: crate::history::History,
     pub search: Option<Search>,
     pub selection: Option<Selection>,
+    /// What `selection` covers, kept between frames (see `select::PartsCache`).
+    pub parts_cache: std::cell::RefCell<crate::select::PartsCache>,
+    /// The rows of the pages the caret and the selection are on (see `select::Pages`).
+    pub pages: std::cell::RefCell<crate::select::Pages>,
+    /// The stacked fractions of the pages copied from (see `fraction::Cache`).
+    pub fractions: std::cell::RefCell<crate::fraction::Cache>,
     pub drag_anchor: Option<(usize, usize)>,
     pub tool: Option<Tool>,
     pub hotbar: HotbarState,
@@ -895,6 +927,9 @@ impl App {
             history: store::load_search_history(),
             search: None,
             selection: None,
+            parts_cache: Default::default(),
+            pages: Default::default(),
+            fractions: Default::default(),
             drag_anchor: None,
             tool: None,
             hotbar: HotbarState::default(),

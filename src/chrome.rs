@@ -238,7 +238,7 @@ impl App {
         if self.selection.is_none() || matches!(&self.mode, Mode::Hint(h) if h.resume.is_some()) {
             return String::new();
         }
-        format!("{} characters, y copies", self.selection_text().chars().count())
+        format!("{} characters, y copies", self.copied_chars())
     }
 
     pub fn draw_chrome(&mut self, ui: &egui::Ui, status: Rect) {

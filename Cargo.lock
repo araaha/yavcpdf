@@ -2322,6 +2322,19 @@ version = "0.23.1"
 source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
 
 [[package]]
+name = "pdfcraft-measure"
+version = "0.23.1"
+source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+dependencies = [
+ "pdfcraft-annot",
+ "pdfcraft-content",
+ "pdfcraft-cos",
+ "pdfcraft-model",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pdfcraft-model"
 version = "0.23.1"
 source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
@@ -4134,6 +4147,7 @@ dependencies = [
  "pdfcraft-annot",
  "pdfcraft-cos",
  "pdfcraft-forms",
+ "pdfcraft-measure",
  "pdfcraft-render",
  "rfd",
  "serde",

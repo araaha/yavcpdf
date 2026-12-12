@@ -79,9 +79,9 @@ character or by line. These keys work only inside it, and are set under
 
 | Keys | Action |
 | --- | --- |
-| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | One character / one line |
+| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | One character / one row of the page |
 | <kbd>w</kbd> / <kbd>b</kbd> / <kbd>e</kbd> | Next word / start of word / end of word; take a count, e.g. <kbd>3</kbd> <kbd>w</kbd> |
-| <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> | Start / end of the line |
+| <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> | Start / end of the row of the page the caret is on |
 | <kbd>f</kbd> | Move the caret to a word by hint |
 | <kbd>o</kbd> | Move the caret to the other end |
 | <kbd>H</kbd> / <kbd>U</kbd> / <kbd>S</kbd> | Highlight / underline / strike through, and leave |

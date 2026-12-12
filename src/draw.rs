@@ -557,9 +557,10 @@ impl App {
             let color = self.config.hotbar.colors[self.color.min(self.config.hotbar.colors.len() - 1)].rgb();
             self.draw_stroke(painter, view, *page, points, color, self.stroke_width);
         }
-        for (page, range) in self.selection_parts() {
+        for (page, part) in self.selection_parts() {
             if let Some(text) = self.doc.text[page].as_ref().filter(|_| shown.contains(&page)) {
-                self.fill_rects(painter, view, page, &text.line_rects(range), theme.selection);
+                let rows = self.pages.borrow_mut().get(page, text);
+                self.fill_rects(painter, view, page, &part.rects(text, &rows), theme.selection);
             }
         }
         if let Mode::Visual(state) = &self.mode

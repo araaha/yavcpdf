@@ -51,7 +51,79 @@ you pick becomes the selection.
 **Moving.** The motions work as in Vim and take a count, such as
 <kbd>3</kbd> <kbd>w</kbd>. They cross page boundaries, and the view scrolls to
 keep the caret in sight, centred vertically when
-`view.follow_centred` is on. The full list is in [Keys](keys.md#keys).
+`view.follow_centred` is on. <kbd>j</kbd> and <kbd>k</kbd> go to the row below
+or above on the page, so in a table they go down a column of cells, row by row;
+at the bottom of a column of text, with nothing close below it,
+they carry on at the top of the next one. Outside a table's column,
+<kbd>j</kbd> only ever goes on in the order <kbd>l</kbd> walks, and <kbd>k</kbd>
+back, so they never go round in a loop.
+<kbd>h</kbd> and <kbd>l</kbd> go along the row the caret is on, left to right,
+whatever order the PDF stores it in, and at its end to the next row, so in a
+table the caret passes each cell of a row before the row below. Text beside
+other text, such as a paragraph beside a caption or the panels of a figure, is
+a block of its own: the caret passes it to its end before the block beside it.
+That holds when the PDF stores a line of the paragraph and the caption line
+beside it as one line. Lines of two panels side by side are never one row.
+<kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd>, <kbd>0</kbd>, <kbd>^</kbd> and
+<kbd>$</kbd> follow the same order. The full list is in [Keys](keys.md#keys).
+
+Within a table's column, <kbd>j</kbd> and <kbd>k</kbd> go from one row to the
+next whatever order the PDF stores its cells in, and keep the column the caret
+is in. One thing is not exact: <kbd>j</kbd> then <kbd>k</kbd> does not always come
+back to the same cell in a table with labels between its rows or two groups of
+rows.
+
+**A paragraph that wraps round a figure.** A figure with a plot and a caption
+beside the lines of a paragraph, the paragraph carrying on below it at the full
+width, is found from where things are on the page, whatever order the PDF
+stores its lines in. The paragraph is the one beside the last line of the
+figure, with the lines that carry it on below; it starts after a gap larger than
+the line spacing, at an indented line or at a heading. The paragraphs above it
+beside the figure come first. The paragraph and the figure (the plot, then its
+caption) are then read one after the other, and the text after them last. Which
+of the two comes first depends on where the selection started. One that starts
+in the paragraph, or above it, takes the paragraph to its end and goes on
+into the plot and the caption. One that starts in the figure takes the rest of
+the figure and goes on from the start of the paragraph, all of it. The
+selection remembers where it started, so <kbd>o</kbd>, which moves the other
+end, changes neither the order nor what is covered. <kbd>h</kbd> goes back
+along the same order, and what is copied has the lines of the paragraph and
+of the figure in it, never mixed. A table, two columns of text, or two captions
+side by side are not a figure wrapped round, and keep the order of their blocks.
+Several figures on a page, each with a paragraph round it, are each read this
+way, and a figure whose paragraph ends level with its caption is found too. A
+turned axis label of a plot stays a line of the plot and does not join the text
+beside it. It is read in the direction of its text, and after the rows just beside it, within
+about its own width, that are level with its top or a little above it, and what
+is copied has it in that order.
+
+**Tables side by side.** Two tables next to each other, each with the rows of
+the other level with its own, are two blocks: the caret and what is copied
+read one table whole, its caption with it, and then the other, and a row never
+holds cells of both. <kbd>j</kbd> and <kbd>k</kbd> stay in the table they are in.
+
+**Row labels.** A label that stands between the rows of a table and names the
+rows after it is a stop of its own for <kbd>j</kbd> and <kbd>k</kbd>, before the
+first row it names. A short label at the left of a line of text is that line's
+label and shares its row.
+
+**What gets selected.** However you select, with the mouse, with
+<kbd>f</kbd> or in visual mode, you get what lies between the two ends on the
+page: the rest of the first row, the rows in between, and the last row up to
+the end. <kbd>V</kbd> takes the rows of both ends whole. In a table this takes
+whole rows of cells, with a formula's numerator and denominator and a cell
+that wraps onto a second line (copied as one tab-separated cell of its row),
+even when the PDF stores the table column by column or puts its caption in the
+middle. A label that spans several rows
+(centred beside them) comes before the first row of its group. A selection that is just running text
+copies with its lines joined (see `view.copy_reflow`); one across table rows
+copies one row per line, with a tab between the cells, and a highlight of table
+rows keeps its rows in the notes export. A stacked fraction, a numerator over a
+horizontal rule over a denominator, copies inline as `numerator/denominator`,
+in parentheses when a part is more than one term, such as `λµr/(µ2r+µ2i)`. This
+needs the rule to be drawn in the PDF and some of both its numerator and its denominator
+to be selected. The selection is always what <kbd>l</kbd> goes over from one end to the other
+(and <kbd>h</kbd> coming back), and the count in the status bar is what <kbd>y</kbd> copies.
 
 **Jumping by hint.** <kbd>f</kbd> puts hints on the words in view. Pick one and
 the caret moves there while the other end stays put, so the selection grows or
@@ -79,8 +151,10 @@ add the `{selection}` field to the status bar.
 
 A few limits:
 
-- The selection follows the PDF's text order, so across columns it goes in that
-  order.
+- A selection that runs from one column of running text into the next, across
+  pages, or in right-to-left or vertical writing follows the PDF's text order,
+  not the order on the page. Within a page, in one column or in a table, it
+  follows the order above.
 - Keys are read one at a time here, so a multi-key binding (such as `yy`) does
   nothing.
 - A web search whose keys start with a visual-mode key can't be used here.

@@ -458,7 +458,12 @@ impl App {
     /// `visual` and `visual_line`: from the selection there is, else from a word or a line picked with hints.
     pub fn start_visual(&mut self, linewise: bool) {
         if let Some(selection) = self.selection {
-            self.enter_visual(selection.start, selection.end, linewise);
+            let (anchor, caret) = selection.ends();
+            self.enter_visual(anchor, caret, linewise);
+            if let Mode::Visual(state) = &mut self.mode {
+                state.origin = selection.origin;
+            }
+            self.update_selection();
         } else {
             let purpose = if linewise { Purpose::VisualLine } else { Purpose::Visual };
             self.mode = Mode::Hint(HintState::new(purpose));
@@ -466,7 +471,7 @@ impl App {
     }
 
     pub fn enter_visual(&mut self, anchor: Pos, caret: Pos, linewise: bool) {
-        self.mode = Mode::Visual(VisualState { anchor, caret, linewise, goal_x: None, count: None, pending: Vec::new() });
+        self.mode = Mode::Visual(VisualState { anchor, caret, origin: anchor, linewise, goal_x: None, count: None, pending: Vec::new() });
         self.sync_visual();
     }
 
@@ -478,7 +483,9 @@ impl App {
     /// Makes the selection what the caret and the anchor span.
     pub fn update_selection(&mut self) {
         let Mode::Visual(state) = &self.mode else { return };
-        self.selection = Some(visual::selection(&self.doc.text, state.anchor, state.caret, state.linewise));
+        let mut selection = visual::selection(&self.doc.text, state.anchor, state.caret, state.linewise);
+        selection.origin = state.origin;
+        self.selection = Some(selection);
     }
 
     /// Updates the selection and scrolls to the caret, which has moved.
@@ -551,7 +558,8 @@ impl App {
             }
             _ => {
                 let Some(motion) = visual_motion(action) else { return };
-                (state.caret, state.goal_x) = visual::step_n(&self.doc.text, state.caret, motion, state.goal_x, count.unwrap_or(1));
+                (state.caret, state.goal_x) =
+                    visual::step_n(&self.doc.text, state.caret, motion, state.goal_x, count.unwrap_or(1), Some(state.origin), self.pages.get_mut());
                 self.sync_visual();
             }
         }

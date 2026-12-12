@@ -122,8 +122,10 @@ Not supported
 - Printing
 - Panning the overview sideways on its own: in `"view"` it follows the main view's x, and with a numeric `overview.zoom` above 1 the page's edges are hidden
 - Reloading a document read from standard input
-- Rectangular (block) selection; a selection follows the PDF's text order, so across columns it goes in that order
+- Rectangular (block) selection; a selection across pages, from one column into the next, or in right-to-left or vertical writing follows the PDF's text order
+- <kbd>j</kbd> and <kbd>k</kbd> in a table with labels between its rows or two groups of rows: <kbd>j</kbd> then <kbd>k</kbd> does not always return to the same cell
 - Text in scanned documents; there is no OCR, and smart jump needs text
+- Copying a stacked fraction inline when its bar is not a drawn rule (it copies as laid out), or when only one of its parts is selected
 
 VS
 --

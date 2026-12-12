@@ -17,11 +17,12 @@ dbg_macro = "warn"
 todo = "warn"
 
 [dependencies]
-# The four pdfcraft revs below and the pdfcraft revs under [patch.crates-io] must be the same commit.
+# The five pdfcraft revs below and the pdfcraft revs under [patch.crates-io] must be the same commit.
 # Change them together, with scripts/update-pdfcraft.sh.
 pdfcraft-annot = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
 pdfcraft-cos = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
 pdfcraft-forms = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
+pdfcraft-measure = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }

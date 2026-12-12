@@ -33,8 +33,12 @@ impl Item {
 }
 
 /// A highlight's text with its lines joined and its hyphenation undone, as copying does. The lines of the text are those of the
-/// rectangles when they agree; else they are taken to be evenly stacked.
+/// rectangles when they agree; else they are taken to be evenly stacked. Rows picked across a table, with a tab between their cells,
+/// keep their rows: joining them would run the cells together.
 pub fn highlight_text(rects: &[[f32; 4]], text: &str) -> String {
+    if text.lines().filter(|l| l.contains('\t')).count() > 1 {
+        return text.trim().to_owned();
+    }
     let lines: Vec<&str> = text.split('\n').collect();
     let rows: Vec<Row> = lines
         .iter()
@@ -213,6 +217,22 @@ mod tests {
         assert_eq!(items(&plain)[0].line(), "highlight  one two");
         // Rectangles that do not agree with the lines still give running text.
         assert_eq!(highlight_text(&[[0.0, 0.0, 10.0, 10.0]], "one\ntwo"), "one two");
+    }
+
+    #[test]
+    fn a_highlight_of_table_rows_keeps_its_rows() {
+        let text = "A\t1.5\nB\t2.5";
+        assert_eq!(highlight_text(&[[0.0, 0.0, 10.0, 10.0], [0.0, 12.0, 10.0, 22.0]], text), text);
+        assert_eq!(items(&[highlight(1, 0, 100.0, text)])[0].text, text);
+    }
+
+    #[test]
+    fn a_stray_tab_in_prose_does_not_keep_its_lines_apart() {
+        let text = "a line of prose\twith a tab in it\nand the line after it";
+        assert_eq!(
+            highlight_text(&[[0.0, 0.0, 100.0, 10.0], [0.0, 12.0, 100.0, 22.0]], text),
+            "a line of prose\twith a tab in it and the line after it"
+        );
     }
 
     #[test]
