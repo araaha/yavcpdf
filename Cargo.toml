@@ -19,14 +19,14 @@ todo = "warn"
 [dependencies]
 # The five pdfcraft revs below and the pdfcraft revs under [patch.crates-io] must be the same commit.
 # Change them together, with scripts/update-pdfcraft.sh.
-pdfcraft-annot = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
-pdfcraft-cos = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
-pdfcraft-forms = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
-pdfcraft-measure = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
-pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
+pdfcraft-annot = { git = "https://github.com/storytold/pdfcraft", rev = "f9578e1e83fc11c118b3d27938f8e656f895f4d8" }
+pdfcraft-cos = { git = "https://github.com/storytold/pdfcraft", rev = "f9578e1e83fc11c118b3d27938f8e656f895f4d8" }
+pdfcraft-forms = { git = "https://github.com/storytold/pdfcraft", rev = "f9578e1e83fc11c118b3d27938f8e656f895f4d8" }
+pdfcraft-measure = { git = "https://github.com/storytold/pdfcraft", rev = "f9578e1e83fc11c118b3d27938f8e656f895f4d8" }
+pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "f9578e1e83fc11c118b3d27938f8e656f895f4d8" }
 # The page tree alone, read before `inspect` has finished. It must be the craft-pdf PdfCraft uses at the rev above;
 # scripts/update-pdfcraft.sh moves it with them.
-craft-pdf = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8", features = ["read"] }
+craft-pdf = { git = "https://github.com/storytold/craft-libs", rev = "9888a585552d872ec94734daf064f96a0a25c41e", features = ["read"] }
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard"] }
@@ -55,15 +55,15 @@ strip = true
 # These must match the [patch.crates-io] list in PdfCraft's root Cargo.toml at the rev used above.
 # The pdfcraft revs here move together with the dependencies, through scripts/update-pdfcraft.sh.
 [patch.crates-io]
-hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
-hayro = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
-hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
-hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
-hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
-hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
-lopdf = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
-vello_common = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
-vello_cpu = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+lopdf = { git = "https://github.com/storytold/pdfcraft", rev = "f9578e1e83fc11c118b3d27938f8e656f895f4d8" }
+vello_common = { git = "https://github.com/storytold/pdfcraft", rev = "f9578e1e83fc11c118b3d27938f8e656f895f4d8" }
+vello_cpu = { git = "https://github.com/storytold/pdfcraft", rev = "f9578e1e83fc11c118b3d27938f8e656f895f4d8" }
 ecolor = { git = "https://github.com/storytold/egui.git", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
 emath = { git = "https://github.com/storytold/egui.git", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
 epaint = { git = "https://github.com/storytold/egui.git", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }

@@ -515,12 +515,12 @@ dependencies = [
 [[package]]
 name = "craft-fonts-build"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8"
+source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 
 [[package]]
 name = "craft-pdf"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8"
+source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "aes",
  "bytemuck",
@@ -543,7 +543,7 @@ dependencies = [
 [[package]]
 name = "craft-stream-codecs"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8"
+source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "fax",
  "hayro-ccitt",
@@ -1275,7 +1275,7 @@ dependencies = [
 [[package]]
 name = "hayro"
 version = "0.7.1"
-source = "git+https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8"
+source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "bytemuck",
  "hayro-interpret",
@@ -1295,7 +1295,7 @@ checksum = "9f4d0e94ddd48749f06bbe4e5389fb9799a0c45bcaf00495042076ef05e3241a"
 [[package]]
 name = "hayro-cmap"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8"
+source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "brotli",
  "hayro-postscript",
@@ -1304,7 +1304,7 @@ dependencies = [
 [[package]]
 name = "hayro-interpret"
 version = "0.7.0"
-source = "git+https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8"
+source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
@@ -1322,7 +1322,7 @@ dependencies = [
 [[package]]
 name = "hayro-jbig2"
 version = "0.3.0"
-source = "git+https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8"
+source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "fearless_simd",
  "hayro-ccitt",
@@ -1340,12 +1340,12 @@ dependencies = [
 [[package]]
 name = "hayro-postscript"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8"
+source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 
 [[package]]
 name = "hayro-syntax"
 version = "0.7.2"
-source = "git+https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8"
+source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "flate2",
  "hayro-ccitt",
@@ -1729,7 +1729,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "lopdf"
 version = "0.45.0"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "aes",
  "bitflags 2.13.2",
@@ -2266,7 +2266,7 @@ dependencies = [
 [[package]]
 name = "pdfcraft-annot"
 version = "0.23.1"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "pdfcraft-cos",
  "pdfcraft-fonts",
@@ -2278,7 +2278,7 @@ dependencies = [
 [[package]]
 name = "pdfcraft-content"
 version = "0.23.1"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "craft-pdf",
 ]
@@ -2286,7 +2286,7 @@ dependencies = [
 [[package]]
 name = "pdfcraft-cos"
 version = "0.23.1"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "craft-pdf",
 ]
@@ -2294,7 +2294,7 @@ dependencies = [
 [[package]]
 name = "pdfcraft-fonts"
 version = "0.23.1"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "craft-fonts-build",
  "craft-pdf",
@@ -2307,7 +2307,7 @@ dependencies = [
 [[package]]
 name = "pdfcraft-forms"
 version = "0.23.1"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "pdfcraft-content",
  "pdfcraft-cos",
@@ -2319,12 +2319,12 @@ dependencies = [
 [[package]]
 name = "pdfcraft-geom"
 version = "0.23.1"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 
 [[package]]
 name = "pdfcraft-measure"
 version = "0.23.1"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "pdfcraft-annot",
  "pdfcraft-content",
@@ -2337,7 +2337,7 @@ dependencies = [
 [[package]]
 name = "pdfcraft-model"
 version = "0.23.1"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "pdfcraft-cos",
 ]
@@ -2345,7 +2345,7 @@ dependencies = [
 [[package]]
 name = "pdfcraft-render"
 version = "0.23.1"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "bytemuck",
  "craft-pdf",
@@ -3389,7 +3389,7 @@ checksum = "4a06f08a856b009bc7bbaf7d3e79808595d032dd19074c0c2ef26e49e03e6bdc"
 [[package]]
 name = "vello_common"
 version = "0.0.8"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "bytemuck",
  "fearless_simd",
@@ -3437,7 +3437,7 @@ dependencies = [
 [[package]]
 name = "vello_cpu"
 version = "0.0.8"
-source = "git+https://github.com/storytold/pdfcraft?rev=9a9534b27a58ad3f47bd6498dca966a80be0405a#9a9534b27a58ad3f47bd6498dca966a80be0405a"
+source = "git+https://github.com/storytold/pdfcraft?rev=f9578e1e83fc11c118b3d27938f8e656f895f4d8#f9578e1e83fc11c118b3d27938f8e656f895f4d8"
 dependencies = [
  "bytemuck",
  "glifo 0.1.1",
