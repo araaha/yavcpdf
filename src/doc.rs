@@ -233,6 +233,10 @@ pub struct Doc {
     structure: Option<Receiver<Result<DocInfo, OpenError>>>,
     /// Why the structure couldn't be read, once that is known.
     unread: Option<String>,
+    /// The PDF's own page labels, once the structure has arrived: `info` shows them unless `label_offset` replaces them.
+    own_labels: Vec<String>,
+    /// How many pages come before page 1, or 0 for the PDF's own labels.
+    label_offset: usize,
     pub pool: RenderPool,
     pub text_pool: RenderPool,
     password: Option<Arc<str>>,
@@ -430,6 +434,8 @@ impl Doc {
             text: vec![None; info.pages.len()],
             structure: Some(structure),
             unread: None,
+            own_labels: info.pages.iter().map(|p| p.label.clone()).collect(),
+            label_offset: 0,
             internal_links: vec![Vec::new(); info.pages.len()],
             notes: Vec::new(),
             render_bytes: bytes.clone(),
@@ -487,6 +493,7 @@ impl Doc {
             *read = PageInfo { label: std::mem::take(&mut read.label), ..shown.clone() };
         }
         info.file_size = self.info.file_size;
+        self.own_labels = info.pages.iter().map(|p| p.label.clone()).collect();
         let mut toc = Vec::new();
         flatten(&info.outline, &info.pages, 0, &mut toc);
         self.contents = if toc.is_empty() { contents_rows(link_rows(&info)) } else { Vec::new() };
@@ -494,7 +501,18 @@ impl Doc {
         self.internal_links = internal_links(&info);
         self.notes = pdf_notes(&info);
         self.info = info;
+        self.set_label_offset(self.label_offset);
         Ok(())
+    }
+
+    /// Labels the pages from `offset`, the number of pages before page 1, or with the PDF's own labels when it is 0.
+    /// Before the structure arrives the offset is kept, and applied once it has.
+    pub fn set_label_offset(&mut self, offset: usize) {
+        self.label_offset = offset;
+        let labels = if offset > 0 { offset_labels(self.info.pages.len(), offset) } else { self.own_labels.clone() };
+        for (page, label) in self.info.pages.iter_mut().zip(labels) {
+            page.label = label;
+        }
     }
 
     /// Starts rendering with the theme's colours. The caller drops what was rendered before.
@@ -546,6 +564,38 @@ impl Doc {
     }
 }
 
+/// The labels of `count` pages when `offset` pages come before page 1: roman numerals up to there, then 1, 2, 3...
+fn offset_labels(count: usize, offset: usize) -> Vec<String> {
+    (1..=count).map(|position| if position > offset { (position - offset).to_string() } else { roman(position) }).collect()
+}
+
+/// `n` in lowercase roman numerals.
+fn roman(mut n: usize) -> String {
+    const DIGITS: [(usize, &str); 13] = [
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ];
+    let mut out = String::new();
+    for (value, text) in DIGITS {
+        while n >= value {
+            out.push_str(text);
+            n -= value;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use pdfcraft_render::{DestView, OutlineItem, PageInfo};
@@ -557,7 +607,8 @@ mod tests {
     use pdfcraft_render::OpenError;
 
     use super::{
-        Doc, OpenFailure, PdfNote, Source, TocEntry, dest_point, dest_spot, dest_y, flatten, link_rows, note_at, page_geometry, placeholder_pdf,
+        Doc, OpenFailure, PdfNote, Source, TocEntry, dest_point, dest_spot, dest_y, flatten, link_rows, note_at, offset_labels, page_geometry,
+        placeholder_pdf, roman,
     };
     use crate::config::Config;
 
@@ -1207,6 +1258,45 @@ mod tests {
         assert!(!doc.reading_structure());
         assert_eq!(doc.receive_structure(), None, "it is not handed over twice");
         assert_eq!(doc.info.pages[0].label, "i");
+    }
+
+    #[test]
+    fn the_front_matter_is_numbered_in_roman_and_the_rest_from_one() {
+        let roman_of: Vec<String> = [4, 9, 14, 40].map(roman).into();
+        assert_eq!(roman_of, ["iv", "ix", "xiv", "xl"]);
+        let labels = offset_labels(70, 32);
+        assert_eq!(labels[0], "i");
+        assert_eq!(labels[31], roman(32));
+        assert_eq!(labels[32], "1");
+        assert_eq!(labels[66], "35");
+    }
+
+    #[test]
+    fn an_offset_replaces_the_labels_until_it_is_0_and_survives_the_structure_arriving() {
+        let mut doc = open_read(varied_pages());
+        doc.set_label_offset(1);
+        assert_eq!(doc.finish_structure(), None);
+        let labels = |doc: &Doc| doc.info.pages.iter().map(|p| p.label.clone()).collect::<Vec<_>>();
+        assert_eq!(labels(&doc), ["i", "1", "2"], "set before the structure arrived");
+        doc.set_label_offset(0);
+        assert_eq!(labels(&doc), ["i", "ii", "iii"], "the PDF's own labels come back");
+        doc.set_label_offset(2);
+        assert_eq!(labels(&doc), ["i", "ii", "1"]);
+    }
+
+    #[test]
+    fn offset_then_0_before_the_structure_arrives_restores_the_labels() {
+        let mut doc = open_bytes(varied_pages(), None).ok().unwrap();
+        let labels = |doc: &Doc| doc.info.pages.iter().map(|p| p.label.clone()).collect::<Vec<_>>();
+        let before = labels(&doc);
+        doc.set_label_offset(2);
+        assert_ne!(labels(&doc), before);
+        doc.set_label_offset(0);
+        assert_eq!(labels(&doc), before);
+        doc.set_label_offset(1);
+        doc.take_structure(Err(OpenError::Invalid("broken".to_owned())));
+        doc.set_label_offset(0);
+        assert_eq!(labels(&doc), before, "after a failed structure too");
     }
 
     #[test]

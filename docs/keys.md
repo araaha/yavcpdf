@@ -150,7 +150,8 @@ its keys on the right. Type to filter it.
 | Command | Action |
 | --- | --- |
 | `:N` | Go to page N |
-| `:p LABEL`, `:page LABEL` | Go to the page printed with that label, such as `xii` or `A-3`. With no label, show this page's label |
+| `:label LABEL` | Go to the next page printed with that label, such as `xii` or `A-3`. With no label, show this page's label |
+| `:offset N` | Label the pages from N pages before page 1: the first N are `i`, `ii`, `iii`..., the next is `1`. Kept for the document; `:offset 0` goes back to the PDF's own labels. With no number, show the offset |
 | `:e FILE`, `:edit FILE`, `:open [FILE]` | Open a file; `:open` alone shows the file chooser |
 | `:recent` | List the recent files |
 | `:reload` | Reload the document |

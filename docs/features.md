@@ -522,9 +522,18 @@ A document shows its pages as soon as their sizes are read. The rest (page
 labels, the outline, links and the PDF's own notes) is read meanwhile and
 appears a moment later; on a long book the status bar may show page numbers
 before their labels. What needs it waits for it: the table of contents,
-`:info`, `:page`, `:export-notes`, clicks, and the link, smart-jump and overview
+`:info`, `:label`, `:export-notes`, clicks, and the link, smart-jump and overview
 hints. If it can't be read, the status bar says so, the table of contents and
 link hints keep saying so, and the pages stay readable.
+
+**Page labels.** `:label LABEL` jumps to the next page printed with that label
+(ignoring case and surrounding spaces), and `:N` or `NG` go to the N-th page of the file. A
+PDF without page labels shows the position as the label, so printed numbers are
+shifted from it when a book has front matter. `:offset N` says that N pages come
+before the page printed 1: those pages are labelled `i`, `ii`, `iii`... and the
+rest `1`, `2`, `3`..., so with `:offset 32`, position 67 is labelled 35. The
+offset is kept for the document and replaces the PDF's own labels until
+`:offset 0`. `:offset` alone shows it.
 
 ## Reading from standard input
 

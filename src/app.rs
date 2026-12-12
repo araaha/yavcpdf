@@ -881,6 +881,7 @@ impl App {
     ) -> Self {
         let Opened { mut doc, store, mut side, load_warning, locked, blank } = opened;
         doc.layout.set_rotation(side.rotation.into());
+        doc.set_label_offset(side.label_offset);
         doc.layout.set_two_page(side.two_page.unwrap_or(config.view.two_page), side.cover_alone.unwrap_or(config.view.cover_alone));
         if locked.is_none()
             && !blank
@@ -1260,6 +1261,8 @@ impl App {
             _ => None,
         };
         self.doc.layout.set_rotation(rotation.into());
+        // A reload keeps the offset it had, even if it was not saved yet.
+        self.doc.set_label_offset(self.side.label_offset);
         // A reload keeps the live state: a toggle is in `self.side` before it is saved.
         self.doc.layout.set_two_page(self.two_page_on(), self.cover_on());
         self.form = FormState::fresh();

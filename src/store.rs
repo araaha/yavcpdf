@@ -398,6 +398,12 @@ fn rotation_of(value: &serde_json::Value) -> u16 {
     }
 }
 
+/// Reads a page offset from any JSON value: a non-negative whole number is taken, anything else is 0.
+fn lenient_offset<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer).unwrap_or(serde_json::Value::Null);
+    Ok(value.as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0))
+}
+
 /// Reads an on/off setting from any JSON value: a bool or the text "true" or "false" is taken,
 /// anything else is `None`, which means the config's value.
 fn lenient_flag<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
@@ -424,6 +430,9 @@ pub struct Sidecar {
     pub path: String,
     pub anchor: Option<Anchor>,
     pub zoom: Option<f32>,
+    /// How many pages come before page 1, which labels the pages from it in place of the PDF's own labels; 0 keeps them.
+    #[serde(deserialize_with = "lenient_offset")]
+    pub label_offset: usize,
     /// How the pages are turned, clockwise in degrees: 0, 90, 180 or 270.
     #[serde(deserialize_with = "lenient_rotation")]
     pub rotation: u16,
@@ -846,6 +855,15 @@ fn pushed(mut list: Vec<PathBuf>, path: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bad_page_offset_is_0_and_does_not_stop_the_sidecar_loading() {
+        for text in ["-3", "\"x\"", "1.5", "null", "[1]"] {
+            let side: Sidecar = serde_json::from_str(&format!(r#"{{"zoom":2.0,"label_offset":{text}}}"#)).unwrap();
+            assert_eq!((side.label_offset, side.zoom), (0, Some(2.0)), "{text}");
+        }
+        assert_eq!(serde_json::from_str::<Sidecar>(r#"{"label_offset":32}"#).unwrap().label_offset, 32);
+    }
 
     fn helvetica(text: &str) -> f32 {
         fitted_width(text, 12.0, 0.0)
@@ -1364,7 +1382,7 @@ mod tests {
         let scratch = Scratch::new("round-trip");
         let store = Store::new(scratch.0.clone(), "key".to_owned());
         let anchor = Anchor { page: 1, y: 2.0, x: 3.0 };
-        let mut sidecar = Sidecar { anchor: Some(anchor), zoom: Some(1.5), ..Default::default() };
+        let mut sidecar = Sidecar { anchor: Some(anchor), zoom: Some(1.5), label_offset: 32, ..Default::default() };
         sidecar.marks.insert('a', anchor);
         sidecar.portals.push(Portal { id: 1, source: anchor, target: anchor });
         sidecar.annotations.push(highlight(2));

@@ -2117,7 +2117,9 @@ impl App {
             "theme" => self.command_theme(argument),
             "swap-theme" => self.swap_theme(),
             "zoom" => self.command_zoom(argument),
-            "p" | "page" => self.command_page(argument),
+            "label" => self.command_label(argument),
+            "offset" if self.blank => self.say("no document open"),
+            "offset" => self.command_offset(argument),
             "reload" => self.run(ctx, Action::Reload, None),
             "rotate" => self.command_rotate(ctx, argument),
             "twopage" | "cover" if self.blank => self.say("no document open"),
@@ -2254,7 +2256,7 @@ impl App {
         }
     }
 
-    fn command_page(&mut self, argument: &str) {
+    fn command_label(&mut self, argument: &str) {
         self.finish_structure();
         let here = self.view.current_page(&self.doc.layout);
         let labels: Vec<&str> = self.doc.info.pages.iter().map(|p| p.label.as_str()).collect();
@@ -2268,12 +2270,37 @@ impl App {
         }
     }
 
+    fn command_offset(&mut self, argument: &str) {
+        let pages = self.doc.info.pages.len();
+        if argument.is_empty() {
+            let message = match self.side.label_offset {
+                0 => "no page offset; the labels are the document's own".to_owned(),
+                n => format!("page offset {n}: {}", offset_effect(n, pages)),
+            };
+            self.say(message);
+        } else if let Ok(offset) = argument.parse::<usize>() {
+            if self.side.label_offset != offset {
+                self.side.label_offset = offset;
+                self.doc.set_label_offset(offset);
+                self.mark_dirty();
+            }
+            self.say(if offset == 0 { "the labels are the document's own".to_owned() } else { offset_effect(offset, pages) });
+        } else {
+            self.say("usage: :offset <pages>");
+        }
+    }
+
     fn command_zoom(&mut self, argument: &str) {
         match argument.trim_end_matches('%').parse::<f32>() {
             Ok(percent) if percent > 0.0 => self.zoom_by(percent / 100.0 / self.view.zoom),
             _ => self.say("usage: :zoom <percent>"),
         }
     }
+}
+
+/// Which page an offset makes page 1, without overflowing for any offset.
+fn offset_effect(offset: usize, pages: usize) -> String {
+    if offset >= pages { format!("all {pages} pages are front matter") } else { format!("page {} is labelled 1", offset + 1) }
 }
 
 /// What writing a protected or unprotected copy says for itself.
