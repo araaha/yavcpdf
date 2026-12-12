@@ -104,6 +104,9 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
 - `store.rs`: what is kept per document outside the PDF (position, marks, bookmarks, history, annotations)
 - `annotations.rs`: the list of annotations and the Markdown export of the highlights and notes
 - `status.rs`: the text of the status bar
+- `select.rs`: what a text selection covers: the page's rows in visual reading order (tables row by row, figures beside
+  their paragraph as a block of their own), the order every selection, motion and copy follows
+- `fraction.rs`: stacked fractions, found from the rules the page draws and copied inline as `numerator/denominator`
 - `search.rs`, `hint.rs`, `smart.rs`, `overview.rs`, `contents.rs`, `bookmarks.rs`, `recent.rs`,
   `present.rs`, `reflow.rs`, `info.rs`, `history.rs`: one feature each
 - `form.rs`, `export.rs`, `protect.rs`: forms, and writing copies of the PDF
