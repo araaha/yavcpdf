@@ -1,4 +1,5 @@
 //! An open document: its structure, render workers and the text received so far.
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -226,6 +227,9 @@ pub struct Doc {
     pub pool: RenderPool,
     pub text_pool: RenderPool,
     password: Option<Arc<str>>,
+    /// `render_bytes` opened to read what the pages draw, once they are first needed: opening reads the cross-reference table (and
+    /// scans a damaged file whole), which reading each page's drawing should not do again.
+    drawing: OnceCell<Option<pdfcraft_cos::Document>>,
 }
 
 fn render_threads() -> usize {
@@ -378,6 +382,7 @@ impl Doc {
             toc,
             contents,
             password,
+            drawing: OnceCell::new(),
         })
     }
 
@@ -391,7 +396,13 @@ impl Doc {
     /// drops what was rendered before.
     pub fn show(&mut self, bytes: Arc<Vec<u8>>, theme: &Theme) {
         self.render_bytes = bytes;
+        self.drawing = OnceCell::new();
         self.apply_theme(theme);
+    }
+
+    /// The document as the pages are rendered from it, to read what they draw. None when it can't be read.
+    pub fn drawing(&self) -> Option<&pdfcraft_cos::Document> {
+        self.drawing.get_or_init(|| crate::fraction::open(&self.render_bytes, self.password())).as_ref()
     }
 
     pub fn password(&self) -> Option<&str> {
@@ -461,6 +472,15 @@ mod tests {
         let doc = open_bytes(placeholder_pdf(), None).ok().unwrap();
         assert_eq!(doc.layout.len(), 1);
         assert_eq!(doc.file_name(), "locked.pdf");
+    }
+
+    #[test]
+    fn the_drawing_is_read_from_the_bytes_shown_after_a_form_is_filled_in() {
+        let config = Config::load_str("").unwrap();
+        let mut doc = open_bytes(placeholder_pdf(), None).ok().unwrap();
+        assert!(doc.drawing().is_some());
+        doc.show(Arc::new(b"not a pdf".to_vec()), config.active_theme());
+        assert!(doc.drawing().is_none(), "the document opened from the old bytes is not kept");
     }
 
     #[test]

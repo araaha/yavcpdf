@@ -684,8 +684,8 @@ impl App {
         let Some(text) = self.doc.text.get(page).and_then(Option::as_ref) else { return Rc::default() };
         self.fractions.borrow_mut().get(page, text, || {
             let (Some(info), true) = (self.doc.info.pages.get(page), crate::select::has_stacked(text)) else { return Vec::new() };
-            let Some(doc) = crate::fraction::open(&self.doc.render_bytes, self.doc.password()) else { return Vec::new() };
-            crate::fraction::fractions(text, &crate::fraction::bars_of_page(&doc, info, page))
+            let Some(doc) = self.doc.drawing() else { return Vec::new() };
+            crate::fraction::fractions(text, &crate::fraction::bars_of_page(doc, info, page))
         })
     }
 
