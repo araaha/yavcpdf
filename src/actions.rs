@@ -626,6 +626,10 @@ impl App {
     }
 
     fn open_toc(&mut self) {
+        // Not "this document has no table of contents" when it couldn't be read.
+        if !self.finish_structure() {
+            return;
+        }
         if !self.doc.contents.is_empty() {
             self.toc_waiting = true;
             self.say("reading the contents pages");
@@ -1550,6 +1554,8 @@ impl App {
     /// What a middle or right click does: follows a link, or else the reference written there.
     pub fn follow_at(&mut self, ctx: &egui::Context, p: Pos2, landing: Landing) {
         let Some((page, at)) = self.view.page_under(&self.doc.layout, p) else { return };
+        // A link not read yet would fall through to the reference written under it.
+        self.finish_structure();
         if let Some(link) = self.link_at(page, at) {
             match landing {
                 Landing::Jump => self.follow_link(ctx, link),
@@ -1885,6 +1891,7 @@ impl App {
         if self.message() == READING_TEXT {
             self.message = None;
         }
+        let read = !matches!(purpose, Purpose::Link | Purpose::Smart | Purpose::Overview) || self.finish_structure();
         let targets = match purpose {
             Purpose::Select | Purpose::Visual | Purpose::VisualCaret => self.word_targets(&areas),
             Purpose::VisualLine => self.line_targets(&areas),
@@ -1905,6 +1912,10 @@ impl App {
                 _ => Mode::Normal,
             };
             self.update_selection();
+            // When the links couldn't be read, the warning that says so stays.
+            if !read {
+                return;
+            }
             self.say(match purpose {
                 Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::VisualCaret | Purpose::Place => "no text here",
                 Purpose::Link => "no links or notes here",
@@ -2244,6 +2255,7 @@ impl App {
     }
 
     fn command_page(&mut self, argument: &str) {
+        self.finish_structure();
         let here = self.view.current_page(&self.doc.layout);
         let labels: Vec<&str> = self.doc.info.pages.iter().map(|p| p.label.as_str()).collect();
         if argument.is_empty() {

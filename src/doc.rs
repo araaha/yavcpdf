@@ -1,8 +1,12 @@
 //! An open document: its structure, render workers and the text received so far.
 use std::cell::OnceCell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
+use craft_pdf::syntax::page::Rotation;
+use craft_pdf::syntax::{DecryptionError, LoadPdfError};
 use pdfcraft_render::{
     DestView, DocInfo, LinkTarget, OpenError, OutlineItem, PageInfo, ReadingColors, ReadingParams, RenderConfig, RenderPool, inspect,
 };
@@ -224,6 +228,11 @@ pub struct Doc {
     /// The text annotations the PDF carries, to read.
     pub notes: Vec<PdfNote>,
     pub text: Vec<Option<Arc<crate::text::PageText>>>,
+    /// The rest of `info` (labels, outline, links, annotations, fields), read by `inspect` on a thread of its own
+    /// while the pages are already shown. `None` once it has arrived, or failed.
+    structure: Option<Receiver<Result<DocInfo, OpenError>>>,
+    /// Why the structure couldn't be read, once that is known.
+    unread: Option<String>,
     pub pool: RenderPool,
     pub text_pool: RenderPool,
     password: Option<Arc<str>>,
@@ -340,6 +349,52 @@ fn flatten(items: &[OutlineItem], pages: &[PageInfo], depth: usize, out: &mut Ve
     }
 }
 
+/// Reads the document's structure on a thread of its own.
+fn read_structure(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Receiver<Result<DocInfo, OpenError>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let password = password.map(str::to_owned);
+    // Nobody may be listening by the time it is done: the document closed, or its password was wrong.
+    std::thread::spawn(move || send.send(inspect(bytes, password.as_deref())).ok());
+    receive
+}
+
+/// Each page's size as shown, crop box and rotation, read from the page tree alone. This is what the layout and the
+/// renderer need; `inspect` reads the same page tree the same way, and much else besides.
+fn page_geometry(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Result<Vec<PageInfo>, OpenError> {
+    // Whole files are read already, so there is no size to refuse; stream decoding keeps its own limits.
+    let options = craft_pdf::OpenOptions { max_input_bytes: usize::MAX, ..Default::default() };
+    let pdf = craft_pdf::open_with_options(bytes, password, &options).map_err(|e| open_error(e, password.is_some()))?;
+    catch_unwind(AssertUnwindSafe(|| pdf.pages().iter().enumerate().map(|(i, page)| page_info(i, page)).collect()))
+        .map_err(|_| OpenError::Invalid("the page tree could not be read".to_owned()))
+}
+
+fn page_info(index: usize, page: &craft_pdf::syntax::page::Page<'_>) -> PageInfo {
+    let (width, height) = page.render_dimensions();
+    let usable = |side: f32| side.is_finite() && side >= 1.0;
+    // A page with no usable size gets a Letter-sized one, so that the layout never divides by zero.
+    let (width, height) = if usable(width) && usable(height) { (width, height) } else { (612.0, 792.0) };
+    let crop = page.intersected_crop_box();
+    let rotation = match page.rotation() {
+        Rotation::None => 0,
+        Rotation::Horizontal => 90,
+        Rotation::Flipped => 180,
+        Rotation::FlippedHorizontal => 270,
+    };
+    let crop = [crop.x0, crop.y0, crop.x1, crop.y1].map(|v| v as f32);
+    PageInfo { width, height, label: (index + 1).to_string(), crop, rotation }
+}
+
+/// Why the parser couldn't open the document, as the renderer says it.
+fn open_error(error: craft_pdf::OpenError, with_password: bool) -> OpenError {
+    match error {
+        craft_pdf::OpenError::Load(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) if with_password => OpenError::WrongPassword,
+        craft_pdf::OpenError::Load(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) => OpenError::NeedsPassword,
+        craft_pdf::OpenError::Load(LoadPdfError::Decryption(other)) => OpenError::Unsupported(format!("encryption not supported: {other:?}")),
+        craft_pdf::OpenError::Load(LoadPdfError::Invalid) => OpenError::Invalid("no readable page tree or cross-reference data was found".to_owned()),
+        other => OpenError::Invalid(other.to_string()),
+    }
+}
+
 impl Doc {
     pub fn open(path: &Path, password: Option<&str>, theme: &Theme, gap: f32) -> Result<Self, OpenFailure> {
         let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenFailure::Other(format!("{}: {e}", path.display())))?);
@@ -355,35 +410,91 @@ impl Doc {
         }
     }
 
-    /// Opens the document `bytes`, which were read from `source`.
+    /// Opens the document `bytes`, which were read from `source`. Only the page tree is read before it returns; the rest
+    /// of the structure arrives later, through `receive_structure`.
     pub fn from_bytes(source: &Source, bytes: Arc<Vec<u8>>, password: Option<&str>, theme: &Theme, gap: f32) -> Result<Self, OpenFailure> {
-        let info = inspect(bytes.clone(), password).map_err(|e| OpenFailure::from_error(source, &e))?;
-        if info.pages.is_empty() {
+        // Started first, so that it reads while the page tree is read here.
+        let structure = read_structure(bytes.clone(), password);
+        let pages = page_geometry(bytes.clone(), password).map_err(|e| OpenFailure::from_error(source, &e))?;
+        if pages.is_empty() {
             return Err(OpenFailure::Other(format!("{}: the document has no pages", source.label())));
         }
+        let info = DocInfo { file_size: bytes.len(), pages, ..Default::default() };
         let password: Option<Arc<str>> = password.map(Arc::from);
         let layout = Layout::new(info.pages.iter().map(|p| [p.width, p.height]).collect(), gap);
-        let mut toc = Vec::new();
-        flatten(&info.outline, &info.pages, 0, &mut toc);
-        let contents = if toc.is_empty() { contents_rows(link_rows(&info)) } else { Vec::new() };
         let config = render_config(password.as_ref(), theme);
         Ok(Self {
             source: source.clone(),
             pool: RenderPool::new(bytes.clone(), render_threads(), config.clone()),
             text_pool: RenderPool::new(bytes.clone(), 2, config),
             text: vec![None; info.pages.len()],
-            internal_links: internal_links(&info),
-            notes: pdf_notes(&info),
+            structure: Some(structure),
+            unread: None,
+            internal_links: vec![Vec::new(); info.pages.len()],
+            notes: Vec::new(),
             render_bytes: bytes.clone(),
             form: FormInfo::default(),
             bytes,
             info,
             layout,
-            toc,
-            contents,
+            toc: Vec::new(),
+            contents: Vec::new(),
             password,
             drawing: OnceCell::new(),
         })
+    }
+
+    /// Whether the structure is still on its way: the page labels, outline, links and the PDF's notes are not here yet.
+    pub fn reading_structure(&self) -> bool {
+        self.structure.is_some()
+    }
+
+    /// Takes in the structure if it has arrived. `Some` when it did, with what to warn of when it couldn't be read.
+    pub fn receive_structure(&mut self) -> Option<Option<String>> {
+        let received = match self.structure.as_ref()?.try_recv() {
+            Ok(received) => received,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err(OpenError::Invalid("the reader stopped".to_owned())),
+        };
+        Some(self.take_structure(received))
+    }
+
+    /// Waits for the structure, for what can't do without it. What to warn of when it couldn't be read.
+    /// Says it again each time, after it has failed.
+    pub fn finish_structure(&mut self) -> Option<String> {
+        let Some(structure) = self.structure.as_ref() else { return self.unread.clone() };
+        let received = structure.recv().unwrap_or_else(|_| Err(OpenError::Invalid("the reader stopped".to_owned())));
+        self.take_structure(received)
+    }
+
+    fn take_structure(&mut self, received: Result<DocInfo, OpenError>) -> Option<String> {
+        self.structure = None;
+        let failed = |why: String| Some(format!("couldn't read the page labels, outline, links and notes: {why}"));
+        self.unread = match received {
+            Ok(info) => self.adopt(info).err().and_then(failed),
+            Err(e) => failed(e.to_string()),
+        };
+        self.unread.clone()
+    }
+
+    /// Takes the structure `inspect` read. The pages keep the geometry they were laid out with, which comes from the same
+    /// page tree, and take their labels.
+    fn adopt(&mut self, mut info: DocInfo) -> Result<(), String> {
+        if info.pages.len() != self.info.pages.len() {
+            return Err(format!("it has {} pages, not {}", info.pages.len(), self.info.pages.len()));
+        }
+        for (read, shown) in info.pages.iter_mut().zip(&self.info.pages) {
+            *read = PageInfo { label: std::mem::take(&mut read.label), ..shown.clone() };
+        }
+        info.file_size = self.info.file_size;
+        let mut toc = Vec::new();
+        flatten(&info.outline, &info.pages, 0, &mut toc);
+        self.contents = if toc.is_empty() { contents_rows(link_rows(&info)) } else { Vec::new() };
+        self.toc = toc;
+        self.internal_links = internal_links(&info);
+        self.notes = pdf_notes(&info);
+        self.info = info;
+        Ok(())
     }
 
     /// Starts rendering with the theme's colours. The caller drops what was rendered before.
@@ -445,12 +556,21 @@ mod tests {
     use pdfcraft_cos::{Algorithm, Document, NewEncryption, SaveOptions, write_full};
     use pdfcraft_render::OpenError;
 
-    use super::{Doc, OpenFailure, PdfNote, Source, TocEntry, dest_point, dest_spot, dest_y, flatten, link_rows, note_at, placeholder_pdf};
+    use super::{
+        Doc, OpenFailure, PdfNote, Source, TocEntry, dest_point, dest_spot, dest_y, flatten, link_rows, note_at, page_geometry, placeholder_pdf,
+    };
     use crate::config::Config;
 
     fn open_bytes(bytes: Vec<u8>, password: Option<&str>) -> Result<Doc, OpenFailure> {
         let config = Config::load_str("").unwrap();
         Doc::from_bytes(&Source::File(PathBuf::from("/x/locked.pdf")), Arc::new(bytes), password, config.active_theme(), 8.0)
+    }
+
+    /// Opens `bytes` and waits for the structure the PDF's notes come from.
+    fn open_read(bytes: Vec<u8>) -> Doc {
+        let mut doc = open_bytes(bytes, None).ok().unwrap();
+        assert_eq!(doc.finish_structure(), None);
+        doc
     }
 
     fn protected(user: &str) -> Vec<u8> {
@@ -861,7 +981,7 @@ mod tests {
             "<< /Type /Annot /Subtype /Text /Rect [200 700 220 720] /Contents () >>",
             "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Contents (not a note) >>",
         ];
-        let doc = open_bytes(one_page("", &annots), None).ok().unwrap();
+        let doc = open_read(one_page("", &annots));
         assert_eq!(doc.notes.len(), 1);
         let note = &doc.notes[0];
         assert_eq!((note.page, note.contents.as_str(), note.author.as_deref()), (0, "Read me", Some("Ann")));
@@ -881,7 +1001,7 @@ mod tests {
             "<< /Type /Annot /Subtype /Text /Rect [10 150 30 170] /Contents (   ) >>",
             "<< /Type /Annot /Subtype /Text /Rect [10 180 30 200] >>",
         ];
-        let doc = open_bytes(one_page("", &annots), None).ok().unwrap();
+        let doc = open_read(one_page("", &annots));
         let mut texts: Vec<&str> = doc.notes.iter().map(|n| n.contents.as_str()).collect();
         texts.sort_unstable();
         assert_eq!(texts, ["free", "marked", "sticky"], "{:?}", doc.notes);
@@ -895,7 +1015,7 @@ mod tests {
             "<< /Type /Annot /Subtype /Text /NM (a) /Rect [10 10 30 30] /Contents (primary) >>",
             "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (member) /IRT 4 0 R /RT /Group >>",
         ];
-        let doc = open_bytes(one_page("", &annots), None).ok().unwrap();
+        let doc = open_read(one_page("", &annots));
         let texts: Vec<&str> = doc.notes.iter().map(|n| n.contents.as_str()).collect();
         assert_eq!(texts, ["primary"], "{:?}", doc.notes);
         assert!(doc.notes[0].replies.is_empty());
@@ -910,7 +1030,7 @@ mod tests {
             "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /T (Dee) /IRT 4 0 R /RT /R /State (Accepted) /StateModel (Review) >>",
             "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /T (Eve) /IRT 4 0 R /RT /R /State (Marked) /StateModel (Marked) >>",
         ];
-        let doc = open_bytes(one_page("", &annots), None).ok().unwrap();
+        let doc = open_read(one_page("", &annots));
         assert_eq!(doc.notes.len(), 1, "{:?}", doc.notes);
         assert_eq!(doc.notes[0].replies, ["Bob: answer", "Cy: again", "Accepted by Dee"]);
         assert_eq!(doc.notes[0].text(), "Ann\n\nquestion\n\nBob: answer\n\nCy: again\n\nAccepted by Dee");
@@ -922,7 +1042,7 @@ mod tests {
             "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents () >>",
             "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (answer) /T (Bob) /IRT 4 0 R /RT /R >>",
         ];
-        let doc = open_bytes(one_page("", &annots), None).ok().unwrap();
+        let doc = open_read(one_page("", &annots));
         assert_eq!(doc.notes.len(), 1, "{:?}", doc.notes);
         assert_eq!(doc.notes[0].text(), "Bob: answer");
     }
@@ -941,7 +1061,7 @@ mod tests {
     fn a_note_rect_follows_the_rotation_of_its_page() {
         let annot = ["<< /Type /Annot /Subtype /Text /Rect [100 700 120 720] /Contents (turned) >>"];
         for rotation in [0, 90, 180, 270] {
-            let doc = open_bytes(one_page(&format!("/Rotate {rotation}"), &annot), None).ok().unwrap();
+            let doc = open_read(one_page(&format!("/Rotate {rotation}"), &annot));
             let [x0, y0, x1, y1] = doc.notes[0].rect;
             let size = doc.info.pages[0].width.max(doc.info.pages[0].height);
             assert!(x0 < x1 && y0 < y1, "{rotation}: {:?}", doc.notes[0].rect);
@@ -952,13 +1072,13 @@ mod tests {
             assert!((x1 - x0 - 20.0).abs() < 1e-3 && (y1 - y0 - 20.0).abs() < 1e-3);
         }
         // A quarter turn: user (x, y) lands at view (y, x), the page being turned clockwise.
-        let doc = open_bytes(one_page("/Rotate 90", &annot), None).ok().unwrap();
+        let doc = open_read(one_page("/Rotate 90", &annot));
         for (got, want) in doc.notes[0].rect.iter().zip([700.0, 100.0, 720.0, 120.0]) {
             assert!((got - want).abs() < 1e-2, "{:?}", doc.notes[0].rect);
         }
         // A NoRotate (/F 16) note stays upright about its upper-left corner.
         let turned = ["<< /Type /Annot /Subtype /Text /F 16 /Rect [100 700 120 720] /Contents (upright) >>"];
-        let doc = open_bytes(one_page("/Rotate 90", &turned), None).ok().unwrap();
+        let doc = open_read(one_page("/Rotate 90", &turned));
         let page = &doc.info.pages[0];
         let shown = doc.info.annotations[0].shown_rect(page.rotation);
         let (p, q) = (page.user_to_view(shown[0], shown[1]), page.user_to_view(shown[2], shown[3]));
@@ -969,7 +1089,7 @@ mod tests {
     fn the_notes_of_the_showcase_are_read() {
         let Some(home) = std::env::var_os("HOME") else { return };
         let Ok(bytes) = std::fs::read(Path::new(&home).join("Downloads/showcase.pdf")) else { return };
-        let doc = open_bytes(bytes, None).ok().unwrap();
+        let doc = open_read(bytes);
         let last: Vec<_> = doc.notes.iter().filter(|n| n.page == 12).collect();
         assert_eq!(last.len(), 1, "{last:?}");
         assert_eq!(last[0].contents, "Every widget on this page has /AP normal appearances, so NeedAppearances is false.");
@@ -980,5 +1100,133 @@ mod tests {
         let text: String = thread.iter().map(|n| n.text()).collect();
         assert!(text.contains("Agreed - and the appearance stream"), "{text}");
         assert!(text.contains("\n\nAccepted set by PdfCraft Reviewer"), "{text}");
+    }
+
+    /// Pages that are turned, cropped and of different sizes, labelled from "i".
+    fn varied_pages() -> Vec<u8> {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >>] >> >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 612 792] >>",
+            "<< /Type /Page /Parent 2 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /Rotate 90 /CropBox [50 60 400 700] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Rotate 270 >>",
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, object) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets {
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+        out
+    }
+
+    #[test]
+    fn the_pages_laid_out_before_the_structure_arrives_are_the_ones_inspect_reads() {
+        let bytes = Arc::new(varied_pages());
+        let quick = page_geometry(bytes.clone(), None).unwrap();
+        let inspected = pdfcraft_render::inspect(bytes, None).unwrap().pages;
+        assert_eq!(quick.len(), inspected.len());
+        for (q, i) in quick.iter().zip(&inspected) {
+            assert_eq!((q.width, q.height, q.crop, q.rotation), (i.width, i.height, i.crop, i.rotation));
+        }
+        let mut doc = open_read(varied_pages());
+        assert_eq!(doc.finish_structure(), None, "it arrives once");
+        let labels: Vec<&str> = doc.info.pages.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(labels, ["i", "ii", "iii"], "the labels come with the structure");
+    }
+
+    #[test]
+    fn a_structure_with_other_pages_is_refused_with_a_warning_and_changes_nothing() {
+        let mut doc = open_read(varied_pages());
+        let shown = |doc: &Doc| doc.info.pages.iter().map(|p| (p.label.clone(), p.width, p.height, p.rotation)).collect::<Vec<_>>();
+        let before = shown(&doc);
+        let mut other = pdfcraft_render::inspect(Arc::new(placeholder_pdf()), None).unwrap();
+        other.title = Some("Another".to_owned());
+        assert!(doc.take_structure(Ok(other)).is_some());
+        assert_eq!(shown(&doc), before);
+        assert_eq!(doc.info.title, None);
+    }
+
+    /// A two-page PDF with an outline entry for the second page and a link on the first that goes to it.
+    fn outlined() -> Vec<u8> {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+            "<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R >>",
+            "<< /Type /Annot /Subtype /Link /Rect [10 10 100 40] /Border [0 0 0] /Dest [4 0 R /Fit] >>",
+            "<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
+            "<< /Title (Chapter) /Parent 6 0 R /Dest [4 0 R /Fit] >>",
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, object) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets {
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+        out
+    }
+
+    #[test]
+    fn the_outline_and_links_are_there_once_the_structure_is_finished_and_not_before() {
+        let mut doc = open_bytes(outlined(), None).ok().unwrap();
+        assert!(doc.reading_structure());
+        assert!(doc.toc.is_empty() && doc.internal_links.iter().all(Vec::is_empty), "nothing is read yet");
+        assert_eq!(doc.finish_structure(), None);
+        assert!(!doc.reading_structure());
+        assert_eq!(doc.toc.iter().map(|e| (e.title.as_str(), e.page)).collect::<Vec<_>>(), [("Chapter", 1)]);
+        assert_eq!(doc.internal_links.len(), doc.layout.len());
+        assert!(!doc.internal_links[0].is_empty(), "the link on the first page");
+        assert_eq!(doc.finish_structure(), None, "a second wait has nothing to wait for");
+    }
+
+    #[test]
+    fn the_structure_is_received_exactly_once() {
+        let mut doc = open_bytes(varied_pages(), None).ok().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let received = loop {
+            if let Some(received) = doc.receive_structure() {
+                break received;
+            }
+            assert!(std::time::Instant::now() < deadline, "the structure never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(received, None, "read without a warning");
+        assert!(!doc.reading_structure());
+        assert_eq!(doc.receive_structure(), None, "it is not handed over twice");
+        assert_eq!(doc.info.pages[0].label, "i");
+    }
+
+    #[test]
+    fn a_structure_that_failed_warns_and_leaves_the_pages_as_they_were() {
+        let mut doc = open_bytes(varied_pages(), None).ok().unwrap();
+        let before: Vec<_> = doc.info.pages.iter().map(|p| (p.label.clone(), p.width, p.height, p.rotation)).collect();
+        let warning = doc.take_structure(Err(OpenError::Invalid("broken".to_owned())));
+        assert!(warning.is_some_and(|w| w.contains("broken")));
+        assert!(!doc.reading_structure(), "it is not waited for any more");
+        assert!(doc.finish_structure().is_some_and(|w| w.contains("broken")), "what waits for it is told again");
+        let after: Vec<_> = doc.info.pages.iter().map(|p| (p.label.clone(), p.width, p.height, p.rotation)).collect();
+        assert_eq!(after, before);
+        assert_eq!(doc.layout.len(), before.len());
+    }
+
+    #[test]
+    fn an_encrypted_document_opened_with_its_password_gets_its_structure() {
+        let mut doc = open_bytes(protected("secret"), Some("secret")).ok().unwrap();
+        assert_eq!(doc.finish_structure(), None);
+        assert_eq!(doc.info.pages.len(), doc.layout.len());
+        assert_eq!(doc.info.pages[0].label, "1");
     }
 }

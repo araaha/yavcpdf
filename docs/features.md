@@ -518,6 +518,14 @@ file or your config changed.
 The previous document isn't remembered between sessions; until you open a
 second one, it says "no previous document".
 
+A document shows its pages as soon as their sizes are read. The rest (page
+labels, the outline, links and the PDF's own notes) is read meanwhile and
+appears a moment later; on a long book the status bar may show page numbers
+before their labels. What needs it waits for it: the table of contents,
+`:info`, `:page`, `:export-notes`, clicks, and the link, smart-jump and overview
+hints. If it can't be read, the status bar says so, the table of contents and
+link hints keep saying so, and the pages stay readable.
+
 ## Reading from standard input
 
 `yavcpdf -` reads the PDF from standard input, for example

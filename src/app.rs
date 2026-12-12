@@ -1480,7 +1480,24 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else if !self.queued_text.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));
+        } else if self.doc.reading_structure() {
+            ctx.request_repaint_after(Duration::from_millis(50));
         }
+    }
+
+    /// Takes in the document's structure once it has arrived.
+    fn pump_structure(&mut self) {
+        if let Some(Some(warning)) = self.doc.receive_structure() {
+            self.warn(warning);
+        }
+    }
+
+    /// Waits for the document's structure, for what needs its labels, outline, links or notes. False, after a warning
+    /// that stays in the status bar, when it couldn't be read.
+    pub fn finish_structure(&mut self) -> bool {
+        let Some(warning) = self.doc.finish_structure() else { return true };
+        self.warn(warning);
+        false
     }
 
     /// Lays out the frame: the view, and the status bar under it.
@@ -1550,6 +1567,7 @@ impl eframe::App for App {
         self.wheel(&ctx, &events);
         self.pump_search();
         self.pump_smart();
+        self.pump_structure();
         self.pump_contents();
         self.pump_chooser(&ctx);
         self.pump_form(&ctx);

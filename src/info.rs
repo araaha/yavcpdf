@@ -306,6 +306,7 @@ impl App {
     }
 
     pub fn open_info(&mut self) {
+        self.finish_structure();
         let doc = &self.doc;
         let page = self.view.current_page(&doc.layout);
         let info = &doc.info;

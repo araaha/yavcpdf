@@ -4141,6 +4141,7 @@ version = "0.13.0"
 dependencies = [
  "bytemuck",
  "chrono",
+ "craft-pdf",
  "eframe",
  "egui",
  "getrandom 0.4.3",

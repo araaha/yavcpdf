@@ -1100,6 +1100,8 @@ impl App {
         }
         if response.clicked() {
             self.selection = None;
+            // Links and the PDF's notes are what a click opens.
+            self.finish_structure();
             let under = response.interact_pointer_pos().and_then(|p| self.view.page_under(&self.doc.layout, p));
             let field = under.filter(|_| matches!(self.mode, Mode::Normal)).and_then(|(page, at)| self.widget_at(page, at));
             self.shown_note = None;

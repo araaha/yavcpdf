@@ -8,13 +8,14 @@
 #   1. compares our [patch.crates-io] list (with the new rev) with the one in PdfCraft's root
 #      Cargo.toml at that rev, and stops with a non-zero exit, printing the difference, if they
 #      differ or the fetch fails; nothing is edited before this passes,
-#   2. replaces every pdfcraft rev in Cargo.toml,
+#   2. replaces every pdfcraft rev in Cargo.toml, and sets craft-pdf to the rev PdfCraft uses,
 #   3. re-resolves the git dependencies in Cargo.lock, then runs the tests and clippy.
 # If anything fails after Cargo.toml is edited, Cargo.toml and Cargo.lock are put back.
 # Running it again with the same rev changes nothing.
 set -euo pipefail
 
 repo=https://github.com/storytold/pdfcraft
+libs=https://github.com/storytold/craft-libs
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 
@@ -73,8 +74,25 @@ else
   upstream_toml=$tmp/upstream.toml
 fi
 
-# Cargo.toml with every pdfcraft rev replaced, in the dependencies and in [patch.crates-io].
-sed -E "s#(git = \"$repo\", rev = \")[0-9a-f]+\"#\1$rev\"#" Cargo.toml > "$tmp/Cargo.toml.new"
+# The craft-pdf PdfCraft depends on at that rev: ours must be the same one, or two copies are built and
+# the page tree read before `inspect` might not be read the way `inspect` reads it.
+libs_rev=$(awk -v libs="$libs" '
+  /^craft-pdf *=/ && index($0, "git = \"" libs "\"") && match($0, /rev = "[0-9a-f]+"/) {
+    print substr($0, RSTART + 7, RLENGTH - 8); exit
+  }' "$upstream_toml")
+if ! [[ $libs_rev =~ ^[0-9a-f]{40}$ ]]; then
+  echo "error: no craft-pdf from $libs with a full rev in PdfCraft's Cargo.toml at $rev; nothing was changed" >&2
+  exit 1
+fi
+
+# Cargo.toml with every pdfcraft rev replaced, in the dependencies and in [patch.crates-io], and with
+# craft-pdf at PdfCraft's.
+sed -E -e "s#(git = \"$repo\", rev = \")[0-9a-f]+\"#\1$rev\"#" \
+  -e "/^craft-pdf *=/s#(git = \"$libs\", rev = \")[0-9a-f]+\"#\1$libs_rev\"#" Cargo.toml > "$tmp/Cargo.toml.new"
+if ! grep -q -E "^craft-pdf *=.*rev = \"$libs_rev\"" "$tmp/Cargo.toml.new"; then
+  echo "error: the craft-pdf dependency in Cargo.toml was not found; nothing was changed" >&2
+  exit 1
+fi
 
 normalise "$tmp/Cargo.toml.new" "$rev" > "$tmp/ours"
 # Only grep's "no match" (exit 1) is fine here; a failure of awk or sort stops the script.
@@ -94,10 +112,10 @@ cp Cargo.toml "$tmp/Cargo.toml.orig"
 cp Cargo.lock "$tmp/Cargo.lock.orig"
 saved=1
 cp "$tmp/Cargo.toml.new" Cargo.toml # (sed without -i: `sed -i` with no suffix is GNU only)
-echo "pdfcraft rev in Cargo.toml: $rev"
+echo "pdfcraft rev in Cargo.toml: $rev, craft-pdf rev: $libs_rev"
 
 # 3. Re-resolve the git revs, then test.
-cargo update -p pdfcraft-render -p pdfcraft-annot -p pdfcraft-cos -p pdfcraft-forms -p pdfcraft-measure
+cargo update -p pdfcraft-render -p pdfcraft-annot -p pdfcraft-cos -p pdfcraft-forms -p pdfcraft-measure -p craft-pdf
 cargo test
 cargo clippy --all-targets -- -D warnings
 echo "done: pdfcraft $rev"

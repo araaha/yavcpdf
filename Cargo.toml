@@ -24,6 +24,9 @@ pdfcraft-cos = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27
 pdfcraft-forms = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
 pdfcraft-measure = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "9a9534b27a58ad3f47bd6498dca966a80be0405a" }
+# The page tree alone, read before `inspect` has finished. It must be the craft-pdf PdfCraft uses at the rev above;
+# scripts/update-pdfcraft.sh moves it with them.
+craft-pdf = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8", features = ["read"] }
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard"] }

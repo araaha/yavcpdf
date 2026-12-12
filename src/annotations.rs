@@ -148,7 +148,8 @@ impl App {
             self.say(refusal);
             return;
         }
-        // A highlight keeps its text, so no page's text has to be loaded yet.
+        // A highlight keeps its text, so no page's text has to be loaded yet; the page labels do have to be.
+        self.finish_structure();
         let labels: Vec<String> = self.doc.info.pages.iter().map(|p| p.label.clone()).collect();
         let name = self.doc.path().and_then(Path::file_name).map_or_else(|| "document".to_owned(), |n| n.to_string_lossy().into_owned());
         let title = self.doc.info.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).map_or(name, str::to_owned);
