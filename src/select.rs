@@ -4305,4 +4305,40 @@ mod tests {
             }
         }
     }
+    /// Down then up, by the same count, comes back to the glyph it left, also where the line up from where down lands is another
+    /// (the plot of Figure 4 and Table 5); and a motion that is not up or down forgets the way back.
+    #[test]
+    fn up_after_down_retraces_the_steps_down_to_the_glyph_they_left() {
+        use crate::visual::{Motion, Trail, step_n, step_retracing};
+        let mut elsewhere = 0;
+        for text in [figure_4(), table_5()] {
+            let texts = vec![Some(std::sync::Arc::new(text))];
+            let text = texts[0].as_deref().unwrap();
+            let firsts =
+                (0..text.glyphs.len()).filter(|&g| (g == 0 || text.line_of[g] != text.line_of[g - 1]) && !text.glyphs[g].text.trim().is_empty());
+            for g in firsts {
+                for (there, back) in [(Motion::Down, Motion::Up), (Motion::Up, Motion::Down)] {
+                    for count in 1..=3 {
+                        let (mut cache, mut trail) = (Pages::default(), Trail::new());
+                        let gone = step_retracing(&texts, ((0, g), None), there, count, None, &mut cache, &mut trail);
+                        if trail.len() != count as usize {
+                            continue; // the edge of the page came first
+                        }
+                        let plain = step_n(&texts, gone.0, back, gone.1, count, None, &mut cache).0;
+                        elsewhere += usize::from(plain != (0, g));
+                        let came = step_retracing(&texts, gone, back, count, None, &mut cache, &mut trail);
+                        assert_eq!(came.0, (0, g), "{count} {there:?} then {count} {back:?} from glyph {g}");
+                        assert!(trail.is_empty());
+                    }
+                }
+            }
+            let (mut cache, mut trail) = (Pages::default(), Trail::new());
+            let down = step_retracing(&texts, ((0, 0), None), Motion::Down, 1, None, &mut cache, &mut trail);
+            let right = step_retracing(&texts, down, Motion::Right, 1, None, &mut cache, &mut trail);
+            assert!(trail.is_empty(), "a step right forgets the way back");
+            let up = step_retracing(&texts, right, Motion::Up, 1, None, &mut cache, &mut trail);
+            assert_eq!(up.0, step_n(&texts, right.0, Motion::Up, right.1, 1, None, &mut Pages::default()).0);
+        }
+        assert!(elsewhere > 0, "up without the way back returns elsewhere somewhere, or the fixtures test nothing");
+    }
 }

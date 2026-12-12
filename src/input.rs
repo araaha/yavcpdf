@@ -471,7 +471,8 @@ impl App {
     }
 
     pub fn enter_visual(&mut self, anchor: Pos, caret: Pos, linewise: bool) {
-        self.mode = Mode::Visual(VisualState { anchor, caret, origin: anchor, linewise, goal_x: None, count: None, pending: Vec::new() });
+        self.mode =
+            Mode::Visual(VisualState { anchor, caret, origin: anchor, linewise, goal_x: None, trail: Vec::new(), count: None, pending: Vec::new() });
         self.sync_visual();
     }
 
@@ -554,12 +555,21 @@ impl App {
             Action::VisualSwap => {
                 (state.anchor, state.caret) = (state.caret, state.anchor);
                 state.goal_x = None;
+                state.trail.clear();
                 self.sync_visual();
             }
             _ => {
                 let Some(motion) = visual_motion(action) else { return };
-                (state.caret, state.goal_x) =
-                    visual::step_n(&self.doc.text, state.caret, motion, state.goal_x, count.unwrap_or(1), Some(state.origin), self.pages.get_mut());
+                let caret = (state.caret, state.goal_x);
+                (state.caret, state.goal_x) = visual::step_retracing(
+                    &self.doc.text,
+                    caret,
+                    motion,
+                    count.unwrap_or(1),
+                    Some(state.origin),
+                    self.pages.get_mut(),
+                    &mut state.trail,
+                );
                 self.sync_visual();
             }
         }

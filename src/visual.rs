@@ -364,6 +364,49 @@ pub fn step_n(texts: &Texts, at: Pos, motion: Motion, goal_x: Option<f32>, count
     now
 }
 
+/// The glyphs a run of ups and downs left, each with the step that left it, latest last: a step the other way goes back to the glyph the
+/// last one left, so `j` then `k` always returns, also where the lines below are not the lines above the way back. Any other motion,
+/// or the caret set by other means, forgets it.
+pub type Trail = Vec<(Motion, Pos)>;
+
+/// `step_n` for the caret `(position, goal_x)`, keeping `trail`: up and down retrace the steps the other way it holds before they move
+/// on, and other motions clear it.
+pub fn step_retracing(
+    texts: &Texts,
+    (at, goal_x): (Pos, Option<f32>),
+    motion: Motion,
+    count: u32,
+    origin: Option<Pos>,
+    cache: &mut Cache,
+    trail: &mut Trail,
+) -> (Pos, Option<f32>) {
+    let back = match motion {
+        Motion::Down => Motion::Up,
+        Motion::Up => Motion::Down,
+        _ => {
+            trail.clear();
+            return step_n(texts, at, motion, goal_x, count, origin, cache);
+        }
+    };
+    let mut now = (at, goal_x);
+    for _ in 0..count.clamp(1, MAX_COUNT) {
+        if let Some(&(step, left)) = trail.last()
+            && step == back
+        {
+            trail.pop();
+            now.0 = left;
+            continue;
+        }
+        let next = step_n(texts, now.0, motion, now.1, 1, origin, cache);
+        if next.0 == now.0 {
+            break;
+        }
+        trail.push((motion, now.0));
+        now = next;
+    }
+    now
+}
+
 /// The selection between `anchor` and `caret`, inclusive; when `linewise`, the whole lines of both ends, and on one page the whole
 /// rows.
 pub fn selection(texts: &Texts, anchor: Pos, caret: Pos, linewise: bool) -> Selection {

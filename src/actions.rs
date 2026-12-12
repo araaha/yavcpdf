@@ -1953,6 +1953,7 @@ impl App {
         };
         state.caret = crate::visual::caret_for_word(state.anchor, page, first, last);
         state.goal_x = None;
+        state.trail.clear();
         self.mode = Mode::Visual(state);
         self.sync_visual();
     }

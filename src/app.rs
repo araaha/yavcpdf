@@ -161,6 +161,8 @@ pub struct VisualState {
     pub linewise: bool,
     /// The column up and down aim for.
     pub goal_x: Option<f32>,
+    /// The way back of the ups and downs since the caret last moved otherwise.
+    pub trail: crate::visual::Trail,
     /// The count typed so far.
     pub count: Option<u32>,
     /// The keys typed so far of a web search.

@@ -69,9 +69,9 @@ beside it as one line. Lines of two panels side by side are never one row.
 
 Within a table's column, <kbd>j</kbd> and <kbd>k</kbd> go from one row to the
 next whatever order the PDF stores its cells in, and keep the column the caret
-is in. One thing is not exact: <kbd>j</kbd> then <kbd>k</kbd> does not always come
-back to the same cell in a table with labels between its rows or two groups of
-rows.
+is in. <kbd>k</kbd> right after <kbd>j</kbd> (or <kbd>j</kbd> after <kbd>k</kbd>)
+goes back the way it came, step for step, to the glyph it started from, even
+where several lines lead to the same one. Any other motion forgets the way back.
 
 **A paragraph that wraps round a figure.** A figure with a plot and a caption
 beside the lines of a paragraph, the paragraph carrying on below it at the full
