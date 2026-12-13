@@ -20,6 +20,8 @@ const GUTTER_WIDTH: f32 = 1.0;
 /// Beside a line, a gutter can be as narrow as this many line heights, as the one between a figure set into a paragraph and the
 /// paragraph is: a strip no line crosses for `GUTTER_ROWS` above and below, with running text beside it, is no gap between words.
 const NARROW_GUTTER: f32 = 0.6;
+/// How many lines in a row, from the top, `page_gutters` looks at together for the places a gutter may be.
+const GUTTER_WINDOW: usize = 8;
 /// A column of running text has at least this many lines beside a gutter...
 const COLUMN_LINES: usize = 3;
 /// ...at least this many line heights wide...
@@ -400,6 +402,8 @@ pub struct Page {
     labels: Vec<usize>,
     /// Where blocks of text stand side by side (see `Divider`).
     dividers: Vec<Divider>,
+    /// The gutters that run down the page (see `page_gutters`).
+    gutters: Vec<Gutter>,
 }
 
 /// A figure that a paragraph wraps round: the paragraph's lines, beside it and below it, then the figure's own text (its plot and
@@ -418,10 +422,17 @@ struct Columns {
 }
 
 impl Columns {
-    /// The columns among `lines` within `GUTTER_ROWS` line heights (of `reach`) of `rect`, with gutters `height` wide at least.
-    fn around(lines: &[Line], rect: [f32; 4], reach: f32, height: f32) -> Self {
+    /// The columns among `lines` within `GUTTER_ROWS` line heights (of `reach`) of `rect`, with gutters `height` wide at least, and
+    /// the gutters of the page (`page`) that run alongside `rect`.
+    fn around(lines: &[Line], page: &[Gutter], rect: [f32; 4], reach: f32, height: f32) -> Self {
         let reach = reach * GUTTER_ROWS;
-        let gutters = column_gutters(lines, rect[1] - reach, rect[3] + reach, height);
+        let mut gutters = column_gutters(lines, rect[1] - reach, rect[3] + reach, height);
+        let beside: Vec<&Gutter> = page.iter().filter(|g| g.top <= rect[1] && rect[3] <= g.bottom).collect();
+        // The gutter of the page is the part of the gap that no line crosses along the whole strip, which may be narrower than the local gap
+        // but does not take in the start of an indented line beside it.
+        gutters.retain(|o| !beside.iter().any(|g| o.0 < g.right && g.left < o.1));
+        gutters.extend(beside.iter().map(|g| (g.left, g.right)));
+        gutters.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut spanning = spanning_lines(lines, rect[1] - reach, rect[3] + reach, height);
         spanning.retain(|l| gutters.iter().any(|g| l.rect[0] < g.0 && l.rect[2] > g.1));
         Self { gutters, spanning }
@@ -442,6 +453,7 @@ impl Page {
         let heads = wrap_heads(&lines);
         let rows = row_lines(text);
         let dividers = dividers(&lines);
+        let gutters = page_gutters(&rows);
         let mut chains = vec![Vec::new(); lines.len()];
         for (m, &h) in heads.iter().enumerate() {
             chains[h].push(m);
@@ -456,6 +468,7 @@ impl Page {
             floats: Vec::new(),
             labels: Vec::new(),
             dividers,
+            gutters,
         };
         for i in 0..text.glyphs.len() {
             if page.sequence_of[i] != usize::MAX || text.glyphs[i].text.trim().is_empty() {
@@ -517,7 +530,7 @@ impl Page {
             let columns = columns[label].get_or_insert_with(|| {
                 let b = boxes[label];
                 let height = (b[3] - b[1]).max(0.1);
-                Columns::around(&self.rows, b, height, height)
+                Columns::around(&self.rows, &self.gutters, b, height, height)
             });
             let x = |b: &[f32; 4]| (b[0] + b[2]) / 2.0;
             columns.column_of(x(&boxes[label])) == columns.column_of(x(&boxes[row]))
@@ -575,7 +588,8 @@ impl Page {
 
     /// Whether rows `r` (box `rect`) and `p` of `sequence` are in one column of running text, or one runs across the columns.
     fn same_region(&self, columns: &mut Option<Columns>, text: &PageText, rect: &[f32; 4], r: usize, p: usize) -> bool {
-        let columns = columns.get_or_insert_with(|| Columns::around(&self.rows, *rect, (rect[3] - rect[1]).max(0.1), (rect[3] - rect[1]).max(0.1)));
+        let columns = columns
+            .get_or_insert_with(|| Columns::around(&self.rows, &self.gutters, *rect, (rect[3] - rect[1]).max(0.1), (rect[3] - rect[1]).max(0.1)));
         let (Some(&first_r), Some(&first_p)) = (self.sequence[r].first(), self.sequence[p].first()) else { return false };
         let line = |g: usize| line_of(&self.lines, g).map(|k| &self.rows[k]);
         let spans = |g: usize| line(g).is_some_and(|l| columns.spans(l));
@@ -676,7 +690,7 @@ impl Page {
     pub fn row(&self, text: &PageText, i: usize) -> Vec<usize> {
         let Some(k) = line_of(&self.lines, i) else { return vec![i] };
         let row = self.rows[k];
-        let columns = Columns::around(&self.rows, row.rect, row.height(), row.height());
+        let columns = Columns::around(&self.rows, &self.gutters, row.rect, row.height(), row.height());
         let spans = |l: usize| columns.spans(&self.rows[l]);
         let caret_column = text.glyphs.get(i).map_or(0, |g| columns.column_of(centre_x(g)));
         // Whether the glyphs of line `l` may be on the row: a line is on it or not, whatever its glyphs.
@@ -1946,9 +1960,21 @@ fn column_gutters(lines: &[Line], top: f32, bottom: f32, height: f32) -> Vec<(f3
     let within: Vec<&Line> = lines.iter().filter(|l| l.rect[3] >= top && l.rect[1] <= bottom).collect();
     // A header, a footer or a wide caption runs across the gutter and would cover it.
     let near: Vec<&Line> = within.iter().copied().filter(|l| !spans_columns(l, &within, height)).collect();
-    let mut spans: Vec<(f32, f32)> = near.iter().map(|l| (l.rect[0], l.rect[2])).collect();
+    let gaps = x_gaps(&near, height);
+    let stretches = stretches_of(&near, &gaps);
+    // A gap, when a stretch beside it is a column of running text and not the cells of a table (see `flanked`).
+    let column = |j: usize| {
+        let side = |j: Option<usize>| j.and_then(|j| stretches.get(j)).map(Vec::as_slice);
+        running_text(&stretches[j]) && !flanked(&stretches[j], side(j.checked_sub(1)), side(Some(j + 1)))
+    };
+    (0..gaps.len()).filter(|&k| column(k) || column(k + 1)).map(|k| gaps[k]).collect()
+}
+
+/// The gaps between the horizontal extents of `lines`, left to right, at least `NARROW_GUTTER` line heights wide: lines joining cells
+/// on one baseline cover the gaps between them.
+fn x_gaps(lines: &[&Line], height: f32) -> Vec<(f32, f32)> {
+    let mut spans: Vec<(f32, f32)> = lines.iter().map(|l| (l.rect[0], l.rect[2])).collect();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // The gaps between the lines' boxes; lines joining cells on one baseline cover the gaps between them.
     let mut gaps = Vec::new();
     let mut covered = f32::NEG_INFINITY;
     for (x0, x1) in spans {
@@ -1957,19 +1983,134 @@ fn column_gutters(lines: &[Line], top: f32, bottom: f32, height: f32) -> Vec<(f3
         }
         covered = covered.max(x1);
     }
-    // The stretches between the gaps, left to right: the lines of one, none crossing a gap.
-    let stretch = |j: usize| -> Vec<&Line> {
+    gaps
+}
+
+/// The stretches between `gaps`, left to right: the lines of one, none crossing a gap.
+fn stretches_of<'a>(lines: &[&'a Line], gaps: &[(f32, f32)]) -> Vec<Vec<&'a Line>> {
+    let stretch = |j: usize| -> Vec<&'a Line> {
         let from = if j == 0 { f32::NEG_INFINITY } else { gaps[j - 1].1 };
         let to = gaps.get(j).map_or(f32::INFINITY, |g| g.0);
-        near.iter().copied().filter(|l| l.rect[0] >= from && l.rect[2] <= to).collect()
+        lines.iter().copied().filter(|l| l.rect[0] >= from && l.rect[2] <= to).collect()
     };
-    let stretches: Vec<Vec<&Line>> = (0..=gaps.len()).map(stretch).collect();
-    // A gap, when a stretch beside it is a column of running text and not the cells of a table (see `flanked`).
+    (0..=gaps.len()).map(stretch).collect()
+}
+
+/// A gutter that runs down a stretch of the page, between `left` and `right`, from `top` to `bottom` (see `page_gutters`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Gutter {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+}
+
+/// The gutters of the page, found down its height and not within a few lines of a row: each is a strip at least `NARROW_GUTTER`
+/// line heights wide that no line crosses, with a paragraph on each side of it somewhere (see `paragraph_beside`: a paragraph
+/// beside a figure is no column) and no table's wrapped column on a side (see `flanked`). A line that crosses a strip ends it, and
+/// the strip may start again below (a figure or a heading across the page), as a header or a footer does. Where two columns each
+/// switch between paragraphs and tables, a row in a table has no paragraph near it to tell the gutter from a gap between cells;
+/// the rest of the strip does.
+fn page_gutters(lines: &[Line]) -> Vec<Gutter> {
+    let mut heights: Vec<f32> = lines.iter().map(Line::height).collect();
+    heights.sort_by(f32::total_cmp);
+    let Some(&height) = heights.get(heights.len() / 2) else { return Vec::new() };
+    let mut kept: Vec<&Line> = lines.iter().collect();
+    kept.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    let mut found: Vec<Gutter> = Vec::new();
+    for (left, right) in strip_candidates(&kept, height) {
+        for (from, to, segment) in strip_segments(&kept, left, right) {
+            for g in chunk_gutters(&segment, height) {
+                let g = Gutter { top: g.top.max(from), bottom: g.bottom.min(to), ..g };
+                let same = |o: &Gutter| o.left < g.right && g.left < o.right && o.top < g.bottom && g.top < o.bottom;
+                if g.left < right && left < g.right && !found.iter().any(same) {
+                    found.push(Gutter { left: g.left.max(left), right: g.right.min(right), ..g });
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The gaps among `GUTTER_WINDOW` lines in a row (`kept`, from the top), the ones that overlap one another merged as the stretch
+/// they share: the places a gutter may be.
+fn strip_candidates(kept: &[&Line], height: f32) -> Vec<(f32, f32)> {
+    let mut found: Vec<(f32, f32)> = Vec::new();
+    for window in kept.windows(GUTTER_WINDOW.min(kept.len()).max(1)) {
+        for (left, right) in x_gaps(window, height) {
+            let shared = |o: &(f32, f32)| o.1.min(right) - o.0.max(left) >= height * NARROW_GUTTER;
+            match found.iter_mut().find(|o| shared(o)) {
+                Some(o) => *o = (o.0.max(left), o.1.min(right)),
+                None => found.push((left, right)),
+            }
+        }
+    }
+    found
+}
+
+/// The lines of `kept` (from the top) that are beside the strip from `left` to `right`, in the stretches of the page between those
+/// that cross it, each with the top and the bottom of the stretch: the stretches of the strip.
+fn strip_segments<'a>(kept: &[&'a Line], left: f32, right: f32) -> Vec<(f32, f32, Vec<&'a Line>)> {
+    let mut segments = Vec::new();
+    let (mut from, mut inside): (f32, Vec<&'a Line>) = (f32::NEG_INFINITY, Vec::new());
+    for &l in kept {
+        if l.rect[0] < right && l.rect[2] > left {
+            // A line that starts above the bottom of the one before it leaves no stretch between them.
+            let taken = std::mem::take(&mut inside);
+            if !taken.is_empty() && from < l.rect[1] {
+                segments.push((from, l.rect[1], taken));
+            }
+            from = from.max(l.rect[3]);
+        } else {
+            inside.push(l);
+        }
+    }
+    if !inside.is_empty() {
+        segments.push((from, f32::INFINITY, inside));
+    }
+    segments
+}
+
+/// The gutters among `lines`, a stretch of the page that no line crosses the strip of a gutter in (see `page_gutters`).
+fn chunk_gutters(lines: &[&Line], height: f32) -> Vec<Gutter> {
+    let gaps = x_gaps(lines, height);
+    let stretches = stretches_of(lines, &gaps);
+    let top = lines.iter().map(|l| l.rect[1]).fold(f32::INFINITY, f32::min);
+    let bottom = lines.iter().map(|l| l.rect[3]).fold(f32::NEG_INFINITY, f32::max);
     let column = |j: usize| {
         let side = |j: Option<usize>| j.and_then(|j| stretches.get(j)).map(Vec::as_slice);
-        running_text(&stretches[j]) && !flanked(&stretches[j], side(j.checked_sub(1)), side(Some(j + 1)))
+        paragraph_beside(&stretches[j]) && !flanked(&stretches[j], side(j.checked_sub(1)), side(Some(j + 1)))
     };
-    (0..gaps.len()).filter(|&k| column(k) || column(k + 1)).map(|k| gaps[k]).collect()
+    (0..gaps.len()).filter(|&k| column(k) && column(k + 1)).map(|k| Gutter { left: gaps[k].0, right: gaps[k].1, top, bottom }).collect()
+}
+
+/// Whether some of `lines`, one to a row and not cells, are a paragraph: a run of lines close together that is running text.
+fn paragraph_beside(lines: &[&Line]) -> bool {
+    let mut by_y: Vec<&Line> = lines.to_vec();
+    by_y.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    let mut cells = vec![false; by_y.len()];
+    for k in 0..by_y.len() {
+        cells[k] |= by_y[k].gaps > 0;
+        for j in k + 1..by_y.len() {
+            if by_y[j].rect[1] >= by_y[k].rect[3] {
+                break;
+            }
+            if same_row(&by_y[j].rect, &by_y[k].rect) {
+                cells[j] = true;
+                cells[k] = true;
+            }
+        }
+    }
+    let alone: Vec<&Line> = by_y.iter().zip(&cells).filter(|(_, c)| !**c).map(|(l, _)| *l).collect();
+    let mut start = 0;
+    (1..=alone.len()).any(|k| {
+        if k < alone.len() && alone[k].rect[1] - alone[k - 1].rect[3] <= alone[k].height() * BLOCK_GAP {
+            return false;
+        }
+        let run = &alone[start..k];
+        start = k;
+        running_text(run)
+    })
 }
 
 /// The lines reaching between `top` and `bottom` that run across a gutter (see `spans_columns`).
@@ -2005,7 +2146,8 @@ fn spans_columns(line: &Line, among: &[&Line], height: f32) -> bool {
 /// close under a flanked one carry on its cell and are flanked with it, when they are at most `WRAP_LINES` and another line follows
 /// them, not so close: a cell ends, where a paragraph beside a heading goes on.
 fn flanked(column: &[&Line], left: Option<&[&Line]>, right: Option<&[&Line]>) -> bool {
-    let cells = |side: Option<&[&Line]>, l: &Line| side.is_some_and(|side| !running_text(side) && side.iter().any(|o| same_row(&o.rect, &l.rect)));
+    let (left, right) = (left.filter(|side| !running_text(side)), right.filter(|side| !running_text(side)));
+    let cells = |side: Option<&[&Line]>, l: &Line| side.is_some_and(|side| side.iter().any(|o| same_row(&o.rect, &l.rect)));
     let mut sorted: Vec<&&Line> = column.iter().collect();
     sorted.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
     let tight = |k: usize| sorted[k + 1].rect[1] - sorted[k].rect[3] <= sorted[k + 1].height() * WRAP_GAP;
@@ -4335,5 +4477,79 @@ mod tests {
             assert_eq!(up.0, step_n(&texts, right.0, Motion::Up, right.1, 1, None, &mut Pages::default()).0);
         }
         assert!(elsewhere > 0, "up without the way back returns elsewhere somewhere, or the fixtures test nothing");
+    }
+
+    /// Two columns of exercises as a textbook sets them, each switching between a short paragraph and a table: a table's cells have
+    /// gaps in them as wide as the gutter, so near a table no row shows which gap is the gutter. The two tables at the bottom stand at
+    /// one height.
+    fn columns_of_paragraphs_and_tables() -> PageText {
+        let mut pieces: Vec<(&str, [f32; 4])> = Vec::new();
+        let long = "Thetextofaparagraphinacolumnofexercisesthatrunsonwrappedinlinesfullwidth";
+        let paragraph = |pieces: &mut Vec<(&'static str, [f32; 4])>, x: f32, y: f32, lines: usize| {
+            for n in 0..lines {
+                let right = if n == lines - 1 { x + 150.0 } else { x + 260.0 };
+                pieces.push((long, [x, y + n as f32 * 11.0, right, y + 9.0 + n as f32 * 11.0]));
+            }
+        };
+        let table = |pieces: &mut Vec<(&'static str, [f32; 4])>, x: f32, y: f32, rows: usize| {
+            for n in 0..rows {
+                let y = y + n as f32 * 11.0;
+                pieces.push(("Femurlength", [x + 4.0, y, x + 70.0, y + 9.0]));
+                pieces.push(("Height", [x + 190.0, y, x + 230.0, y + 9.0]));
+            }
+        };
+        paragraph(&mut pieces, 36.0, 60.0, 4);
+        paragraph(&mut pieces, 330.0, 60.0, 4);
+        table(&mut pieces, 36.0, 115.0, 3);
+        paragraph(&mut pieces, 330.0, 115.0, 3);
+        paragraph(&mut pieces, 36.0, 170.0, 4);
+        table(&mut pieces, 330.0, 170.0, 3);
+        table(&mut pieces, 36.0, 225.0, 3);
+        table(&mut pieces, 330.0, 225.0, 3);
+        rects(&pieces)
+    }
+
+    /// A single column that is one tall table: a narrow column of labels and, beside it, a wide column of wrapped running text, with
+    /// a gap between them as wide as a gutter and no line across it.
+    #[test]
+    fn the_gap_beside_the_labels_of_a_tall_table_is_no_gutter_of_the_page() {
+        let long = "Thetextofanexampleinthetablethatrunsonwrappedinlinesofrunningtextfullwidth";
+        let labels = ["SVAMP", "ASDiv", "AQuA", "MAWPS", "GSM8K", "CSQA", "StrategyQA", "Date"];
+        let mut pieces: Vec<(&str, [f32; 4])> = Vec::new();
+        for (n, label) in labels.iter().enumerate() {
+            let y = 100.0 + n as f32 * 60.0;
+            pieces.push((label, [111.0, y, 144.0, y + 10.0]));
+            for k in 0..3 {
+                let right = if k == 2 { 400.0 } else { 513.0 };
+                pieces.push((long, [232.0, y + k as f32 * 11.0, right, y + 9.0 + k as f32 * 11.0]));
+            }
+        }
+        let text = rects(&pieces);
+        let page = Page::new(&text);
+        assert!(page.gutters.is_empty(), "the gap between the labels and their text is no gutter between columns");
+        let rows: Vec<usize> = labels.iter().map(|l| row_of(&text, &page, l)).collect();
+        assert!(rows.windows(2).all(|w| w[0] < w[1]), "the labels are read down the table, not one side of a gutter after the other");
+    }
+
+    #[test]
+    fn columns_that_switch_between_paragraphs_and_tables_are_read_one_after_the_other() {
+        let text = columns_of_paragraphs_and_tables();
+        let page = Page::new(&text);
+        let centre = |g: usize| centre_x(&text.glyphs[g]);
+        let gutter = 315.0;
+        for row in &page.sequence {
+            assert!(
+                row.iter().all(|&g| centre(g) < gutter) || row.iter().all(|&g| centre(g) > gutter),
+                "a row holds glyphs of one column only: {}",
+                picked_text(&text, row)
+            );
+        }
+        let at = |left: bool| {
+            (0..text.glyphs.len())
+                .filter(|&g| (centre(g) < gutter) == left)
+                .filter_map(|g| page.sequence_at(g))
+                .fold((usize::MAX, 0), |(lo, hi), r| (lo.min(r), hi.max(r)))
+        };
+        assert!(at(true).1 < at(false).0, "the left column is read to its end before the right one");
     }
 }
