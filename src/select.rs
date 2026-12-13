@@ -601,6 +601,16 @@ impl Page {
         line_beside_in(&self.lines, &self.rows, from, down, x, keep)
     }
 
+    /// Whether lines `a` and `b` stand in two columns of the page: a gutter of the page (see `page_gutters`) runs between them,
+    /// alongside each.
+    pub fn across_gutter(&self, a: usize, b: usize) -> bool {
+        let (a, b) = (self.lines[a].rect, self.lines[b].rect);
+        let (left, right) = if a[0] < b[0] { (a, b) } else { (b, a) };
+        let between = |g: &&Gutter| left[2] <= g.left && g.right <= right[0];
+        let alongside = |r: [f32; 4]| self.gutters.iter().filter(between).any(|g| g.top < r[3] && r[1] < g.bottom);
+        alongside(a) && alongside(b)
+    }
+
     /// Whether lines `a` and `b` are cells of one column of a table: both are rows of several cells (they have gaps in them), and
     /// they share at least half the width of the narrower. The walk reads a table's cells in an order that is not top to bottom (the
     /// labels, then the values), so `j` and `k` go between the lines of a column whatever their place in it.
@@ -685,8 +695,33 @@ impl Page {
         self.dividers.iter().any(|d| d.holds(a) && d.holds(b) && d.left_of(a) != d.left_of(b))
     }
 
+    /// Where line `l` goes on its row when it stands under part of another line of the row (see `on_row`), as a fraction's
+    /// denominator does under a numerator that the text layer gives in the line beside it ("x = sin x" over "cos x"): the x of the
+    /// last glyph (that `wanted` keeps) over it. Its middle is below that line's foot, which a subscript's is not, and the glyphs over
+    /// it span half its width at least, which they do not over a root set low in a gap of the line ("f(x) = √(1 − 2 cos² x).").
+    fn under_part_of(&self, text: &PageText, l: usize, on_row: &dyn Fn(usize) -> bool, wanted: &dyn Fn(usize) -> bool) -> Option<f32> {
+        let line = &self.lines[l];
+        let slack = line.height() * STACK_CENTRE;
+        let over: Vec<[f32; 4]> = self
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|&(o, over)| {
+                o != l && over.rect[3] < line.centre_y() && over.rect[0] - slack <= line.rect[0] && line.rect[2] <= over.rect[2] + slack && on_row(o)
+            })
+            .flat_map(|(_, over)| over.first..=over.last)
+            .filter(|&j| wanted(j))
+            .map(|j| text.glyphs[j].rect)
+            .filter(|r| (line.rect[0]..=line.rect[2]).contains(&((r[0] + r[2]) / 2.0)))
+            .collect();
+        let left = over.iter().map(|r| r[0]).min_by(f32::total_cmp)?;
+        let right = over.iter().map(|r| r[2]).max_by(f32::total_cmp)?;
+        (right - left >= (line.rect[2] - line.rect[0]) / 2.0).then(|| over.iter().map(|r| (r[0] + r[2]) / 2.0).fold(f32::MIN, f32::max))
+    }
+
     /// The glyphs of the row glyph `i` is on, in the order the caret goes over them: left to right by position; a cell that wraps
-    /// is one stop, its lines one after the other. A row stays in its column of running text. Blank glyphs are left out.
+    /// is one stop, its lines one after the other, and so is a line under part of another (see `under_part_of`), after it. A row
+    /// stays in its column of running text. Blank glyphs are left out.
     pub fn row(&self, text: &PageText, i: usize) -> Vec<usize> {
         let Some(k) = line_of(&self.lines, i) else { return vec![i] };
         let row = self.rows[k];
@@ -734,7 +769,18 @@ impl Page {
                     units.push(((line.rect[0] + line.rect[2]) / 2.0, glyphs));
                 }
             } else if on_row(l) {
-                units.extend((line.first..=line.last).filter(|&j| wanted(j)).map(|j| (centre_x(&text.glyphs[j]), vec![j])));
+                let glyphs = (line.first..=line.last).filter(|&j| wanted(j));
+                match self.under_part_of(text, l, &on_row, &wanted) {
+                    // After the glyphs over it, as one stop, so that they are not interleaved.
+                    Some(after) => {
+                        let mut glyphs: Vec<usize> = glyphs.collect();
+                        by_x(&mut glyphs);
+                        if !glyphs.is_empty() {
+                            units.push((after.next_up(), glyphs));
+                        }
+                    }
+                    None => units.extend(glyphs.map(|j| (centre_x(&text.glyphs[j]), vec![j]))),
+                }
             }
         }
         units.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1[0].cmp(&b.1[0])));
@@ -1122,16 +1168,66 @@ fn row_gutters(boxes: &[[f32; 4]], rows: &[usize], height: f32) -> Vec<(f32, f32
     found
 }
 
-/// Whether columns carry on across a cut at `at` (down the page): a gutter on both sides of it, at the same place. A row across
-/// the columns, as a page number, then does not cut them in two.
+/// Whether columns carry on across a cut at `at` (down the page): a gutter on both sides of it, at the same place (see
+/// `side_gutters`). A row across the columns, as a page number, then does not cut them in two.
 fn columns_carry_on(boxes: &[[f32; 4]], rows: &[usize], at: f32, height: f32) -> bool {
     let (above, below): (Vec<usize>, Vec<usize>) = rows.iter().partition(|&&r| boxes[r][1] <= at);
-    let above_gutters = row_gutters(boxes, &above, height);
+    let above_gutters = side_gutters(boxes, &above, height, false);
     if above_gutters.is_empty() {
         return false;
     }
-    let below_gutters = row_gutters(boxes, &below, height);
+    let below_gutters = side_gutters(boxes, &below, height, true);
     above_gutters.iter().any(|a| below_gutters.iter().any(|b| a.0 < b.1 && b.0 < a.1))
+}
+
+/// The gutters of the rows `rows` on one side of a cut (`below` it or above), as `row_gutters` finds them; with none, those of the
+/// rows short of the gap across them all furthest from the cut, at least `BLOCK_GAP` line heights high: the lines of a footer (a
+/// header) across the page do not hide the columns beside the cut, unless one side of a gutter is labels in a margin (see `labels_on`).
+fn side_gutters(boxes: &[[f32; 4]], rows: &[usize], height: f32, below: bool) -> Vec<(f32, f32)> {
+    let found = row_gutters(boxes, rows, height);
+    let far: Vec<(f32, f32)> = gaps(boxes, rows, height, 1).into_iter().filter(|g| g.1 >= height * BLOCK_GAP).collect();
+    let Some(&gap) = (if below { far.last() } else { far.first() }).filter(|_| found.is_empty()) else { return found };
+    let near: Vec<usize> = rows.iter().copied().filter(|&r| if below { boxes[r][1] <= gap.0 } else { boxes[r][1] >= gap.0 + gap.1 }).collect();
+    let mut gutters = row_gutters(boxes, &near, height);
+    gutters.retain(|g| [true, false].into_iter().all(|left| !labels_on(boxes, &near, height, g, left)));
+    gutters
+}
+
+/// Whether the rows `rows` on one side of the gutter `gutter` (`left` of it or right) are labels in a margin: each group of them
+/// (rows one under the next, closer than `BLOCK_GAP` line heights, `height`) is shorter than a column (`COLUMN_LINES`) and starts
+/// level with a row on the other side that starts a block there, as a paragraph's first line does. Labels beside their paragraphs
+/// are no column: each is read with its paragraph.
+fn labels_on(boxes: &[[f32; 4]], rows: &[usize], height: f32, gutter: &(f32, f32), left: bool) -> bool {
+    let by_y = |left: bool| {
+        let mut side: Vec<usize> = rows.iter().copied().filter(|&r| if left { boxes[r][2] <= gutter.0 } else { boxes[r][0] >= gutter.1 }).collect();
+        side.sort_by(|&a, &b| boxes[a][1].total_cmp(&boxes[b][1]));
+        side
+    };
+    // Where each group starts among `rows` (sorted down the page): the first row, and each with a gap of `BLOCK_GAP` over it.
+    let groups = |rows: &[usize]| -> Vec<usize> {
+        (0..rows.len()).filter(|&k| k == 0 || boxes[rows[k]][1] - boxes[rows[k - 1]][3] >= height * BLOCK_GAP).collect()
+    };
+    let (side, other) = (by_y(left), by_y(!left));
+    let (heads, starts) = (groups(&side), groups(&other));
+    let short = heads.iter().zip(heads.iter().skip(1).chain([&side.len()])).all(|(a, b)| b - a < COLUMN_LINES);
+    let beside = |h: usize| starts.iter().any(|&o| boxes[other[o]][1] < boxes[h][3] && boxes[h][1] < boxes[other[o]][3]);
+    !side.is_empty() && short && heads.iter().all(|&k| beside(side[k]))
+}
+
+/// Whether a heading stands alone under the gap `gap` (down the page, as `gaps` gives it) among `rows`: the first row under it, with
+/// nothing level with it, in a font larger (by `HEADING_SIZE`) than the rows' own, and a gap across them all under it too. Where two
+/// columns each start a section under a heading in one of them, the columns above the heading are read before it.
+fn heading_under(boxes: &[[f32; 4]], sizes: &[f32], rows: &[usize], gap: (f32, f32), height: f32) -> bool {
+    let end = gap.0 + gap.1;
+    let mut under: Vec<usize> = rows.iter().copied().filter(|&r| boxes[r][1] >= end && !turned(&boxes[r], height)).collect();
+    under.sort_by(|&a, &b| boxes[a][1].total_cmp(&boxes[b][1]));
+    let Some((&h, rest)) = under.split_first() else { return false };
+    let level = rows.iter().any(|&r| r != h && boxes[r][1] < boxes[h][3] && boxes[h][1] < boxes[r][3]);
+    let next = rest.iter().map(|&r| boxes[r][1]).fold(f32::INFINITY, f32::min);
+    let mut text: Vec<f32> = rows.iter().map(|&r| sizes[r]).collect();
+    text.sort_by(f32::total_cmp);
+    let size = text[text.len() / 2];
+    !level && sizes[h] > size * HEADING_SIZE && next - boxes[h][3] >= height * BLOCK_GAP
 }
 
 /// The order of the rows `rows` (indexes into `boxes`, in the order they are passed) by blocks: split where a gap at least
@@ -1174,19 +1270,19 @@ fn gutter_both_sides(boxes: &[[f32; 4]], rows: &[usize], at: f32, height: f32, g
     open(&above) && open(&below)
 }
 
-/// Where the rows `rows` are cut top from bottom: every gap as wide as the widest at once (so evenly spaced rows are not peeled off
+/// Where the rows `rows` are cut top from bottom (the gaps, as `gaps` gives them): every gap as wide as the widest at once (so evenly spaced rows are not peeled off
 /// one level at a time) that runs across all the rows, at least `BLOCK_GAP` line heights high and not refused. When the widest are
-/// refused (columns carry on across them), the next widest are tried.
-fn row_cuts(boxes: &[[f32; 4]], rows: &[usize], height: f32) -> Vec<f32> {
+/// refused (columns carry on across them, and no heading stands alone under them: see `heading_under`), the next widest are tried.
+fn row_cuts(boxes: &[[f32; 4]], sizes: &[f32], rows: &[usize], height: f32) -> Vec<(f32, f32)> {
     let down: Vec<(f32, f32)> = gaps(boxes, rows, height, 1).into_iter().filter(|g| g.1 >= height * BLOCK_GAP).collect();
     let mut widths: Vec<f32> = down.iter().map(|g| g.1).collect();
     widths.sort_by(|a, b| b.total_cmp(a));
     for &widest in &widths {
-        let at: Vec<f32> = down
+        let at: Vec<(f32, f32)> = down
             .iter()
             .filter(|g| (g.1 - widest).abs() <= height * 0.01)
-            .filter(|g| !columns_carry_on(boxes, rows, g.0, height))
-            .map(|g| g.0)
+            .filter(|g| !columns_carry_on(boxes, rows, g.0, height) || heading_under(boxes, sizes, rows, **g, height))
+            .copied()
             .collect();
         if !at.is_empty() {
             return at;
@@ -1219,9 +1315,11 @@ fn block_order_with(boxes: &[[f32; 4]], sizes: &[f32], rows: Vec<usize>, height:
         across.remove(narrow.min(across.len() - 1));
     }
     // A band across the whole page splits top from bottom before any columns: what is above it is read before what is below it,
-    // unless a gutter runs down on both sides of it, as between two panels that each carry on below the band.
-    let mut cuts = row_cuts(boxes, &rows, height);
-    cuts.retain(|&at| !across.iter().any(|g| gutter_both_sides(boxes, &rows, at, height, g)));
+    // unless a gutter runs down on both sides of it, as between two panels that each carry on below the band, and no heading stands
+    // alone under it.
+    let mut cuts = row_cuts(boxes, sizes, &rows, height);
+    cuts.retain(|&cut| heading_under(boxes, sizes, &rows, cut, height) || !across.iter().any(|g| gutter_both_sides(boxes, &rows, cut.0, height, g)));
+    let cuts = starts(&cuts);
     let blocks = if !cuts.is_empty() {
         split(1, &cuts)
     } else if across.is_empty() {
@@ -3573,6 +3671,134 @@ mod tests {
     fn column(left: bool, y: f32, n: usize) -> Vec<[f32; 4]> {
         let x = if left { 0.0 } else { 120.0 };
         (0..n).map(|k| [x, y + k as f32 * 12.0, x + 100.0, y + k as f32 * 12.0 + 10.0]).collect()
+    }
+
+    #[test]
+    fn a_denominator_under_the_end_of_a_line_is_read_after_the_numerator_over_it() {
+        // Stewart, page 101, exercise 13: "13. tan x = sin x / cos x", where the text layer gives the numerator in the line of
+        // "13. tan x =" and the denominator as a line of its own under it.
+        let text = joined(&[
+            &[("13.tanx=", [335.4, 410.0, 383.8, 419.0]), ("sinx", [388.6, 403.7, 410.2, 412.7])],
+            &[("cosx", [387.8, 416.3, 411.0, 425.3])],
+        ]);
+        let page = Page::new(&text);
+        let row = &page.sequence[row_of(&text, &page, "1")];
+        let read: String = row.iter().map(|&g| text.glyphs[g].text.as_str()).collect();
+        assert_eq!(read, "13.tanx=sinxcosx", "the row reads the line, then the numerator, then the denominator, not interleaved");
+    }
+
+    #[test]
+    fn a_line_under_a_gap_in_the_line_above_is_not_read_after_the_glyph_past_the_gap() {
+        // Stewart, page 229, exercise 58: "58. Let f(x) = x / √(1 − cos 2x)." The text layer gives the denominator first, set lower
+        // than the line, in the gap between its "=" and its full stop, then the line from a mark ";" in the margin. (The numerator
+        // is on a row of its own.)
+        let text = joined(&[
+            &[("s1cos2x", [401.8, 491.3, 449.0, 500.6])],
+            &[(";", [329.0, 485.2, 338.5, 494.2]), ("58.Letf(x)=", [341.4, 484.0, 397.7, 493.0]), (".", [451.7, 484.0, 453.9, 493.0])],
+        ]);
+        let page = Page::new(&text);
+        let row = &page.sequence[row_of(&text, &page, "5")];
+        let read: String = row.iter().map(|&g| text.glyphs[g].text.as_str()).collect();
+        assert!(read.contains("s1cos2x") && read.ends_with("x."), "the full stop after the denominator ends the row, but it reads {read:?}");
+    }
+
+    #[test]
+    fn the_columns_over_a_heading_alone_in_one_of_them_are_read_before_it() {
+        // Two columns, a heading in a larger font at the head of the left one with nothing beside it, then two columns again.
+        let mut boxes = column(true, 0.0, 5);
+        boxes.extend(column(false, 0.0, 5));
+        boxes.push([0.0, 72.0, 50.0, 84.0]);
+        boxes.extend(column(true, 96.0, 5));
+        boxes.extend(column(false, 96.0, 5));
+        let order = block_order(&boxes, (0..boxes.len()).collect(), 10.0);
+        let pos = |r: usize| order.iter().position(|&o| o == r).unwrap();
+        assert!(pos(9) < pos(10), "the right column above the heading is read before it");
+        assert!(pos(10) < pos(11), "the heading is read before the columns under it");
+    }
+
+    #[test]
+    fn a_footer_across_the_page_does_not_hide_the_columns_above_it() {
+        // Two columns with a gap across both, then a footer of two lines across the whole page.
+        let mut boxes = column(true, 0.0, 5);
+        boxes.extend(column(false, 0.0, 5));
+        boxes.extend(column(true, 78.0, 5));
+        boxes.extend(column(false, 78.0, 5));
+        boxes.push([0.0, 150.0, 220.0, 160.0]);
+        boxes.push([0.0, 162.0, 220.0, 172.0]);
+        let order = block_order(&boxes, (0..boxes.len()).collect(), 10.0);
+        let pos = |r: usize| order.iter().position(|&o| o == r).unwrap();
+        assert!(pos(14) < pos(5), "the left column is read to its end before the right column starts");
+    }
+
+    #[test]
+    fn labels_in_the_margin_over_a_footer_are_read_each_with_its_paragraph() {
+        // Stewart, page 18: a label of a line or two in the margin beside each paragraph, one set on the first line of its
+        // paragraph, then a footer of two lines across the whole page. (The start of each row's text, with its box.)
+        let pieces = [
+            ("xviPreface", [35.3, 34.4, 108.2, 44.4]),
+            ("2.7and2.8dea", [188.3, 63.7, 539.3, 73.7]),
+            ("numerically)", [188.3, 75.7, 539.3, 85.7]),
+            ("plesandexerc", [188.3, 87.7, 539.3, 97.7]),
+            ("tivesareintr", [188.3, 99.7, 328.7, 109.7]),
+            ("3Differentia", [80.8, 126.2, 175.9, 135.7]),
+            ("Allthebasicf", [188.3, 126.6, 539.2, 136.6]),
+            ("functions,ar", [188.3, 138.6, 539.2, 148.6]),
+            ("studentsarea", [188.3, 150.6, 539.2, 160.6]),
+            ("coveredinthi", [188.3, 162.6, 282.3, 172.6]),
+            ("4Application", [40.7, 189.1, 175.9, 198.6]),
+            ("Thebasicfact", [188.3, 189.5, 539.2, 199.5]),
+            ("MeanValueThe", [188.3, 201.5, 539.2, 211.5]),
+            ("calculusandc", [188.3, 213.5, 539.2, 223.5]),
+            ("zationproble", [188.3, 225.5, 539.3, 235.5]),
+            ("head42°tosee", [188.3, 237.5, 336.7, 247.5]),
+            ("5IntegralsTh", [129.6, 264.0, 539.2, 274.4]),
+            ("sigmanotatio", [188.3, 276.4, 539.3, 286.4]),
+            ("AppendixE.)E", [188.3, 288.4, 539.3, 298.4]),
+            ("contextsando", [188.3, 300.4, 442.7, 310.4]),
+            ("6Application", [55.1, 326.9, 175.9, 336.4]),
+            ("HereIpresent", [188.3, 327.3, 539.3, 337.3]),
+            ("canreasonabl", [188.3, 339.3, 539.3, 349.3]),
+            ("areemphasize", [188.3, 351.3, 539.3, 361.3]),
+            ("estimatewith", [188.3, 363.3, 461.3, 373.3]),
+            ("7Techniqueso", [60.1, 389.8, 175.9, 399.3]),
+            ("Allthestanda", [188.3, 390.2, 539.3, 400.2]),
+            ("recognizewhi", [188.3, 402.2, 539.3, 412.2]),
+            ("Ipresentastr", [188.3, 414.2, 539.3, 424.2]),
+            ("Section7.6.", [188.3, 426.2, 236.0, 436.2]),
+            ("Herearetheap", [188.3, 453.1, 539.3, 463.1]),
+            ("8FurtherAppl", [81.6, 453.8, 176.3, 463.3]),
+            ("usefultohave", [188.3, 465.1, 539.2, 475.1]),
+            ("ofIntegratio", [119.3, 465.8, 176.3, 475.3]),
+            ("ogy,economic", [188.3, 477.1, 539.3, 487.1]),
+            ("includedasec", [188.3, 489.1, 539.2, 499.1]),
+            ("becoveredina", [188.3, 501.1, 539.3, 511.1]),
+            ("studentsandf", [188.3, 513.1, 418.9, 523.1]),
+            ("9Differentia", [75.9, 539.6, 175.9, 549.1]),
+            ("Modelingisth", [188.3, 540.0, 539.3, 550.0]),
+            ("Directionfie", [188.3, 552.0, 539.2, 562.0]),
+            ("solvedexplic", [188.3, 564.0, 539.2, 574.0]),
+            ("consideratio", [188.3, 576.0, 539.3, 586.0]),
+            ("forpopulatio", [188.3, 588.0, 539.2, 598.0]),
+            ("introduction", [188.3, 600.0, 539.3, 610.0]),
+            ("preymodelsto", [188.3, 612.0, 422.2, 622.0]),
+            ("Thischapteri", [188.3, 638.9, 539.3, 648.9]),
+            ("10Parametric", [73.5, 639.6, 176.3, 649.1]),
+            ("tothem.Param", [188.3, 650.9, 539.2, 660.9]),
+            ("andPolarCoor", [84.8, 651.6, 176.3, 661.1]),
+            ("involvefamil", [188.3, 662.9, 539.3, 672.9]),
+            ("coordinatesp", [188.3, 674.9, 441.6, 684.9]),
+            ("Copyright201", [79.3, 700.7, 530.9, 705.7]),
+            ("Editorialrev", [70.0, 707.8, 540.3, 712.8]),
+        ];
+        let text = rects(&pieces);
+        let page = Page::new(&text);
+        let row = |start: &str| {
+            let k = pieces.iter().position(|p| p.0 == start).unwrap();
+            page.sequence_at(pieces[..k].iter().map(|p| p.0.chars().count()).sum()).unwrap()
+        };
+        for (paragraph_above, label) in [("coveredinthi", "4Application"), ("contextsando", "6Application"), ("Section7.6.", "8FurtherAppl")] {
+            assert!(row(paragraph_above) < row(label), "the paragraph above the label {label:?} is read before it");
+        }
     }
 
     #[test]

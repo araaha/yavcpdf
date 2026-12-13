@@ -207,13 +207,31 @@ fn up_from_where_down_comes(texts: &Texts, (page, i): Pos, text: &PageText, to: 
     best.map(|g| (page, g))
 }
 
+/// Whether the walk, from its row `c`, goes on in another column before it reaches line `to`, the one under (over) line `from`:
+/// its next (previous) row stands across a gutter of the page from `from` and wholly above (below) it, at the head (foot) of the next
+/// (previous) column; or across a gutter from `to`, and either not past it, as the first column under a heading across the page
+/// is beside the second, or on the side of `from`, the caret's column.
+fn turns_column(pg: &crate::select::Walk, c: usize, down: bool, from: usize, to: usize) -> bool {
+    let lines = &pg.page.lines;
+    let row = if down { c.checked_add(1) } else { c.checked_sub(1) }.and_then(|r| pg.row(r));
+    let glyph = row.and_then(|row| if down { row.first() } else { row.last() });
+    let Some(k) = glyph.and_then(|&g| crate::select::line_of(lines, g)) else { return false };
+    let (next, here, there) = (lines[k].rect, lines[from].rect, lines[to].rect);
+    let turns = if down { next[3] <= here[1] } else { next[1] >= here[3] };
+    let level = if down { next[1] < there[3] } else { next[3] > there[1] };
+    (turns && pg.page.across_gutter(from, k)) || ((level || pg.page.across_gutter(from, to)) && pg.page.across_gutter(k, to))
+}
+
 /// Down or up to the nearest line of the page under or over the caret's line (see `select::line_beside`) that `l` passes after
 /// (`h`: before) the caret's, or, within a column of a table, any such line; with none, to the next or previous row `l` walks, which
 /// carries on into the next block or column, then the next page. Outside a table's column `j` only ever goes forward in the order
 /// `l` walks, and never round in a loop.
 fn vertical_raw(texts: &Texts, (page, i): Pos, text: &PageText, down: bool, x: f32, cache: &mut Cache) -> Pos {
     if let Some(pg) = cache.walk(texts, page) {
-        let cur = pg.at(i);
+        // A blank is in no row, and the walk counts it in the row before it: on a line of its own, it is in that line's row.
+        let blank = text.glyphs[i].text.trim().is_empty();
+        let own = crate::select::line_of(&pg.page.lines, i).map(|k| pg.page.lines[k]).and_then(|l| (l.first..=l.last).filter_map(|g| pg.at(g)).max());
+        let cur = own.filter(|_| blank).or_else(|| pg.at(i));
         let ahead = |g: usize| match (pg.at(g), cur) {
             (Some(s), Some(c)) => {
                 if down {
@@ -232,7 +250,15 @@ fn vertical_raw(texts: &Texts, (page, i): Pos, text: &PageText, down: bool, x: f
             let l = pg.page.lines[k];
             ahead(nearest(text, (l.first, l.last), x)) || from.is_some_and(|f| pg.page.in_one_column(f, k))
         };
-        if let Some(next) = from.and_then(|f| pg.page.line_beside(f, down, x, &reachable)) {
+        let beside = from.and_then(|f| pg.page.line_beside(f, down, x, &reachable).map(|k| (f, k)));
+        // Past the foot (head) of a column, or under (over) a line across the page, the line under (over) it may be read after the
+        // whole of another column: the walk's next row, in that column, comes first.
+        let turn = beside.zip(cur).is_some_and(|((f, k), c)| {
+            let line = pg.page.lines[k];
+            let skips = pg.at(nearest(text, (line.first, line.last), x)).is_some_and(|n| if down { n > c + 1 } else { n + 1 < c });
+            skips && !pg.page.in_one_column(f, k) && turns_column(&pg, c, down, f, k)
+        });
+        if let Some((_, next)) = beside.filter(|_| !turn) {
             let line = pg.page.lines[next];
             return (page, nearest(text, (line.first, line.last), x));
         }
@@ -535,6 +561,76 @@ mod tests {
             at = (at..text.glyphs.len()).find(|&g| text.glyphs[g].rect[1] == y && text.glyphs[g].rect[0] > text.glyphs[at].rect[2] + 20.0).unwrap();
         }
         (texts, at)
+    }
+
+    /// Two columns of eight lines of running text, a heading across both just over them, and a footer across both just under them.
+    fn two_columns_over_a_footer() -> Option<Arc<PageText>> {
+        let words = "the walk reads this column to its foot";
+        let mut pieces: Vec<(&str, f32, f32)> =
+            vec![("a heading that runs across the whole width of the page above both of the columns", 40.0, 26.0)];
+        for x in [40.0, 300.0] {
+            pieces.extend((0..8).map(|n| (words, x, 40.0 + n as f32 * 12.0)));
+        }
+        pieces.push(("a footer that runs across the whole width of the page below both of the columns", 40.0, 40.0 + 7.0 * 12.0 + 14.0));
+        placed(&pieces)
+    }
+
+    #[test]
+    fn j_at_the_foot_of_a_column_goes_to_the_head_of_the_next_and_k_comes_back() {
+        let texts = [two_columns_over_a_footer()];
+        let text = texts[0].as_deref().unwrap();
+        // The first glyph of the left column's last line.
+        let foot = (0..text.glyphs.len()).find(|&g| text.glyphs[g].rect[0] < 280.0 && text.glyphs[g].rect[1] == 40.0 + 7.0 * 12.0).unwrap();
+        let (to, x) = step(&texts, (0, foot), Motion::Down, None);
+        let top = text.glyphs[to.1].rect;
+        assert!(top[0] > 280.0 && top[1] < text.glyphs[foot].rect[1], "j went to the head of the right column, not past it: {top:?}");
+        let (back, _) = step(&texts, to, Motion::Up, x);
+        assert_eq!(text.glyphs[back.1].rect[1], text.glyphs[foot].rect[1], "k went back to the foot of the left column");
+    }
+
+    #[test]
+    fn j_from_a_heading_over_two_columns_goes_to_the_head_of_the_first_whatever_the_column_it_aims_for() {
+        let texts = [two_columns_over_a_footer()];
+        let text = texts[0].as_deref().unwrap();
+        let heading = (0..text.glyphs.len()).find(|&g| text.glyphs[g].rect[1] == 26.0 && text.glyphs[g].rect[0] > 300.0).unwrap();
+        let (to, _) = step(&texts, (0, heading), Motion::Down, None);
+        let top = text.glyphs[to.1].rect;
+        assert!(top[0] < 280.0 && top[1] == 40.0, "j went to the head of the left column, read first, not the right one: {top:?}");
+    }
+
+    #[test]
+    fn j_from_a_blank_that_starts_a_line_goes_on_down_its_column() {
+        // A blank is counted in the row before it: at the start of a line, the walk puts it at the end of the line above.
+        for column in [40.0, 300.0] {
+            let words = "the walk reads this column to its foot";
+            let mut pieces: Vec<(&str, f32, f32)> = Vec::new();
+            for x in [40.0, 300.0] {
+                pieces.extend((0..8).map(|n| (if x == column && n == 7 { " the walk reads this column" } else { words }, x, 40.0 + n as f32 * 12.0)));
+            }
+            pieces.push(("a footer that runs across the whole width of the page below both of the columns", 40.0, 40.0 + 7.0 * 12.0 + 14.0));
+            let texts = [placed(&pieces)];
+            let text = texts[0].as_deref().unwrap();
+            let blank = (0..text.glyphs.len()).find(|&g| text.glyphs[g].rect[0] == column && text.glyphs[g].rect[1] == 40.0 + 7.0 * 12.0).unwrap();
+            let (to, _) = step(&texts, (0, blank), Motion::Down, None);
+            let below = text.glyphs[to.1].rect;
+            let next = if column < 280.0 { below[0] > 280.0 && below[1] < 40.0 + 7.0 * 12.0 } else { below[1] > 40.0 + 7.0 * 12.0 };
+            assert!(next, "j from the blank in the column at {column} went to the next line read, not elsewhere: {below:?}");
+        }
+    }
+
+    #[test]
+    fn j_aiming_at_the_next_column_from_a_gap_in_its_own_goes_on_down_its_own() {
+        // The left column has a gap under its fifth line, so the right column's next line is nearer below it than its own.
+        let words = "the walk reads this column to its foot";
+        let mut pieces: Vec<(&str, f32, f32)> = Vec::new();
+        pieces.extend((0..10).map(|n| (words, 40.0, 40.0 + n as f32 * 12.0 + if n > 4 { 8.0 } else { 0.0 })));
+        pieces.extend((0..10).map(|n| (words, 300.0, 40.0 + n as f32 * 12.0)));
+        let texts = [placed(&pieces)];
+        let text = texts[0].as_deref().unwrap();
+        let start = (0..text.glyphs.len()).find(|&g| text.glyphs[g].rect[0] < 280.0 && text.glyphs[g].rect[1] == 88.0).unwrap();
+        let (to, _) = step(&texts, (0, start), Motion::Down, Some(400.0));
+        let rect = text.glyphs[to.1].rect;
+        assert!(rect[0] < 280.0 && rect[1] == 108.0, "j went to the next line of the left column, not across: {rect:?}");
     }
 
     #[test]
