@@ -762,6 +762,8 @@ pub struct App {
     pub undo: Vec<Edit>,
     pub redo: Vec<Edit>,
     pub form: FormState,
+    /// The image `Y` copies, being rendered or rendered.
+    pub image: crate::image::State,
 
     pub jumps: Vec<Anchor>,
     pub jump_index: usize,
@@ -947,6 +949,7 @@ impl App {
             undo,
             redo,
             form: FormState::fresh(),
+            image: crate::image::State::default(),
             jumps,
             jump_index,
             pending_portal: None,
@@ -1565,6 +1568,7 @@ impl eframe::App for App {
         self.pump_contents();
         self.pump_chooser(&ctx);
         self.pump_form(&ctx);
+        self.pump_image(&ctx);
         self.prepare_hints();
         self.settle_zoom(&ctx);
         self.frame(ui);

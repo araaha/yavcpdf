@@ -148,12 +148,14 @@ pub enum Action {
     VisualUnderline,
     VisualStrike,
     VisualHint,
+    VisualYankImage,
     RegionLeft,
     RegionRight,
     RegionUp,
     RegionDown,
     RegionSwap,
     RegionYank,
+    RegionYankImage,
     AnnotationLeft,
     AnnotationRight,
     AnnotationUp,
@@ -170,7 +172,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 153] = [
+    pub const ALL: [Self; 155] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -306,12 +308,14 @@ impl Action {
         Self::VisualUnderline,
         Self::VisualStrike,
         Self::VisualHint,
+        Self::VisualYankImage,
         Self::RegionLeft,
         Self::RegionRight,
         Self::RegionUp,
         Self::RegionDown,
         Self::RegionSwap,
         Self::RegionYank,
+        Self::RegionYankImage,
         Self::AnnotationLeft,
         Self::AnnotationRight,
         Self::AnnotationUp,
@@ -465,12 +469,14 @@ impl Action {
             Self::VisualUnderline => "visual_underline",
             Self::VisualStrike => "visual_strike",
             Self::VisualHint => "visual_hint",
+            Self::VisualYankImage => "visual_yank_image",
             Self::RegionLeft => "region_left",
             Self::RegionRight => "region_right",
             Self::RegionUp => "region_up",
             Self::RegionDown => "region_down",
             Self::RegionSwap => "region_swap",
             Self::RegionYank => "region_yank",
+            Self::RegionYankImage => "region_yank_image",
             Self::AnnotationLeft => "annotation_left",
             Self::AnnotationRight => "annotation_right",
             Self::AnnotationUp => "annotation_up",
@@ -528,7 +534,10 @@ impl Action {
 
     /// Whether this works while a region is marked alone.
     fn region_only(self) -> bool {
-        matches!(self, Self::RegionLeft | Self::RegionRight | Self::RegionUp | Self::RegionDown | Self::RegionSwap | Self::RegionYank)
+        matches!(
+            self,
+            Self::RegionLeft | Self::RegionRight | Self::RegionUp | Self::RegionDown | Self::RegionSwap | Self::RegionYank | Self::RegionYankImage
+        )
     }
 
     /// Whether this works in visual mode alone.
@@ -549,6 +558,7 @@ impl Action {
                 | Self::VisualUnderline
                 | Self::VisualStrike
                 | Self::VisualHint
+                | Self::VisualYankImage
         )
     }
 
@@ -1279,7 +1289,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 14 + 6 + 12);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 15 + 7 + 12);
     }
 
     #[test]
@@ -1464,6 +1474,7 @@ mod tests {
             ("l", Action::RegionRight),
             ("o", Action::RegionSwap),
             ("y", Action::RegionYank),
+            ("Y", Action::RegionYankImage),
         ] {
             assert!(map.is(&stroke(key), region) && region.scoped() && !region.is_listed(), "{key}");
             assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == region), "{key} leaks into normal mode");
@@ -1488,6 +1499,7 @@ mod tests {
             ("H", Action::VisualHighlight),
             ("U", Action::VisualUnderline),
             ("S", Action::VisualStrike),
+            ("Y", Action::VisualYankImage),
         ] {
             assert!(map.is(&stroke(key), visual), "{key}");
             assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == visual), "{key} leaks into normal mode");

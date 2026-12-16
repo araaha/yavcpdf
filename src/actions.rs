@@ -3,6 +3,7 @@ use std::fmt::Write;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
@@ -19,6 +20,7 @@ use crate::doc::{Spot, dest_spot};
 use crate::field::Field;
 use crate::form::Report;
 use crate::hint::{self, HintState, Purpose, Target, TargetKind};
+use crate::image::{self, Source};
 use crate::keymap::{Action, Bound};
 use crate::protect::{Job, Security};
 use crate::region::{self, Region};
@@ -1976,6 +1978,130 @@ impl App {
         ctx.copy_text(copied);
         self.mode = Mode::Normal;
         self.say(format!("copied {lines} {}", if lines == 1 { "line" } else { "lines" }));
+    }
+
+    /// What an image is of in the current mode, as its source with its page and box in points, or says why there is none.
+    fn image_target(&mut self) -> Option<(Source, usize, [f32; 4])> {
+        match &self.mode {
+            Mode::Region(region) => Some((Source::Region { page: region.page, rect: region.rect() }, region.page, region.rect())),
+            Mode::Visual(_) => {
+                let selection = self.selection?;
+                let pages: Vec<(usize, Vec<[f32; 4]>)> = self
+                    .selection_runs(|_| true)
+                    .iter()
+                    .map(|run| (run.page, self.doc.text.get(run.page).and_then(|t| t.as_deref()).map(|t| run.rects(t)).unwrap_or_default()))
+                    .collect();
+                match image::selection_box(&pages) {
+                    Ok((page, rect)) => Some((Source::Selection(selection), page, rect)),
+                    Err(why) => {
+                        self.say(why);
+                        None
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Copies an image of the marked region or the box round the selection, in the frame of this key press, which the clipboard needs:
+    /// the render is waited for a moment, and when it takes longer it is kept for the next press.
+    pub fn yank_image(&mut self, ctx: &egui::Context) {
+        if !self.doc.form.ready {
+            self.say("the document is still being read, press the key again");
+            return;
+        }
+        if self.form.pending() {
+            self.say("the form is still updating, press the key again");
+            return;
+        }
+        let Some((source, page, rect)) = self.image_target() else { return };
+        let Some(size) = self.doc.layout.page_sizes.get(page).copied() else { return };
+        let plan = match image::plan(size, rect, self.config.view.image_dpi) {
+            Ok(plan) => plan,
+            Err(why) => {
+                self.say(why);
+                return;
+            }
+        };
+        let wanted =
+            image::Key { page, tile: plan.tile, scale: plan.scale, rotation: self.doc.layout.rotation, bytes: self.doc.render_bytes.clone() };
+        let next = image::next(self.image.ready.as_ref().map(|r| &r.key), self.image.job.as_ref().map(|j| &j.key), &wanted);
+        if next == image::Next::Start {
+            self.image = image::State {
+                job: Some(image::Job::start(self.doc.render_bytes.clone(), self.doc.password(), page, plan, wanted.rotation, source)),
+                ready: None,
+            };
+        }
+        if next.waits() {
+            let began = Instant::now();
+            while self.image.ready.is_none() && self.image.job.is_some() && began.elapsed() < image::IMAGE_WAIT {
+                self.poll_image();
+                std::thread::sleep(image::IMAGE_POLL);
+            }
+        } else {
+            self.poll_image();
+        }
+        if self.image.ready.is_some() {
+            self.send_image(ctx);
+        } else if self.image.job.is_some() {
+            self.say("rendering the image...");
+        }
+    }
+
+    /// Takes in the image if it is rendered, or says why it could not be.
+    fn poll_image(&mut self) {
+        let Some(job) = self.image.job.as_ref() else { return };
+        match job.poll() {
+            None => {}
+            Some(Ok(image)) => {
+                if let Some(job) = self.image.job.take() {
+                    self.image.ready = Some(image::Ready { key: job.key.clone(), source: job.source, plan: job.plan, image });
+                }
+            }
+            Some(Err(why)) => {
+                self.image.job = None;
+                self.say(format!("could not render the image: {why}"));
+            }
+        }
+    }
+
+    /// Hands the rendered image to the clipboard, and leaves the mode it was of.
+    fn send_image(&mut self, ctx: &egui::Context) {
+        let Some(ready) = self.image.ready.take() else { return };
+        let [w, h] = ready.image.size;
+        let dpi = if ready.plan.lowered { format!(", lowered to {} dpi", ready.plan.dpi()) } else { String::new() };
+        ctx.copy_image(ready.image);
+        self.mode = Mode::Normal;
+        self.selection = None;
+        self.say(format!("image sent to the clipboard ({w}\u{d7}{h}{dpi})"));
+    }
+
+    /// Each frame: drops an image or a render that is not of what is marked now, and takes in a render that is done.
+    pub fn pump_image(&mut self, ctx: &egui::Context) {
+        if self.image.job.is_none() && self.image.ready.is_none() {
+            return;
+        }
+        let now = match &self.mode {
+            Mode::Region(region) => Some(Source::Region { page: region.page, rect: region.rect() }),
+            Mode::Visual(_) => self.selection.map(Source::Selection),
+            _ => None,
+        };
+        let (rotation, bytes) = (self.doc.layout.rotation, &self.doc.render_bytes);
+        let current = |key: &image::Key, source: &Source| now == Some(*source) && key.rotation == rotation && Arc::ptr_eq(&key.bytes, bytes);
+        if self.image.job.as_ref().is_some_and(|j| !current(&j.key, &j.source)) {
+            self.image.job = None;
+        }
+        if self.image.ready.as_ref().is_some_and(|r| !current(&r.key, &r.source)) {
+            self.image.ready = None;
+        }
+        if self.image.job.is_some() {
+            self.poll_image();
+            if self.image.ready.is_some() {
+                self.say("image ready, press the key again to copy it");
+            } else if self.image.job.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+        }
     }
 
     /// Acts on a chosen label.

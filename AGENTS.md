@@ -110,6 +110,7 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
   and the per-page cache of it
 - `visual.rs`: visual mode's caret motions over the layout, without a window
 - `region.rs`: a box marked on a page with two corners, and the text inside it as plain lines
+- `image.rs`: the image of a box of a page for the clipboard: the pixels to render, turned as the page is shown, and which request a rendered image answers
 - `fraction.rs`: stacked fractions, found from the rules the page draws and copied inline as `numerator/denominator`
 - `text.rs`: a page's text as it is kept: PdfCraft's, made compact when it arrives, with what selection, search and copy ask of it
 - `search.rs`, `hint.rs`, `smart.rs`, `overview.rs`, `contents.rs`, `bookmarks.rs`, `recent.rs`,

@@ -849,6 +849,11 @@ impl FormState {
     pub fn fresh() -> Self {
         Self { dirty: true, ..Self::default() }
     }
+
+    /// Whether the document the pages are rendered from lacks the values typed so far: they are being applied, or are to be.
+    pub fn pending(&self) -> bool {
+        self.dirty || self.job.is_some()
+    }
 }
 
 /// A change to one field's stored value, for undo.

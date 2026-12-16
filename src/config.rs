@@ -209,6 +209,8 @@ pub struct ViewConfig {
     pub jump_position: f32,
     /// Whether copying joins the lines of a paragraph and undoes hyphenation.
     pub copy_reflow: bool,
+    /// The resolution, in dots per inch, of the image of a region or a selection.
+    pub image_dpi: f32,
     /// Whether pages sit side by side in pairs.
     pub two_page: bool,
     /// With `two_page`, whether the first page sits alone on the right.
@@ -494,6 +496,9 @@ impl Config {
         }
         if !self.view.border.is_finite() || !(0.0..=8.0).contains(&self.view.border) {
             return Err(format!("view.border = {} is out of range: use 0 to 8", self.view.border));
+        }
+        if !self.view.image_dpi.is_finite() || !(36.0..=600.0).contains(&self.view.image_dpi) {
+            return Err(format!("view.image_dpi = {} is out of range: use 36 to 600", self.view.image_dpi));
         }
         if !self.view.jump_position.is_finite() || !(0.0..=100.0).contains(&self.view.jump_position) {
             return Err(format!("view.jump_position = {} is out of range: use 0 to 100", self.view.jump_position));
@@ -871,6 +876,15 @@ mod tests {
         table.remove("web_search");
         let config: Config = toml::Value::Table(table).try_into().unwrap();
         assert!(config.web_search.is_empty());
+    }
+
+    #[test]
+    fn image_dpi_must_be_a_sensible_resolution() {
+        assert!(Config::load_str("[view]\nimage_dpi = 36").is_ok() && Config::load_str("[view]\nimage_dpi = 600").is_ok());
+        for bad in ["0", "35", "601", "nan", "inf"] {
+            let error = Config::load_str(&format!("[view]\nimage_dpi = {bad}")).unwrap_err().to_string();
+            assert!(error.contains("view.image_dpi"), "{bad}: {error}");
+        }
     }
 
     #[test]

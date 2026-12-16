@@ -80,7 +80,7 @@ from standard input. `yavcpdf --help` lists the options, and
 | <kbd>g</kbd> <kbd>d</kbd> / <kbd>g</kbd> <kbd>o</kbd> | Smart jump / overview, by hint |
 | <kbd>F</kbd> / <kbd>f</kbd> / <kbd>i</kbd> | Follow a link / select text / fill in a form field, by hint |
 | <kbd>v</kbd> / <kbd>V</kbd> | Visual mode: select and extend text by character / by line from the keyboard |
-| <kbd>r</kbd> | Mark a region of the page with two hint labels and copy the text inside it |
+| <kbd>r</kbd> | Mark a region of the page with two hint labels and copy the text inside it; <kbd>Y</kbd> there, or in visual mode, copies an image of the box |
 | <kbd>Alt</kbd>+<kbd>O</kbd> / <kbd>Alt</kbd>+<kbd>I</kbd> | Jump back / forward |
 | <kbd>t</kbd> <kbd>h</kbd> / <kbd>t</kbd> <kbd>u</kbd> / <kbd>t</kbd> <kbd>s</kbd> / <kbd>t</kbd> <kbd>n</kbd> / <kbd>t</kbd> <kbd>f</kbd> | Highlight, underline, strike-through, sticky note, fill & sign tool |
 | <kbd>g</kbd> <kbd>h</kbd> / <kbd>g</kbd> <kbd>u</kbd> / <kbd>g</kbd> <kbd>s</kbd> | Highlight / underline / strike through the selection |
@@ -124,6 +124,8 @@ Not supported
 - Panning the overview sideways on its own: in `"view"` it follows the main view's x, and with a numeric `overview.zoom` above 1 the page's edges are hidden
 - Reloading a document read from standard input
 - Rectangular (block) selection with the mouse; a region (<kbd>r</kbd>) is marked with the keys, stays on one page and copies plain lines; vertical writing (turned text is read column by column from left to right, so Japanese columns come out in the opposite order); a figure set into a paragraph is read where it stands, beside the paragraph; a caption or margin note that is only a few lines long, or very close to the text beside it, can be read together with that text, line by line
+- Your highlights, underlines, drawings and notes in the image <kbd>Y</kbd> copies of a region or a selection: it shows the PDF as it draws itself; and knowing whether the clipboard took it
+- Text in a font that is neither embedded nor among the renderer's built-in fallbacks (Chinese or Korean without an embedded font, say) can be blank in the image <kbd>Y</kbd> copies, though the screen shows it through an installed font
 - Text in scanned documents; there is no OCR, and smart jump needs text
 - Copying a stacked fraction inline when its bar is not a drawn rule (it copies as laid out), or when only one of its parts is selected
 

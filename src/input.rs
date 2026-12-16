@@ -48,7 +48,7 @@ fn visual_motion(action: Action) -> Option<Motion> {
 }
 
 /// The actions that mean something in visual mode.
-const VISUAL_ACTIONS: [Action; 17] = [
+const VISUAL_ACTIONS: [Action; 18] = [
     Action::VisualLeft,
     Action::VisualRight,
     Action::VisualDown,
@@ -63,6 +63,7 @@ const VISUAL_ACTIONS: [Action; 17] = [
     Action::VisualUnderline,
     Action::VisualStrike,
     Action::VisualHint,
+    Action::VisualYankImage,
     Action::Yank,
     Action::Visual,
     Action::VisualLine,
@@ -539,6 +540,7 @@ impl App {
         let Mode::Visual(state) = &mut self.mode else { return };
         match action {
             Action::Yank => self.run(ctx, Action::Yank, None),
+            Action::VisualYankImage => self.yank_image(ctx),
             Action::VisualHighlight => self.highlight_selection(HighlightStyle::Highlight),
             Action::VisualUnderline => self.highlight_selection(HighlightStyle::Underline),
             Action::VisualStrike => self.highlight_selection(HighlightStyle::StrikeOut),
@@ -575,6 +577,8 @@ impl App {
             self.mode = Mode::Normal;
         } else if self.keymap.is(stroke, Action::RegionYank) {
             self.yank_region(ctx);
+        } else if self.keymap.is(stroke, Action::RegionYankImage) {
+            self.yank_image(ctx);
         } else if self.keymap.is(stroke, Action::RegionSwap) {
             region.swap();
             self.reveal_region_corner();

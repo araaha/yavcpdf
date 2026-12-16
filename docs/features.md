@@ -95,6 +95,7 @@ visual mode as it was.
 **Finishing.**
 
 - <kbd>y</kbd> copies the selection and leaves.
+- <kbd>Y</kbd> copies an [image](#copying-an-image) of the box round the selection and leaves.
 - <kbd>H</kbd>, <kbd>U</kbd> and <kbd>S</kbd> highlight, underline or strike
   through the selection in the current hotbar colour, and leave.
 - The [web search keys](configuration.md#searching-the-web) search the selection
@@ -157,6 +158,7 @@ changing the page layout and reloading the document cancel it.
 - <kbd>y</kbd> copies the text and leaves. The status bar says how many lines were
   copied, or that there is no text in the box or that the page's text is not
   read yet, in which case the box stays so you can move it.
+- <kbd>Y</kbd> copies an [image](#copying-an-image) of the box and leaves; it needs no text, so it works on a scanned page.
 - <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels, at every step.
 - The keys that highlight a selection do nothing on a region, and say so.
 
@@ -169,6 +171,40 @@ leftmost line's, in spaces of the median glyph width. Text that stands on
 one row of the page but that the layout puts in two columns comes out as two
 lines, in the layout's order. The
 keys are under `[keys.region]` ([Configuration](configuration.md)).
+
+## Copying an image
+
+<kbd>Y</kbd> copies a picture of a marked [region](#marking-a-region), or in
+[visual mode](#visual-mode) of the box round the selection, to the clipboard:
+the way to take an equation, a figure or a table as it is. In visual mode the
+box is the one round the selected glyphs, with 2 points to spare so that no
+glyph is cut; a selection across pages has no image, and says so.
+
+- It is the page as the PDF draws it, in the PDF's own colours whatever the
+  theme, at `view.image_dpi` (200 by default). The PDF's own annotations and the
+  form values you have typed, once they are applied, are in it; your highlights,
+  underlines, drawings and notes, which yavcpdf keeps beside the PDF, are not.
+  If a form is still being updated, <kbd>Y</kbd> says so: press it again.
+- Fonts come only from the PDF and the renderer's built-in fallbacks, not from
+  the fonts installed on your system: text in a font that is neither embedded
+  nor covered by those (Chinese or Korean without an embedded font, say) can be
+  blank in the image though the screen shows it.
+- The image is turned as the page is shown, so a rotated page gives a rotated
+  image.
+- It has at most 8 million pixels and 4096 on a side. A box that would be larger
+  is rendered at a lower resolution, and the status bar says which.
+  A box under 2 points on a side has no image.
+- The clipboard takes the image only in the frame of the key press (on Wayland
+  the window must be focused), so <kbd>Y</kbd> waits up to a second for the
+  render and copies at once, which is nearly always enough. If it takes longer,
+  the status bar says `rendering the image...`, and then `image ready, press the key again to copy it`; press
+  <kbd>Y</kbd> again, without moving the box, to copy it. Moving the corner,
+  changing the selection, the page or the rotation, reloading, or filling in the
+  form drops it.
+- yavcpdf cannot see whether the clipboard took the image: the status bar says
+  it was sent. Some clipboards drop an image whose PNG is over 16 MiB, which
+  only a very large, noisy picture reaches. The image is gone when yavcpdf
+  exits, unless a clipboard manager keeps it.
 
 ## Hints
 

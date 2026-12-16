@@ -20,6 +20,7 @@ mod form;
 mod fraction;
 mod hint;
 mod history;
+mod image;
 mod info;
 mod input;
 mod keymap;
