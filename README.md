@@ -31,7 +31,7 @@ Highlights
 - **Smart jump and overview** Go to, or peek at, the figure, table, equation,
   section or citation a reference names, even where the PDF made no link
 - **Portals** Mark a place, go to another and come back
-- **Annotations** Highlight, underline, strike through, draw, sticky notes, and fill & sign are kept
+- **Annotations** Highlight, underline, strike through (with a one-line comment on the text, <kbd>g</kbd> <kbd>c</kbd>), draw, sticky notes, and fill & sign are kept
   beside the PDF and written into a copy on demand
 - **Forms** Fill in the text fields, check boxes, radio buttons and drop-downs
   of a PDF form by hint or click, and write the answers into a copy on demand
@@ -84,6 +84,7 @@ from standard input. `yavcpdf --help` lists the options, and
 | <kbd>Alt</kbd>+<kbd>O</kbd> / <kbd>Alt</kbd>+<kbd>I</kbd> | Jump back / forward |
 | <kbd>t</kbd> <kbd>h</kbd> / <kbd>t</kbd> <kbd>u</kbd> / <kbd>t</kbd> <kbd>s</kbd> / <kbd>t</kbd> <kbd>n</kbd> / <kbd>t</kbd> <kbd>f</kbd> | Highlight, underline, strike-through, sticky note, fill & sign tool |
 | <kbd>g</kbd> <kbd>h</kbd> / <kbd>g</kbd> <kbd>u</kbd> / <kbd>g</kbd> <kbd>s</kbd> | Highlight / underline / strike through the selection |
+| <kbd>g</kbd> <kbd>c</kbd> | Comment on the selection |
 | <kbd>u</kbd> / <kbd>Ctrl</kbd>+<kbd>R</kbd> | Undo / redo |
 | <kbd>:</kbd> / <kbd>q</kbd> | Command menu / quit |
 
@@ -126,6 +127,7 @@ Not supported
 - Rectangular (block) selection with the mouse; a region (<kbd>r</kbd>) is marked with the keys, stays on one page and copies plain lines; vertical writing (turned text is read column by column from left to right, so Japanese columns come out in the opposite order); a figure set into a paragraph is read where it stands, beside the paragraph; a caption or margin note that is only a few lines long, or very close to the text beside it, can be read together with that text, line by line
 - Your highlights, underlines, drawings and notes in the image <kbd>Y</kbd> copies of a region or a selection: it shows the PDF as it draws itself; and knowing whether the clipboard took it
 - Text in a font that is neither embedded nor among the renderer's built-in fallbacks (Chinese or Korean without an embedded font, say) can be blank in the image <kbd>Y</kbd> copies, though the screen shows it through an installed font
+- Comments of more than one line, comments on a mark that was in the PDF already (they show read-only), and comments through the highlight tools or <kbd>g</kbd> <kbd>h</kbd>, <kbd>g</kbd> <kbd>u</kbd>, <kbd>g</kbd> <kbd>s</kbd> on text that is marked already (they add another mark)
 - Text in scanned documents; there is no OCR, and smart jump needs text
 - Copying a stacked fraction inline when its bar is not a drawn rule (it copies as laid out), or when only one of its parts is selected
 

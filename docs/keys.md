@@ -85,6 +85,7 @@ character or by line. These keys work only inside it, and are set under
 | <kbd>f</kbd> | Move the caret to a word by hint |
 | <kbd>o</kbd> | Move the caret to the other end |
 | <kbd>H</kbd> / <kbd>U</kbd> / <kbd>S</kbd> | Highlight / underline / strike through, and leave |
+| <kbd>C</kbd> | [Comment](features.md#comments) on the selection, and leave |
 | <kbd>y</kbd> | Copy and leave |
 | <kbd>Y</kbd> | Copy an [image](features.md#copying-an-image) of the box round the selection, and leave |
 | <kbd>v</kbd> / <kbd>V</kbd> | Switch to character-wise (stream) / line-wise (whole lines inside the lane), or leave if already in it |
@@ -116,6 +117,7 @@ work only while the box is marked, and are set under `[keys.region]`.
 | <kbd>t</kbd> <kbd>t</kbd> | Show or hide the hotbar; the tool stays in hand |
 | <kbd>1</kbd>–<kbd>5</kbd>, <kbd>[</kbd> <kbd>]</kbd> | With a tool: colour; thinner / thicker (fill & sign: smaller / larger, up to what fits the page) |
 | <kbd>g</kbd> <kbd>h</kbd> / <kbd>g</kbd> <kbd>u</kbd> / <kbd>g</kbd> <kbd>s</kbd> | Highlight / underline / strike through the selection, without a tool |
+| <kbd>g</kbd> <kbd>c</kbd> | [Comment](features.md#comments) on the selection: on the mark under it, else on a new highlight |
 | <kbd>a</kbd> <kbd>n</kbd> / <kbd>t</kbd> / <kbd>d</kbd> / <kbd>c</kbd> / <kbd>x</kbd> / <kbd>o</kbd> / <kbd>l</kbd> / <kbd>s</kbd> | [Place](features.md#fill--sign) a note, text, date, check, cross, dot, line or signature from the keyboard |
 | <kbd>g</kbd> <kbd>a</kbd> | [List your annotations](features.md#the-list) |
 | <kbd>e</kbd> <kbd>a</kbd> | [Edit an annotation](features.md#editing-annotations) by hint |

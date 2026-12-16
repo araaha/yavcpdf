@@ -72,6 +72,7 @@ pub enum Action {
     HighlightSelection,
     UnderlineSelection,
     StrikeSelection,
+    CommentSelection,
     ToolDraw,
     ToolErase,
     ToolNote,
@@ -147,6 +148,7 @@ pub enum Action {
     VisualHighlight,
     VisualUnderline,
     VisualStrike,
+    VisualComment,
     VisualHint,
     VisualYankImage,
     RegionLeft,
@@ -172,7 +174,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 155] = [
+    pub const ALL: [Self; 157] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -232,6 +234,7 @@ impl Action {
         Self::HighlightSelection,
         Self::UnderlineSelection,
         Self::StrikeSelection,
+        Self::CommentSelection,
         Self::ToolDraw,
         Self::ToolErase,
         Self::ToolNote,
@@ -307,6 +310,7 @@ impl Action {
         Self::VisualHighlight,
         Self::VisualUnderline,
         Self::VisualStrike,
+        Self::VisualComment,
         Self::VisualHint,
         Self::VisualYankImage,
         Self::RegionLeft,
@@ -393,6 +397,7 @@ impl Action {
             Self::HighlightSelection => "highlight_selection",
             Self::UnderlineSelection => "underline_selection",
             Self::StrikeSelection => "strike_selection",
+            Self::CommentSelection => "comment_selection",
             Self::ToolDraw => "tool_draw",
             Self::ToolErase => "tool_erase",
             Self::ToolNote => "tool_note",
@@ -468,6 +473,7 @@ impl Action {
             Self::VisualHighlight => "visual_highlight",
             Self::VisualUnderline => "visual_underline",
             Self::VisualStrike => "visual_strike",
+            Self::VisualComment => "visual_comment",
             Self::VisualHint => "visual_hint",
             Self::VisualYankImage => "visual_yank_image",
             Self::RegionLeft => "region_left",
@@ -557,6 +563,7 @@ impl Action {
                 | Self::VisualHighlight
                 | Self::VisualUnderline
                 | Self::VisualStrike
+                | Self::VisualComment
                 | Self::VisualHint
                 | Self::VisualYankImage
         )
@@ -1289,7 +1296,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 15 + 7 + 12);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 17 + 4 + 15 + 7 + 12);
     }
 
     #[test]
@@ -1499,6 +1506,7 @@ mod tests {
             ("H", Action::VisualHighlight),
             ("U", Action::VisualUnderline),
             ("S", Action::VisualStrike),
+            ("C", Action::VisualComment),
             ("Y", Action::VisualYankImage),
         ] {
             assert!(map.is(&stroke(key), visual), "{key}");

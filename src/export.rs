@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pdfcraft_annot::{FillMark, Markup, Meta, NewAnnotation, NoteIcon, Shape, Style, add_annotation};
-use pdfcraft_cos::{Document, SaveOptions, write_incremental};
+use pdfcraft_cos::{Document, Object, SaveOptions, write_incremental};
 use pdfcraft_render::PageInfo;
 
 use crate::doc::Source;
 use crate::form::{FormValue, Hidden, Report, apply_hidden, fill};
-use crate::store::{Annotation, HighlightStyle, MarkKind, NOTE_SIDE, mark_rect};
+use crate::store::{Annotation, HighlightStyle, MarkKind, mark_rect, note_corner};
 
 const AUTHOR: &str = "yavcpdf";
 const BLACK: [f64; 3] = [0.0; 3];
@@ -67,17 +67,32 @@ fn text_box(at: [f32; 2], size: f32, lines: &[&str]) -> [f32; 4] {
     [at[0] - pad, at[1] - pad, at[0] - pad + width, at[1] + crate::store::text_height(lines.len(), size) + 2.0 * pad]
 }
 
-/// What an annotation is in the PDF: its shape, colour, line width and text.
-fn pdf_form(annotation: &Annotation, page: &PageInfo) -> (Shape, Option<[f64; 3]>, Option<f64>, String) {
+/// The box of a note put at `at`, as it is shown with an icon `side` points on a side, in user space.
+fn note_box(page: &PageInfo, at: [f32; 2], side: f32) -> [f64; 4] {
+    let [x, y] = note_corner(at, side, [page.width, page.height]);
+    user_rect(page, [x, y, x + side, y + side])
+}
+
+/// Gives the annotation `index` of `page` the box `rect`. PdfCraft writes every note in a box of one size, and a viewer scales the
+/// icon to the box.
+fn set_box(doc: &mut Document, page: usize, index: usize, rect: [f64; 4]) -> Option<()> {
+    let page = *pdfcraft_annot::page_refs(doc).ok()?.get(page)?;
+    let annots = doc.resolve(doc.get(page).as_dict()?.get(b"Annots")?);
+    let note = annots.as_array()?.get(index)?.as_ref()?;
+    doc.update_dict(note, |d| d.set(b"Rect", Object::Array(rect.map(Object::Real).to_vec()))).ok()
+}
+
+/// What an annotation is in the PDF: its shape, colour, line width and text. A note's icon is `note_side` points on a side.
+fn pdf_form(annotation: &Annotation, page: &PageInfo, note_side: f32) -> (Shape, Option<[f64; 3]>, Option<f64>, String) {
     match annotation {
-        Annotation::Highlight { rects, color, text, style, .. } => {
+        Annotation::Highlight { rects, color, text, comment, style, .. } => {
             let quads = rects.iter().map(|r| user_quad(page, *r)).collect();
             let kind = match style {
                 HighlightStyle::Highlight => Markup::Highlight,
                 HighlightStyle::Underline => Markup::Underline,
                 HighlightStyle::StrikeOut => Markup::StrikeOut,
             };
-            (Shape::TextMarkup { kind, quads }, Some(rgb(*color)), None, text.clone())
+            (Shape::TextMarkup { kind, quads }, Some(rgb(*color)), None, if comment.is_empty() { text.clone() } else { comment.clone() })
         }
         Annotation::Stroke { points, color, width, .. } => {
             let strokes = user_strokes(page, &[points.as_slice()]);
@@ -85,7 +100,7 @@ fn pdf_form(annotation: &Annotation, page: &PageInfo) -> (Shape, Option<[f64; 3]
         }
         Annotation::Note { at, color, text, .. } => {
             // The icon's top-left corner as displayed, wherever a turned page puts it.
-            let r = user_rect(page, [at[0], at[1], at[0] + NOTE_SIDE, at[1] + NOTE_SIDE]);
+            let r = note_box(page, *at, note_side);
             (Shape::Note { at: [r[0], r[3]], icon: NoteIcon::Comment }, Some(rgb(*color)), None, text.clone())
         }
         Annotation::Text { at, size, text, lines, .. } => {
@@ -105,17 +120,21 @@ fn pdf_form(annotation: &Annotation, page: &PageInfo) -> (Shape, Option<[f64; 3]
     }
 }
 
-fn add_all(doc: &mut Document, pages: &[PageInfo], annotations: &[Annotation]) -> Result<(), String> {
+fn add_all(doc: &mut Document, pages: &[PageInfo], annotations: &[Annotation], note_side: f32) -> Result<(), String> {
     let date = chrono::Local::now().format("D:%Y%m%d%H%M%S").to_string();
     for annotation in annotations {
         let Some(page) = pages.get(annotation.page()) else { continue };
-        let (shape, color, width, contents) = pdf_form(annotation, page);
+        let (shape, color, width, contents) = pdf_form(annotation, page, note_side);
         let mut style = Style::default_for(&shape);
         style.color = color.unwrap_or(style.color);
         style.width = width.unwrap_or(style.width);
         let new = NewAnnotation { page: annotation.page(), shape, style, contents, author: AUTHOR.to_owned() };
         let meta = Meta { date: Some(date.clone()), id: format!("yavcpdf-{}", annotation.id()) };
-        add_annotation(doc, &new, &meta).map_err(|e| format!("page {}: {e:?}", annotation.page() + 1))?;
+        let index = add_annotation(doc, &new, &meta).map_err(|e| format!("page {}: {e:?}", annotation.page() + 1))?;
+        if let Annotation::Note { at, .. } = annotation {
+            let placed = set_box(doc, annotation.page(), index, note_box(page, *at, note_side));
+            placed.ok_or_else(|| format!("page {}: the size of a note could not be set", annotation.page() + 1))?;
+        }
     }
     Ok(())
 }
@@ -127,6 +146,7 @@ fn with_annotations(
     password: Option<&str>,
     pages: &[PageInfo],
     annotations: &[Annotation],
+    note_side: f32,
     form: &BTreeMap<String, FormValue>,
     hidden: &Hidden,
 ) -> Result<(Vec<u8>, Report), String> {
@@ -136,7 +156,7 @@ fn with_annotations(
         let all = pdfcraft_forms::fields(&doc);
         apply_hidden(&mut doc, &all, hidden);
     }
-    add_all(&mut doc, pages, annotations)?;
+    add_all(&mut doc, pages, annotations, note_side)?;
     let written = write_incremental(&doc, &SaveOptions::default()).map_err(|e| format!("{e:?}"))?;
     Ok((written, Report { filled, skipped: failed.len(), recalc }))
 }
@@ -226,13 +246,14 @@ pub fn export(
     password: Option<&str>,
     pages: &[PageInfo],
     annotations: &[Annotation],
+    note_side: f32,
     form: &BTreeMap<String, FormValue>,
     hidden: &Hidden,
     path: &Path,
     replace: bool,
 ) -> Result<Report, String> {
     // The document came from a stranger, and a panic here must not cost the user their work.
-    let written = catch_unwind(AssertUnwindSafe(|| with_annotations(bytes, password, pages, annotations, form, hidden)));
+    let written = catch_unwind(AssertUnwindSafe(|| with_annotations(bytes, password, pages, annotations, note_side, form, hidden)));
     let (written, report) = written.map_err(|_| "the document could not be written".to_owned())??;
     write_atomic(path, &written, replace, None)?;
     Ok(report)
@@ -241,6 +262,7 @@ pub fn export(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::NOTE_SIDE;
 
     fn page(rotation: u16) -> PageInfo {
         let (width, height) = if rotation % 180 == 90 { (800.0, 600.0) } else { (600.0, 800.0) };
@@ -260,6 +282,7 @@ mod tests {
                 rects: vec![[72.0, 90.0, 200.0, 104.0]],
                 color: [250, 189, 47],
                 text: "x".to_owned(),
+                comment: String::new(),
                 style: Default::default(),
             },
             Annotation::Stroke { id: 2, page: 0, points: vec![[72.0, 200.0], [150.0, 210.0]], color: [1, 2, 3], width: 2.0 },
@@ -315,7 +338,7 @@ mod tests {
         let lines = ["first line".to_owned(), "second line".to_owned()];
         let text =
             Annotation::Text { id: 1, page: 0, at: [72.0, 400.0], size: 12.0, text: "first line second line".to_owned(), lines: lines.to_vec() };
-        let written = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &[text], &BTreeMap::new(), &Hidden::new()).unwrap().0;
+        let written = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &[text], NOTE_SIDE, &BTreeMap::new(), &Hidden::new()).unwrap().0;
         let copy = Document::open(Arc::new(written)).unwrap();
         let summaries = pdfcraft_annot::summaries(&copy);
         let contents = summaries.iter().find_map(|s| s.contents.clone()).unwrap_or_default();
@@ -326,34 +349,79 @@ mod tests {
 
     #[test]
     fn an_underline_and_a_strike_go_into_the_copy_as_their_own_subtypes() {
-        let mark =
-            |id, style| Annotation::Highlight { id, page: 0, rects: vec![[72.0, 90.0, 200.0, 104.0]], color: [1, 2, 3], text: "x".to_owned(), style };
+        let mark = |id, style| Annotation::Highlight {
+            id,
+            page: 0,
+            rects: vec![[72.0, 90.0, 200.0, 104.0]],
+            color: [1, 2, 3],
+            text: "x".to_owned(),
+            comment: String::new(),
+            style,
+        };
         let list = [mark(1, HighlightStyle::Underline), mark(2, HighlightStyle::StrikeOut)];
-        let written = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &list, &BTreeMap::new(), &Hidden::new()).unwrap().0;
+        let written = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &list, NOTE_SIDE, &BTreeMap::new(), &Hidden::new()).unwrap().0;
         let copy = Document::open(Arc::new(written)).unwrap();
         let subtypes: Vec<String> = pdfcraft_annot::summaries(&copy).into_iter().map(|s| s.subtype).collect();
         assert_eq!(subtypes, ["Underline", "StrikeOut"]);
     }
 
     #[test]
+    fn a_comment_is_the_contents_of_its_mark_in_the_copy_and_no_other_annotation_is_added() {
+        let mark = |comment: &str| Annotation::Highlight {
+            id: 1,
+            page: 0,
+            rects: vec![[72.0, 90.0, 200.0, 104.0]],
+            color: [1, 2, 3],
+            text: "quoted words".to_owned(),
+            comment: comment.to_owned(),
+            style: Default::default(),
+        };
+        let contents = |a: Annotation| {
+            let written = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &[a], NOTE_SIDE, &BTreeMap::new(), &Hidden::new()).unwrap().0;
+            let copy = Document::open(Arc::new(written)).unwrap();
+            let summaries = pdfcraft_annot::summaries(&copy);
+            assert_eq!(summaries.len(), 1);
+            summaries[0].contents.clone().unwrap_or_default()
+        };
+        assert!(contents(mark("my remark")).contains("my remark"));
+        assert!(contents(mark("")).contains("quoted words"));
+    }
+
+    #[test]
     fn every_kind_of_annotation_goes_into_the_copy() {
         let bytes = Arc::new(tiny_pdf());
         let annotations = sample();
-        let written = with_annotations(bytes.clone(), None, &[page(0)], &annotations, &BTreeMap::new(), &Hidden::new()).unwrap().0;
+        let written = with_annotations(bytes.clone(), None, &[page(0)], &annotations, NOTE_SIDE, &BTreeMap::new(), &Hidden::new()).unwrap().0;
         assert!(written.starts_with(&bytes), "an incremental save keeps the original bytes");
         let copy = Document::open(Arc::new(written)).unwrap();
         assert_eq!(pdfcraft_annot::summaries(&copy).len(), annotations.len());
     }
 
     #[test]
+    fn a_note_goes_into_the_copy_as_big_as_it_is_shown_and_on_the_page() {
+        let rect = |at, side| {
+            let note = Annotation::Note { id: 1, page: 0, at, color: [1, 2, 3], text: "n".to_owned() };
+            let written = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &[note], side, &BTreeMap::new(), &Hidden::new()).unwrap().0;
+            let copy = Document::open(Arc::new(written)).unwrap();
+            pdfcraft_annot::summaries(&copy)[0].rect.map(f64::from)
+        };
+        for side in [NOTE_SIDE / 2.0, NOTE_SIDE, NOTE_SIDE * 2.0] {
+            close(&rect([300.0, 300.0], side), &user_rect(&page(0), [300.0, 300.0, 300.0 + side, 300.0 + side]));
+        }
+        // What the icon does not ink of its box may lie past the edge.
+        let [_, bottom, right, _] = rect([595.0, 795.0], NOTE_SIDE * 2.0);
+        assert!(right < 605.0 && bottom > -5.0, "{right} {bottom}");
+    }
+
+    #[test]
     fn an_annotation_on_a_page_that_is_gone_is_left_out() {
         let lost = Annotation::Mark { id: 1, page: 7, at: [1.0, 1.0], size: 12.0, mark: MarkKind::Dot };
-        assert!(with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &[lost], &BTreeMap::new(), &Hidden::new()).is_ok());
+        assert!(with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &[lost], NOTE_SIDE, &BTreeMap::new(), &Hidden::new()).is_ok());
     }
 
     #[test]
     fn a_damaged_document_is_an_error() {
-        assert!(with_annotations(Arc::new(b"not a pdf".to_vec()), None, &[page(0)], &sample(), &BTreeMap::new(), &Hidden::new()).is_err());
+        assert!(with_annotations(Arc::new(b"not a pdf".to_vec()), None, &[page(0)], &sample(), NOTE_SIDE, &BTreeMap::new(), &Hidden::new()).is_err());
     }
 
     #[test]
@@ -423,7 +491,7 @@ mod tests {
         form.insert("name".to_owned(), FormValue::Text("Ada".into()));
         form.insert("agree".to_owned(), FormValue::Check(true));
         form.insert("colour".to_owned(), FormValue::Choice(vec!["Green".into()]));
-        let (written, report) = with_annotations(bytes.clone(), None, &[page(0)], &[], &form, &Hidden::new()).unwrap();
+        let (written, report) = with_annotations(bytes.clone(), None, &[page(0)], &[], NOTE_SIDE, &form, &Hidden::new()).unwrap();
         assert_eq!(report, Report { filled: 3, skipped: 0, recalc: None });
         assert!(written.starts_with(&bytes));
         let copy = Document::open(Arc::new(written)).unwrap();
@@ -439,7 +507,7 @@ mod tests {
     #[test]
     fn widgets_shown_or_hidden_go_into_the_copy() {
         let hidden: Hidden = [("name".to_owned(), [(0, true)].into()), ("gone".to_owned(), [(0, true)].into())].into();
-        let (written, _) = with_annotations(Arc::new(raw_form_pdf()), None, &[page(0)], &[], &BTreeMap::new(), &hidden).unwrap();
+        let (written, _) = with_annotations(Arc::new(raw_form_pdf()), None, &[page(0)], &[], NOTE_SIDE, &BTreeMap::new(), &hidden).unwrap();
         let copy = Document::open(Arc::new(written)).unwrap();
         let hidden_of = |n: &str| pdfcraft_forms::fields(&copy).into_iter().find(|f| f.name == n).unwrap().widgets[0].hidden;
         assert!(hidden_of("name"));
@@ -451,7 +519,7 @@ mod tests {
         let mut form = BTreeMap::new();
         form.insert("name".to_owned(), FormValue::Text("Ada".into()));
         form.insert("vanished".to_owned(), FormValue::Text("x".into()));
-        let (written, report) = with_annotations(Arc::new(raw_form_pdf()), None, &[page(0)], &[], &form, &Hidden::new()).unwrap();
+        let (written, report) = with_annotations(Arc::new(raw_form_pdf()), None, &[page(0)], &[], NOTE_SIDE, &form, &Hidden::new()).unwrap();
         assert_eq!(report, Report { filled: 1, skipped: 1, recalc: None });
         let copy = Document::open(Arc::new(written)).unwrap();
         assert_eq!(pdfcraft_forms::fields(&copy).into_iter().find(|f| f.name == "name").unwrap().value, ["Ada"]);
@@ -461,7 +529,7 @@ mod tests {
     fn form_values_on_a_document_with_no_form_are_all_skipped() {
         let mut form = BTreeMap::new();
         form.insert("a".to_owned(), FormValue::Text("x".into()));
-        let (_, report) = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &[], &form, &Hidden::new()).unwrap();
+        let (_, report) = with_annotations(Arc::new(tiny_pdf()), None, &[page(0)], &[], NOTE_SIDE, &form, &Hidden::new()).unwrap();
         assert_eq!(report, Report { filled: 0, skipped: 1, recalc: None });
     }
 
@@ -469,7 +537,7 @@ mod tests {
     fn form_values_and_annotations_together() {
         let mut form = BTreeMap::new();
         form.insert("name".to_owned(), FormValue::Text("Ada".into()));
-        let (written, report) = with_annotations(Arc::new(raw_form_pdf()), None, &[page(0)], &sample(), &form, &Hidden::new()).unwrap();
+        let (written, report) = with_annotations(Arc::new(raw_form_pdf()), None, &[page(0)], &sample(), NOTE_SIDE, &form, &Hidden::new()).unwrap();
         assert_eq!(report.filled, 1);
         let copy = Document::open(Arc::new(written)).unwrap();
         assert!(pdfcraft_annot::summaries(&copy).len() >= sample().len());
@@ -484,7 +552,7 @@ mod tests {
         let before = std::fs::read(&src).unwrap();
         let mut form = BTreeMap::new();
         form.insert("name".to_owned(), FormValue::Text("Ada".into()));
-        let report = export(Arc::new(before.clone()), None, &[page(0)], &[], &form, &Hidden::new(), &out, true).unwrap();
+        let report = export(Arc::new(before.clone()), None, &[page(0)], &[], NOTE_SIDE, &form, &Hidden::new(), &out, true).unwrap();
         assert_eq!(report.filled, 1);
         assert_eq!(std::fs::read(&src).unwrap(), before);
         assert!(out.exists());

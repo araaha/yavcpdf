@@ -341,6 +341,7 @@ impl App {
             BarKind::Search { forward: false } => "?",
             BarKind::Command => ":",
             BarKind::Entry(entry) if entry.kind == EntryKind::Note => "Note: ",
+            BarKind::Entry(entry) if entry.kind == EntryKind::Comment => "Comment: ",
             BarKind::Entry(_) => "Text: ",
             BarKind::Form => self.form.edit.as_ref().map_or("Field: ", |edit| edit.prompt.as_str()),
         };

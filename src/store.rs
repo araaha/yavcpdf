@@ -18,7 +18,7 @@ pub struct Portal {
     pub target: Anchor,
 }
 
-/// Side of a sticky note's icon, in page points.
+/// Side of the icon of sticky notes and comments unless `view.note_icon_size` says otherwise, in page points: PdfCraft's own.
 pub const NOTE_SIDE: f32 = 20.0;
 
 /// How far the exported note icon's ink lies in from the left, top, right and bottom of its `NOTE_SIDE` box, in page
@@ -26,10 +26,52 @@ pub const NOTE_SIDE: f32 = 20.0;
 /// is seen is what the export writes, and the clamp keeps that ink, not the box, on the page.
 pub const NOTE_INK: [f32; 4] = [1.1, 1.1, 1.1, 1.6];
 
-/// The box a note's icon shows, in page points, for a note whose `NOTE_SIDE` box has its top left at `corner`.
-pub fn note_ink(corner: [f32; 2]) -> [f32; 4] {
-    let [l, t, r, b] = NOTE_INK;
-    [corner[0] + l, corner[1] + t, corner[0] + NOTE_SIDE - r, corner[1] + NOTE_SIDE - b]
+/// The box a note's icon shows, in page points, for one whose box is `side` points on a side with its top left at `corner`;
+/// the insets scale with it.
+pub fn note_ink(corner: [f32; 2], side: f32) -> [f32; 4] {
+    let [l, t, r, b] = NOTE_INK.map(|inset| inset * side / NOTE_SIDE);
+    [corner[0] + l, corner[1] + t, corner[0] + side - r, corner[1] + side - b]
+}
+
+/// Where the top left of a note's box is shown on a page of `size` for a note put at `at`: moved in from the edges so that an
+/// icon of `side` points shows whole. `at` is kept as it is, so a smaller icon is back where it was put.
+pub fn note_corner(at: [f32; 2], side: f32, size: [f32; 2]) -> [f32; 2] {
+    crate::hint::keep_inside(at, note_ink([0.0, 0.0], side), size)
+}
+
+/// How far in from the page's edge a comment icon stands, in page points.
+const COMMENT_MARGIN: f32 = 3.0;
+
+/// Where the icons of the comments on `page` (of a page of `size`), in boxes `side` points on a side, have their top left, with the id of the highlight each is
+/// for. An icon is in the margin nearer the middle of its highlight's lines (the right one when level), level with the first
+/// line and always on the page. One that would cover another goes down below it, as far as the page allows.
+pub fn comment_icons(annotations: &[Annotation], page: usize, size: [f32; 2], side: f32) -> Vec<(u64, [f32; 2])> {
+    let mut placed: Vec<(u64, [f32; 2])> = Vec::new();
+    let commented = annotations.iter().filter(|a| a.page() == page);
+    // The page's own sticky notes take their place too.
+    let notes: Vec<[f32; 2]> =
+        commented.clone().filter_map(|a| if let Annotation::Note { at, .. } = a { Some(note_corner(*at, side, size)) } else { None }).collect();
+    for annotation in commented {
+        let Annotation::Highlight { id, rects, comment, .. } = annotation else { continue };
+        let (Some(first), false) = (rects.first(), comment.is_empty()) else { continue };
+        let bounds = annotation.bounds();
+        let left = (bounds[0] + bounds[2]) / 2.0 < size[0] / 2.0;
+        let x = if left { COMMENT_MARGIN } else { size[0] - COMMENT_MARGIN - side }.clamp(0.0, (size[0] - side).max(0.0));
+        let lowest = (size[1] - side).max(0.0);
+        let wanted = first[1].clamp(0.0, lowest);
+        let corners = placed.iter().map(|(_, c)| *c).chain(notes.iter().copied());
+        let beside: Vec<f32> = corners.filter(|c| (c[0] - x).abs() < side).map(|c| c[1]).collect();
+        let free = |y: &f32| beside.iter().all(|c| (c - y).abs() >= side - 0.01);
+        // The wanted place, else the first one below it that is free (just under an icon), else the nearest above (the page's bottom
+        // is full), else the wanted place again, over another icon.
+        let mut tries: Vec<f32> = std::iter::once(wanted).chain(beside.iter().flat_map(|c| [c + side, c - side])).collect();
+        tries.retain(|y| (0.0..=lowest).contains(y) && free(y));
+        let below = tries.iter().copied().filter(|y| *y >= wanted).min_by(f32::total_cmp);
+        let above = tries.iter().copied().max_by(f32::total_cmp);
+        let y = below.or(above).unwrap_or(wanted);
+        placed.push((*id, [x, y]));
+    }
+    placed
 }
 
 /// Pen strokes.
@@ -213,6 +255,9 @@ pub enum Annotation {
         rects: Vec<[f32; 4]>,
         color: [u8; 3],
         text: String,
+        /// What the reader wrote about the marked text; absent in a sidecar saved before comments, and when there is none.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        comment: String,
         /// Absent in a sidecar saved before underlining and striking through, which is a highlight.
         #[serde(default, skip_serializing_if = "HighlightStyle::is_highlight")]
         style: HighlightStyle,
@@ -283,7 +328,8 @@ impl Annotation {
         }
     }
 
-    /// The box around it, in page points.
+    /// The box around it, in page points. A note's is that of an icon of `NOTE_SIDE` where it was put; `App::annotation_bounds` has it
+    /// as shown.
     pub fn bounds(&self) -> [f32; 4] {
         self.bounds_with(|line, size| fitted_width(line, size, 0.0))
     }
@@ -1009,15 +1055,93 @@ mod tests {
 
     #[test]
     fn a_note_icon_shows_inside_its_box_and_a_clamped_note_reaches_the_page_edge() {
-        let ink = note_ink([0.0, 0.0]);
+        let ink = note_ink([0.0, 0.0], NOTE_SIDE);
         assert!(ink[0] >= 0.0 && ink[1] >= 0.0 && ink[2] <= NOTE_SIDE && ink[3] <= NOTE_SIDE);
         // Clamped by the ink, a note pushed right and down shows right up to the edges.
         let page = [100.0, 100.0];
         let half = NOTE_SIDE / 2.0;
         let extent = [ink[0] - half, ink[1] - half, ink[2] - half, ink[3] - half];
         let at = crate::hint::keep_inside([500.0, 500.0], extent, page);
-        let shown = note_ink([at[0] - half, at[1] - half]);
+        let shown = note_ink([at[0] - half, at[1] - half], NOTE_SIDE);
         assert!((shown[2] - page[0]).abs() < 0.001 && (shown[3] - page[1]).abs() < 0.001);
+    }
+
+    fn commented(id: u64, rects: Vec<[f32; 4]>) -> Annotation {
+        Annotation::Highlight {
+            id,
+            page: 2,
+            rects,
+            color: [1, 2, 3],
+            text: "w".to_owned(),
+            comment: "why".to_owned(),
+            style: HighlightStyle::Highlight,
+        }
+    }
+
+    #[test]
+    fn comment_icons_stay_on_the_page_do_not_overlap_and_take_the_nearer_margin() {
+        // Tall enough for a whole column of icons.
+        let (page, side) = ([200.0, 200.0], NOTE_SIDE);
+        let mut marks = vec![commented(1, vec![[10.0, 0.0, 60.0, 8.0]]), highlight(9)];
+        // Many on the same line and side, some at the very top and bottom, and one on the right.
+        marks.extend((2..8).map(|id| commented(id, vec![[20.0, 40.0, 70.0, 48.0]])));
+        marks.push(commented(20, vec![[120.0, 195.0, 190.0, 210.0]]));
+        marks.push(commented(21, vec![[120.0, -5.0, 190.0, 3.0]]));
+        let icons = comment_icons(&marks, 2, page, side);
+        assert_eq!(icons.len(), 9, "only the commented ones");
+        for (_, [x, y]) in &icons {
+            assert!(*x >= 0.0 && *y >= 0.0 && x + side <= page[0] && y + side <= page[1], "{x} {y}");
+        }
+        for (i, (_, a)) in icons.iter().enumerate() {
+            for (_, b) in &icons[i + 1..] {
+                assert!((a[0] - b[0]).abs() >= side - 0.01 || (a[1] - b[1]).abs() >= side - 0.01, "{a:?} {b:?}");
+            }
+        }
+        let at = |id: u64| icons.iter().find(|(i, _)| *i == id).unwrap().1;
+        assert!(at(1)[0] < page[0] / 2.0 && at(20)[0] > page[0] / 2.0);
+        assert!(at(2)[1] <= 40.0, "the first is level with its line");
+        assert!(comment_icons(&marks, 1, page, side).is_empty(), "none for another page");
+    }
+
+    #[test]
+    fn comment_icons_stack_below_each_other_and_keep_clear_of_notes() {
+        let page = [200.0, 100.0];
+        let stacked: Vec<_> = (1..4).map(|id| commented(id, vec![[10.0, 20.0, 60.0, 28.0]])).collect();
+        let icons = comment_icons(&stacked, 2, page, NOTE_SIDE);
+        // Each is exactly one icon below the last, so none is lost to rounding.
+        assert!(icons.windows(2).all(|w| w[1].1[1] >= w[0].1[1] + NOTE_SIDE - 0.01));
+        let note = Annotation::Note { id: 9, page: 2, at: [3.0, 20.0], color: [0; 3], text: String::new() };
+        let mut marks = vec![note];
+        marks.push(commented(1, vec![[10.0, 20.0, 60.0, 28.0]]));
+        for side in [NOTE_SIDE / 2.0, NOTE_SIDE, NOTE_SIDE * 1.5] {
+            let icon = comment_icons(&marks, 2, page, side)[0].1;
+            assert!(icon[1] >= 20.0 + side - 0.01, "below the note, not over it: {icon:?}");
+        }
+    }
+
+    #[test]
+    fn a_highlight_in_the_middle_of_the_page_gets_its_icon_on_the_right() {
+        let icons = comment_icons(&[commented(1, vec![[90.0, 10.0, 110.0, 20.0]])], 2, [200.0, 100.0], NOTE_SIDE);
+        assert!(icons[0].1[0] > 100.0);
+    }
+
+    #[test]
+    fn a_note_near_the_edge_shows_whole_at_any_size_and_elsewhere_where_it_was_put() {
+        let page = [200.0, 100.0];
+        for side in [NOTE_SIDE / 2.0, NOTE_SIDE, NOTE_SIDE * 3.0] {
+            let ink = note_ink(note_corner([195.0, 95.0], side, page), side);
+            assert!(ink[0] >= 0.0 && ink[1] >= 0.0 && ink[2] <= page[0] + 0.01 && ink[3] <= page[1] + 0.01, "{side}: {ink:?}");
+            assert_eq!(note_corner([30.0, 20.0], side, page), [30.0, 20.0]);
+        }
+    }
+
+    #[test]
+    fn a_smaller_note_icon_has_its_ink_inside_its_own_box() {
+        let big = note_ink([0.0, 0.0], NOTE_SIDE);
+        let side = NOTE_SIDE / 2.0;
+        let small = note_ink([0.0, 0.0], side);
+        assert!(small[0] >= 0.0 && small[1] >= 0.0 && small[2] <= side && small[3] <= side);
+        assert!(small[2] - small[0] < big[2] - big[0]);
     }
 
     /// A scratch directory removed at the end of the test.
@@ -1373,6 +1497,7 @@ mod tests {
             rects: vec![[10.0, 10.0, 50.0, 20.0]],
             color: [1, 2, 3],
             text: "words".to_owned(),
+            comment: String::new(),
             style: HighlightStyle::Highlight,
         }
     }
@@ -1399,8 +1524,19 @@ mod tests {
         let Annotation::Highlight { style, .. } = serde_json::from_str(old).unwrap() else { panic!("a highlight") };
         assert_eq!(style, HighlightStyle::Highlight);
         let Annotation::Highlight { rects, color, text, .. } = highlight(1) else { panic!("a highlight") };
-        let struck = Annotation::Highlight { id: 1, page: 2, rects, color, text, style: HighlightStyle::StrikeOut };
+        let struck = Annotation::Highlight { id: 1, page: 2, rects, color, text, comment: String::new(), style: HighlightStyle::StrikeOut };
         assert_eq!(serde_json::from_str::<Annotation>(&serde_json::to_string(&struck).unwrap()).unwrap(), struck);
+    }
+
+    #[test]
+    fn a_highlight_saved_without_a_comment_loads_and_a_comment_survives_a_save() {
+        let old = r#"{"kind":"highlight","id":1,"page":0,"rects":[[1.0,1.0,5.0,5.0]],"color":[1,2,3],"text":"t"}"#;
+        let Annotation::Highlight { comment, .. } = serde_json::from_str(old).unwrap() else { panic!("a highlight") };
+        assert!(comment.is_empty());
+        let Annotation::Highlight { id, page, rects, color, text, style, .. } = highlight(1) else { panic!("a highlight") };
+        let said = Annotation::Highlight { id, page, rects, color, text, comment: "why".to_owned(), style };
+        assert_eq!(serde_json::from_str::<Annotation>(&serde_json::to_string(&said).unwrap()).unwrap(), said);
+        assert!(!serde_json::to_string(&highlight(1)).unwrap().contains("comment"), "none is not written");
     }
 
     #[test]

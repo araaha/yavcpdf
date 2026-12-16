@@ -55,6 +55,12 @@ image <kbd>Y</kbd> copies of a [region or a selection](features.md#copying-an-im
 It is lowered for a box that would have over 8 million pixels or over 4096 on a
 side. The keys are `yank_image` under `[keys.region]` and `[keys.visual]`.
 
+**`view.note_icon_size`** (default 20, from 4 to 72) is the side, in page
+points, of the icon of sticky notes and of [comments](features.md#comments). It
+applies to the notes you already have, and to the sticky notes `:export` writes.
+A note that would stick out past the edge of the page is shown and exported moved
+in, and is back where you put it at a smaller size.
+
 **`view.caret`** is the shape of the visual-mode caret: `"bar"` (default), a
 line at the edge of the character; `"block"`, which fills the character; or
 `"outline"`, its box.

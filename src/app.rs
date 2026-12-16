@@ -214,6 +214,18 @@ impl FillItem {
 pub enum EntryKind {
     Note,
     Text,
+    /// The comment of a highlight, underline or strike-through.
+    Comment,
+}
+
+/// A page's part of a mark to make: the page, the rectangles of the marked text and the text.
+pub type MarkedText = (usize, Vec<[f32; 4]>, String);
+
+/// The highlights a comment being typed goes on, when the text under it has no mark yet: made when the bar opened.
+#[derive(Clone, Debug)]
+pub struct NewMarks {
+    pub color: [u8; 3],
+    pub marks: Vec<MarkedText>,
 }
 
 /// Text being typed for a place on a page, or for a note that is there already.
@@ -715,6 +727,8 @@ pub struct App {
     pub history: crate::history::History,
     pub search: Option<Search>,
     pub selection: Option<Selection>,
+    /// What the comment bar being open puts the comment on if the text had no mark; an existing mark is the bar's `Entry::editing`.
+    pub comment_on: Option<NewMarks>,
     /// The number of characters copying a selection gives, with what it was found for: the selection, `copy_reflow`, and the number of
     /// pages whose text had arrived.
     pub copied: std::cell::Cell<Option<(Selection, bool, usize, usize)>>,
@@ -923,6 +937,7 @@ impl App {
             history: store::load_search_history(),
             search: None,
             selection: None,
+            comment_on: None,
             copied: Default::default(),
             layouts: Default::default(),
             fractions: Default::default(),
@@ -1230,6 +1245,7 @@ impl App {
         // A reload keeps the rotation it had, even if it was not saved yet.
         let rotation = if same_file { self.doc.layout.rotation } else { self.side.rotation };
         self.clear_selection();
+        self.comment_on = None;
         self.smart = None;
         self.shown_note = None;
         self.shown_own_note = None;

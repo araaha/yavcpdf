@@ -98,6 +98,7 @@ visual mode as it was.
 - <kbd>Y</kbd> copies an [image](#copying-an-image) of the box round the selection and leaves.
 - <kbd>H</kbd>, <kbd>U</kbd> and <kbd>S</kbd> highlight, underline or strike
   through the selection in the current hotbar colour, and leave.
+- <kbd>C</kbd> writes a [comment](#comments) on the selection, and leaves.
 - The [web search keys](configuration.md#searching-the-web) search the selection
   and stay in visual mode.
 - <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> leaves and clears the selection.
@@ -350,12 +351,46 @@ You can also mark text you've already selected (with <kbd>f</kbd>, say) without
 picking a tool: <kbd>g</kbd> <kbd>h</kbd> highlights it, <kbd>g</kbd>
 <kbd>u</kbd> underlines it and <kbd>g</kbd> <kbd>s</kbd> strikes it through.
 
+### Comments
+
+A highlight, underline or strike-through can carry a comment, one line of text.
+With text selected (in normal or [visual mode](#visual-mode)), <kbd>g</kbd>
+<kbd>c</kbd> or <kbd>C</kbd> opens the `Comment:` bar. <kbd>Enter</kbd> keeps
+the comment and <kbd>Esc</kbd> changes nothing.
+
+- Text with no mark under it gets a new highlight in the hotbar colour, with the
+  comment. An empty comment makes nothing. A selection over several pages gets
+  one highlight on each, the comment on the first, as one undo step.
+- Text that is marked already gets the comment on that mark, not a second one:
+  its colour, style and text stay. A mark counts as under the selection when it
+  covers a glyph of it; with several, the one over most of the selection is
+  used, and a mark that only covers part of the selection is not extended. A
+  selection over several pages with a mark on any of them comments that mark.
+- A mark that has a comment already opens the bar with it, to change.
+- The comment is also set by [editing](#editing-annotations) the mark: click
+  it, or <kbd>e</kbd> <kbd>a</kbd> and <kbd>Enter</kbd>. Clearing the text
+  removes the comment and keeps the mark.
+
+A mark with a comment shows the same icon as a sticky note, in the mark's
+colour and of the same size (`view.note_icon_size` sets both, 20 points by
+default), in the margin of the page nearer the middle
+of the mark, level with its first line and always on the page; icons that would
+overlap move down. The pointer on the icon or on the mark shows the comment in
+the same popup as a note, and on the icon also outlines the mark; it counts as
+on the icon a few points beyond its edge. Comments are among the <kbd>F</kbd>
+hints like notes: picking one keeps the comment shown until the next click or
+<kbd>Esc</kbd>. With the sticky note tool in hand every comment is shown.
+Clicking the icon edits the mark, as clicking the mark does (<kbd>Enter</kbd>
+then opens the comment). The eraser on an icon erases the mark. A drag that
+starts on an icon still selects text.
+
 ### The list
 
 <kbd>g</kbd> <kbd>a</kbd> (or `:annotations`) lists every annotation in
-document order. Each row shows the page, the colour, the kind and the text.
+document order. Each row shows the page, the colour, the kind and the text,
+with the comment of a highlight, underline or strike-through after it.
 
-- <kbd>/</kbd> filters by text.
+- <kbd>/</kbd> filters by text and comment.
 - <kbd>Enter</kbd>, <kbd>l</kbd> or a click jumps there.
 - <kbd>d</kbd> or <kbd>Delete</kbd> deletes the highlighted one, and
   <kbd>u</kbd> brings it back.
@@ -456,7 +491,8 @@ keys work (the `[keys.annotation]` actions):
   <kbd>o</kbd> switches which end moves.
 - <kbd>1</kbd>, <kbd>2</kbd>, … recolour a highlight, underline,
   strike-through, ink or note. For those, digits recolour instead of counting.
-- <kbd>Enter</kbd> edits the text of a note, text or date, and ends editing.
+- <kbd>Enter</kbd> edits the text of a note, text or date, or the comment of a
+  highlight, underline or strike-through, and ends editing.
 - <kbd>d</kbd> deletes it.
 - <kbd>Esc</kbd> leaves and keeps the changes.
 
@@ -656,7 +692,9 @@ Keep in mind:
 `:export` writes a copy of the document with your annotations and form values
 in it, as `<name>-annotated.pdf` beside the document, or wherever you say.
 
-- Annotations become real PDF annotations, so other viewers show them.
+- Annotations become real PDF annotations, so other viewers show them. The
+  comment of a highlight, underline or strike-through is the contents of that
+  annotation; without one, the marked text is.
 - Form values become the fields' real values, and the form stays fillable.
 - Fill & sign items are black in the copy, whatever colour the theme shows.
 - Rotation isn't applied: it's only how yavcpdf shows the pages.
@@ -673,7 +711,9 @@ file.
 The file has a heading for the document and a `## Page` heading for each page.
 Each highlight is a `>` quote, starting with `(underline)` or
 `(strike-through)` when it's one of those. A note is plain text, placed under
-the highlight it's next to.
+the highlight it's next to. The comment of a highlight is a plain paragraph
+under its quote, before those notes, and is written even where the mark has no
+text.
 
 Ink and fill & sign items are left out. With nothing to export, no file is
 written.

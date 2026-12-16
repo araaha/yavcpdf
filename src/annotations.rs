@@ -18,6 +18,8 @@ pub struct Item {
     pub color: Option<[u8; 3]>,
     /// The text it carries: the highlighted text with its lines joined, a note's text, typed text. Empty for the others.
     pub text: String,
+    /// What was written about the text of a highlight, underline or strike-through. Empty for the others.
+    pub comment: String,
     /// Where it is on the page, in points.
     pub bounds: [f32; 4],
     /// The boxes it covers: one per line for a highlight, else its bounds.
@@ -25,10 +27,18 @@ pub struct Item {
 }
 
 impl Item {
-    /// The row as shown: the kind and the text on one line.
+    /// The row as shown: the kind, the text and the comment on one line.
     pub fn line(&self) -> String {
-        let text = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() { self.kind.to_owned() } else { format!("{}  {text}", self.kind) }
+        let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (text, comment) = (words(&self.text), words(&self.comment));
+        let shown = if comment.is_empty() {
+            text
+        } else if text.is_empty() {
+            comment
+        } else {
+            format!("{text}  {comment}")
+        };
+        if shown.is_empty() { self.kind.to_owned() } else { format!("{}  {shown}", self.kind) }
     }
 }
 
@@ -66,7 +76,11 @@ fn item(annotation: &Annotation) -> Item {
         Annotation::Highlight { rects, .. } => rects.clone(),
         _ => vec![bounds],
     };
-    Item { id: annotation.id(), page: annotation.page(), kind, color, text, bounds, rects }
+    let comment = match annotation {
+        Annotation::Highlight { comment, .. } => comment.trim().to_owned(),
+        _ => String::new(),
+    };
+    Item { id: annotation.id(), page: annotation.page(), kind, color, text, comment, bounds, rects }
 }
 
 /// The annotations as rows, in the order of the document: by page, then top to bottom, then left to right.
@@ -76,10 +90,15 @@ pub fn items(annotations: &[Annotation]) -> Vec<Item> {
     items
 }
 
-/// The rows (as indices) whose text contains `filter`, ignoring case.
+/// The rows (as indices) whose text or comment contains `filter`, ignoring case.
 pub fn rows(items: &[Item], filter: &str) -> Vec<usize> {
     let filter = filter.to_lowercase();
-    items.iter().enumerate().filter(|(_, i)| i.text.to_lowercase().contains(&filter)).map(|(i, _)| i).collect()
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| i.text.to_lowercase().contains(&filter) || i.comment.to_lowercase().contains(&filter))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// Whether the kind of an item is a mark on text: a highlight, underline or strike-through.
@@ -100,7 +119,7 @@ fn quote(text: &str) -> String {
 /// The highlights and notes as Markdown under `title`, with a heading for each page by its label (`labels[page]`). A note on or next
 /// to a highlight comes under it. `None` when there is nothing to write.
 pub fn markdown(title: &str, items: &[Item], labels: &[String]) -> Option<String> {
-    let used = |i: &&Item| matches!(i.kind, "highlight" | "underline" | "strike-through" | "note") && !i.text.is_empty();
+    let used = |i: &&Item| matches!(i.kind, "highlight" | "underline" | "strike-through" | "note") && !(i.text.is_empty() && i.comment.is_empty());
     let items: Vec<&Item> = items.iter().filter(used).collect();
     if items.is_empty() {
         return None;
@@ -120,7 +139,12 @@ pub fn markdown(title: &str, items: &[Item], labels: &[String]) -> Option<String
             blocks.push(format!("## Page {}", labels.get(item.page).cloned().unwrap_or_else(|| (item.page + 1).to_string())));
         }
         if marks_text(item.kind) {
-            blocks.push(if item.kind == "highlight" { quote(&item.text) } else { quote(&format!("({}) {}", item.kind, item.text)) });
+            if !item.text.is_empty() {
+                blocks.push(if item.kind == "highlight" { quote(&item.text) } else { quote(&format!("({}) {}", item.kind, item.text)) });
+            }
+            if !item.comment.is_empty() {
+                blocks.push(item.comment.clone());
+            }
             blocks.extend((0..items.len()).filter(|m| owners[*m] == Some(n)).map(|m| items[m].text.clone()));
         } else {
             blocks.push(item.text.clone());
@@ -169,7 +193,7 @@ mod tests {
 
     fn highlight(id: u64, page: usize, top: f32, text: &str) -> Annotation {
         let rects = text.split('\n').enumerate().map(|(i, _)| [72.0, top + i as f32 * 14.0, 300.0, top + 12.0 + i as f32 * 14.0]).collect();
-        Annotation::Highlight { id, page, rects, color: [250, 189, 47], text: text.to_owned(), style: Default::default() }
+        Annotation::Highlight { id, page, rects, color: [250, 189, 47], text: text.to_owned(), comment: String::new(), style: Default::default() }
     }
 
     fn note(id: u64, page: usize, at: [f32; 2], text: &str) -> Annotation {
@@ -183,7 +207,9 @@ mod tests {
     #[test]
     fn an_underline_and_a_strike_are_listed_and_exported_with_their_kind() {
         let mark = |id, top, style| match highlight(id, 0, top, "words") {
-            Annotation::Highlight { id, page, rects, color, text, .. } => Annotation::Highlight { id, page, rects, color, text, style },
+            Annotation::Highlight { id, page, rects, color, text, comment, .. } => {
+                Annotation::Highlight { id, page, rects, color, text, comment, style }
+            }
             other => other,
         };
         let list = [mark(1, 100.0, crate::store::HighlightStyle::Underline), mark(2, 200.0, crate::store::HighlightStyle::StrikeOut)];
@@ -191,6 +217,28 @@ mod tests {
         assert_eq!(kinds, ["underline", "strike-through"]);
         let md = markdown("T", &items(&list), &labels()).unwrap();
         assert!(md.contains("underline") && md.contains("strike-through") && md.contains("words"), "{md}");
+    }
+
+    fn commented(id: u64, top: f32, text: &str, comment: &str) -> Annotation {
+        match highlight(id, 0, top, text) {
+            Annotation::Highlight { id, page, rects, color, text, style, .. } => {
+                Annotation::Highlight { id, page, rects, color, text, comment: comment.to_owned(), style }
+            }
+            other => other,
+        }
+    }
+
+    #[test]
+    fn a_comment_is_listed_after_the_quote_found_by_the_filter_and_written_under_the_quote_before_a_note() {
+        let list = [commented(1, 100.0, "marked words", "my remark"), note(2, 0, [310.0, 100.0], "a note"), commented(3, 300.0, "", "alone")];
+        let rows_of = items(&list);
+        let line = rows_of[0].line();
+        assert!(line.find("marked words") < line.find("my remark") && line.contains("my remark"), "{line}");
+        assert_eq!(rows(&rows_of, "REMARK"), [0]);
+        let md = markdown("T", &rows_of, &labels()).unwrap();
+        let (quote, remark, noted) = (md.find("> marked words"), md.find("\n\nmy remark\n"), md.find("a note"));
+        assert!(quote < remark && remark < noted && quote.is_some(), "{md}");
+        assert!(md.contains("alone"), "a comment on no text is still written: {md}");
     }
 
     #[test]

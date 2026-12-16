@@ -205,6 +205,8 @@ pub struct ViewConfig {
     pub caret: CaretType,
     pub fullscreen: bool,
     pub border: f32,
+    /// The side of the icon of sticky notes and comments, in page points.
+    pub note_icon_size: f32,
     /// Where a jump puts its target: percent of the window height, 0 at the bottom to 100 at the top.
     pub jump_position: f32,
     /// Whether copying joins the lines of a paragraph and undoes hyphenation.
@@ -498,6 +500,9 @@ impl Config {
         }
         if !self.view.border.is_finite() || !(0.0..=8.0).contains(&self.view.border) {
             return Err(format!("view.border = {} is out of range: use 0 to 8", self.view.border));
+        }
+        if !self.view.note_icon_size.is_finite() || !(4.0..=72.0).contains(&self.view.note_icon_size) {
+            return Err(format!("view.note_icon_size = {} is out of range: use 4 to 72", self.view.note_icon_size));
         }
         if !self.view.image_dpi.is_finite() || !(36.0..=600.0).contains(&self.view.image_dpi) {
             return Err(format!("view.image_dpi = {} is out of range: use 36 to 600", self.view.image_dpi));
@@ -887,6 +892,16 @@ mod tests {
         for bad in ["0", "35", "601", "nan", "inf"] {
             let error = Config::load_str(&format!("[view]\nimage_dpi = {bad}")).unwrap_err().to_string();
             assert!(error.contains("view.image_dpi"), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_note_icon_size_has_a_default_and_a_range() {
+        assert_eq!(Config::load_str("").unwrap().view.note_icon_size, crate::store::NOTE_SIDE);
+        assert!(Config::load_str("[view]\nnote_icon_size = 12").is_ok());
+        for bad in ["0", "-5", "500", "nan", "inf"] {
+            let error = Config::load_str(&format!("[view]\nnote_icon_size = {bad}")).unwrap_err().to_string();
+            assert!(error.contains("view.note_icon_size"), "{bad}: {error}");
         }
     }
 

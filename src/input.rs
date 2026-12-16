@@ -48,7 +48,7 @@ fn visual_motion(action: Action) -> Option<Motion> {
 }
 
 /// The actions that mean something in visual mode.
-const VISUAL_ACTIONS: [Action; 18] = [
+const VISUAL_ACTIONS: [Action; 19] = [
     Action::VisualLeft,
     Action::VisualRight,
     Action::VisualDown,
@@ -62,6 +62,7 @@ const VISUAL_ACTIONS: [Action; 18] = [
     Action::VisualHighlight,
     Action::VisualUnderline,
     Action::VisualStrike,
+    Action::VisualComment,
     Action::VisualHint,
     Action::VisualYankImage,
     Action::Yank,
@@ -279,6 +280,7 @@ impl App {
             self.view.go_to(&self.doc.layout, bar.origin);
             self.search = bar.previous;
         }
+        self.comment_on = None;
         self.mode = Mode::Normal;
     }
 
@@ -544,6 +546,7 @@ impl App {
             Action::VisualHighlight => self.highlight_selection(HighlightStyle::Highlight),
             Action::VisualUnderline => self.highlight_selection(HighlightStyle::Underline),
             Action::VisualStrike => self.highlight_selection(HighlightStyle::StrikeOut),
+            Action::VisualComment => self.comment_selection(),
             Action::Visual if state.shape == Shape::Stream => self.leave_visual(),
             Action::VisualLine if state.shape == Shape::Lines => self.leave_visual(),
             Action::Visual | Action::VisualLine => {
@@ -584,7 +587,10 @@ impl App {
             self.reveal_region_corner();
         } else if let Some((_, dir)) = REGION_MOVES.into_iter().find(|(action, _)| self.keymap.is(stroke, *action)) {
             self.nudge_region(dir);
-        } else if [Action::VisualHighlight, Action::VisualUnderline, Action::VisualStrike].into_iter().any(|a| self.keymap.is(stroke, a)) {
+        } else if [Action::VisualHighlight, Action::VisualUnderline, Action::VisualStrike, Action::VisualComment]
+            .into_iter()
+            .any(|a| self.keymap.is(stroke, a))
+        {
             self.say("a region has no highlight");
         }
     }
@@ -1120,6 +1126,13 @@ impl App {
             let field = under.filter(|_| matches!(self.mode, Mode::Normal)).and_then(|(page, at)| self.widget_at(page, at));
             self.shown_note = None;
             self.shown_own_note = None;
+            // A comment's icon is drawn over the page, so with no tool in hand it wins over a link or a note under it.
+            let icon = under
+                .filter(|_| self.tool.is_none() && matches!(self.mode, Mode::Normal))
+                .and_then(|(page, at)| self.comment_icon_at(page, at, 4.0 / self.view.zoom));
+            if field.is_none() && icon.is_some() {
+                return self.click_annotation(under);
+            }
             let link = under.and_then(|(page, at)| self.link_at(page, at));
             let note = under.and_then(|(page, at)| self.pdf_note_at(page, at));
             match click_target(field, link, note) {
@@ -1138,6 +1151,9 @@ impl App {
             return false;
         };
         let reach = 4.0 / self.view.zoom;
+        if self.comment_icon_at(page, at, reach).is_some() {
+            return false;
+        }
         let hit = self.side.annotations.iter().rfind(|a| a.page() == page && self.annotation_hit(a, at, reach));
         let Some(id) = hit.filter(|a| !matches!(a, crate::store::Annotation::Highlight { .. })).map(crate::store::Annotation::id) else {
             return false;
@@ -1175,7 +1191,8 @@ impl App {
         let (Some((page, at)), None, Mode::Normal) = (under, self.tool, &self.mode) else { return };
         let reach = 4.0 / self.view.zoom;
         let hit = self.side.annotations.iter().rfind(|a| a.page() == page && self.annotation_hit(a, at, reach)).map(crate::store::Annotation::id);
-        if let Some(id) = hit {
+        // A comment's icon is drawn over the page, so it is taken before what lies under it.
+        if let Some(id) = self.comment_icon_at(page, at, reach).or(hit) {
             self.start_edit(id, false);
         }
     }
@@ -1247,7 +1264,11 @@ impl App {
         let Some((page, at)) = under else { return };
         let reach = 4.0 / self.view.zoom;
         let hit = self.side.annotations.iter().rfind(|a| a.page() == page && self.annotation_hit(a, at, reach)).map(crate::store::Annotation::id);
-        if let Some(id) = hit {
+        // Erasing a comment's icon erases its markup, as erasing the markup does. Only a press takes the icon: icons move up as
+        // others go, and a held eraser must not take the next one that slides under it.
+        let pressed = response.ctx.input(|i| i.pointer.primary_pressed());
+        let icon = if pressed { self.comment_icon_at(page, at, reach) } else { None };
+        if let Some(id) = icon.or(hit) {
             self.remove_annotation(id);
         }
     }

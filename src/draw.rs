@@ -28,6 +28,8 @@ const WHOLE_PAGE_MAX: u32 = 4096;
 const BACKDROP_SIDE: f32 = 2048.0;
 /// How wide a note's text may get on screen.
 const NOTE_WIDTH: f32 = 280.0;
+/// How far beyond a comment's icon the pointer still counts as on it, in screen points.
+const ICON_REACH: f32 = 3.0;
 
 /// Text in the document scales with it, and a font is rasterised anew at each size: whole pixels, and coarser steps when large, bound
 /// how many sizes zooming goes through. Rounded down, so the text is never wider on screen than `size` makes it
@@ -506,9 +508,10 @@ impl App {
         match state.item {
             PlaceItem::Note => {
                 let color = self.config.hotbar.colors[self.color.min(self.config.hotbar.colors.len() - 1)].rgb();
-                let corner = [at[0] - NOTE_SIDE / 2.0, at[1] - NOTE_SIDE / 2.0];
+                let side = self.config.view.note_icon_size;
+                let corner = [at[0] - side / 2.0, at[1] - side / 2.0];
                 self.draw_note(painter, view, page, corner, color);
-                outline(crate::store::note_ink(corner));
+                outline(crate::store::note_ink(corner, side));
             }
             PlaceItem::Fill(FillItem::Text | FillItem::Date) => {
                 let top = self.text_top(at);
@@ -583,6 +586,13 @@ impl App {
         for annotation in self.side.annotations.iter().filter(|a| shown.contains(&a.page())) {
             self.draw_annotation(painter, view, annotation);
         }
+        for page in shown.clone() {
+            for (id, corner) in self.comment_icons(page) {
+                if let Some(Annotation::Highlight { color, .. }) = self.side.annotations.iter().find(|a| a.id() == id) {
+                    self.draw_note(painter, view, page, corner, *color);
+                }
+            }
+        }
         if let Some(edited) = self.editing().filter(|a| shown.contains(&a.page())) {
             let outline = egui::Stroke::new(self.config.view.border.max(1.0), theme.ui_accent.egui());
             let rect = view.transform(&self.doc.layout, edited.page()).rect(self.annotation_bounds(edited)).expand(2.0);
@@ -645,7 +655,7 @@ impl App {
                 }
             }
             Annotation::Stroke { page, points, color, width, .. } => self.draw_stroke(painter, view, *page, points, *color, *width),
-            Annotation::Note { page, at, color, .. } => self.draw_note(painter, view, *page, *at, *color),
+            Annotation::Note { page, at, color, .. } => self.draw_note(painter, view, *page, self.note_corner(*page, *at), *color),
             Annotation::Text { id, .. } if self.retyped(*id) => {}
             Annotation::Text { id, page, at, size, text, lines, .. } => {
                 // Broken again for the interface font in use now, from the stored start (which stays) to the page's edge; the stored
@@ -681,12 +691,14 @@ impl App {
         if self.recolor_on() { self.config.active_theme().page_text.egui() } else { Color32::BLACK }
     }
 
+    /// The icon of a note or a comment, its box with its top left at `at`.
     fn draw_note(&self, painter: &Painter, view: &View, page: usize, at: [f32; 2], color: [u8; 3]) {
+        let side = self.config.view.note_icon_size;
         let t = view.transform(&self.doc.layout, page);
         // Only what the export's icon inks: the clamp keeps this, not the whole box, on the page.
-        let icon = t.rect(crate::store::note_ink(at));
+        let icon = t.rect(crate::store::note_ink(at, side));
         painter.rect_filled(icon, 0.0, Color32::from_rgb(color[0], color[1], color[2]));
-        let line = Stroke::new(1.5 * view.zoom, Color32::from_black_alpha(150));
+        let line = Stroke::new(1.5 * view.zoom * side / NOTE_SIDE, Color32::from_black_alpha(150));
         for row in [0.3, 0.5, 0.7] {
             let y = icon.top() + icon.height() * row;
             painter.line_segment([pos2(icon.left() + icon.width() * 0.2, y), pos2(icon.right() - icon.width() * 0.2, y)], line);
@@ -697,11 +709,36 @@ impl App {
     fn draw_note_texts(&self, painter: &Painter, view: &View) {
         let shown = view.visible_pages(&self.doc.layout);
         for annotation in self.side.annotations.iter().filter(|a| shown.contains(&a.page())) {
-            let Annotation::Note { page, at, text, .. } = annotation else { continue };
-            let icon = view.transform(&self.doc.layout, *page).rect([at[0], at[1], at[0] + NOTE_SIDE, at[1] + NOTE_SIDE]);
+            let Annotation::Note { page, text, .. } = annotation else { continue };
+            let icon = view.transform(&self.doc.layout, *page).rect(self.annotation_bounds(annotation));
             let pinned = self.shown_own_note == Some(annotation.id());
             if pinned || self.tool == Some(Tool::Note) || self.hover.is_some_and(|p| icon.contains(p)) {
                 self.draw_note_text(painter, view, icon, text);
+            }
+        }
+        for page in shown.clone() {
+            self.draw_comment_texts(painter, view, page);
+        }
+    }
+
+    /// The comments of the highlights on `page`: shown beside the icon while the pointer is on the icon (which outlines its
+    /// highlight) or on the highlight, once picked, and all of them with the note tool in hand.
+    fn draw_comment_texts(&self, painter: &Painter, view: &View, page: usize) {
+        let t = view.transform(&self.doc.layout, page);
+        let accent = Stroke::new(self.config.view.border.max(1.0), self.config.active_theme().ui_accent.egui());
+        let reading = matches!(self.tool, None | Some(Tool::Note));
+        for (id, corner) in self.comment_icons(page) {
+            let Some(Annotation::Highlight { rects, comment, .. }) = self.side.annotations.iter().find(|a| a.id() == id) else { continue };
+            let icon = t.rect(crate::store::note_ink(corner, self.config.view.note_icon_size));
+            let on_icon = self.hover.is_some_and(|p| icon.expand(ICON_REACH).contains(p));
+            let on_text = reading && self.hover.is_some_and(|p| rects.iter().any(|r| t.rect(*r).contains(p)));
+            if on_icon {
+                for r in rects {
+                    painter.rect_stroke(t.rect(*r), 0.0, accent, egui::StrokeKind::Outside);
+                }
+            }
+            if on_icon || on_text || self.shown_own_note == Some(id) || self.tool == Some(Tool::Note) {
+                self.draw_note_text(painter, view, icon, comment);
             }
         }
     }

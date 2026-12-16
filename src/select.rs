@@ -89,6 +89,35 @@ pub fn covered(texts: &Texts, layouts: &mut Layouts, a: Pos, b: Pos, shape: Shap
     out
 }
 
+/// A mark of a page, as `mark_under` takes it: its id, its page and its rectangles.
+pub type MarkRects<'a> = (u64, usize, &'a [[f32; 4]]);
+
+/// The id of the mark that lies under the glyphs of `runs`, the one with most of them under it (the first on a tie); none when no mark has
+/// any. A glyph is under a mark when its centre is inside one of the mark's rectangles and it is not blank: the boxes of neighbouring
+/// lines can touch, so a box that merely meets a rectangle is not under it.
+pub fn mark_under<'a>(texts: &Texts, runs: &[Run], marks: impl IntoIterator<Item = MarkRects<'a>>) -> Option<u64> {
+    let mut best: Option<(u64, usize)> = None;
+    for (id, page, rects) in marks {
+        let covered: usize = runs
+            .iter()
+            .filter(|run| run.page == page)
+            .filter_map(|run| Some((run, texts.get(page)?.as_ref()?)))
+            .map(|(run, text)| {
+                let under = |&&i: &&usize| {
+                    let Some(g) = text.glyphs.get(i).filter(|g| !g.text.trim().is_empty()) else { return false };
+                    let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
+                    rects.iter().any(|r| (r[0]..r[2]).contains(&x) && (r[1]..r[3]).contains(&y))
+                };
+                run.glyphs().iter().filter(under).count()
+            })
+            .sum();
+        if covered > best.map_or(0, |(_, n)| n) {
+            best = Some((id, covered));
+        }
+    }
+    best.map(|(id, _)| id)
+}
+
 /// The glyphs of one line of a copy.
 struct Group {
     glyphs: Vec<usize>,
@@ -443,5 +472,19 @@ mod tests {
         assert_eq!(layout.lines.len(), 1, "the fraction is a part of the line");
         assert!(has_stacked(&layout, &text));
         assert!(!has_stacked(&Layout::of(&prose), &prose));
+    }
+
+    #[test]
+    fn the_mark_under_a_selection_is_the_one_over_most_of_its_glyphs_and_a_mark_on_the_next_line_is_not_under_it() {
+        // Lines 0..8 and 8..16 touch; glyphs are 6 wide.
+        let pages = texts(vec![page(&[(0.0, 0.0, "abcdef"), (0.0, 8.0, "ghijkl")], 0.0)]);
+        let runs = covered(&pages, &mut Layouts::default(), (0, 0), (0, 5), Shape::Stream, |_| true);
+        let next_line = [[0.0, 8.0, 36.0, 16.0]];
+        assert_eq!(mark_under(&pages, &runs, [(1, 0, &next_line[..])]), None, "touching rectangles are not under it");
+        let (small, large) = ([[0.0, 0.0, 12.0, 8.0]], [[0.0, 0.0, 30.0, 8.0]]);
+        assert_eq!(mark_under(&pages, &runs, [(1, 0, &small[..]), (2, 0, &large[..]), (3, 0, &next_line[..])]), Some(2));
+        assert_eq!(mark_under(&pages, &runs, [(1, 1, &large[..])]), None, "a mark on another page");
+        let partly = [[24.0, 0.0, 80.0, 8.0]];
+        assert_eq!(mark_under(&pages, &runs, [(4, 0, &partly[..])]), Some(4), "a partial overlap counts");
     }
 }

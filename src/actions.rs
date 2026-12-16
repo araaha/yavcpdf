@@ -12,8 +12,8 @@ use egui::Pos2;
 use pdfcraft_render::LinkTarget;
 
 use crate::app::{
-    App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, Mode, PasswordState, PendingPortal, PlaceItem, PlaceState,
-    Selection, SignPad, SignPlace, TocState, Tool, markup_style,
+    App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, MarkedText, Mode, NewMarks, PasswordState, PendingPortal,
+    PlaceItem, PlaceState, Selection, SignPad, SignPlace, TocState, Tool, markup_style,
 };
 use crate::config::{Theme, expand_home};
 use crate::doc::{Spot, dest_spot};
@@ -29,7 +29,7 @@ use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
     Line, Reference, definitions_on, find_definitions, line_spans, lines_of, mentioned, mentions_of, references_in, snap_to_line, touches,
 };
-use crate::store::{self, Annotation, HighlightStyle, MarkKind, NOTE_SIDE, Portal, Sidecar};
+use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::view::{Anchor, Layout, normalize_rotation};
 
 /// What picking a place to sign comes to.
@@ -54,6 +54,11 @@ fn sign_choice(signed: bool, saved: Option<&store::Strokes>, existing: Option<u6
         (false, Some(_), None) => SignChoice::Sign(place),
         (false, Some(_), Some(old)) => SignChoice::Replace(old, place),
     }
+}
+
+/// Whether the point lies in the box `b` or within `reach` of it.
+fn within(b: [f32; 4], at: [f32; 2], reach: f32) -> bool {
+    (b[0] - reach..=b[2] + reach).contains(&at[0]) && (b[1] - reach..=b[3] + reach).contains(&at[1])
 }
 
 /// The box a signature in the field `rect` covers, pen included, relative to the place chosen for it: the field's bottom left
@@ -190,6 +195,7 @@ fn edits_document(action: Action) -> bool {
             | HighlightSelection
             | UnderlineSelection
             | StrikeSelection
+            | CommentSelection
             | ToolDraw
             | ToolErase
             | ToolNote
@@ -768,21 +774,91 @@ impl App {
         self.config.hotbar.colors[self.color.min(self.config.hotbar.colors.len() - 1)].rgb()
     }
 
+    /// What a mark of each page of `runs` is made of: the page, the rectangles of the text and the text.
+    fn run_marks(&self, runs: &[Run]) -> Vec<MarkedText> {
+        let mut marks = Vec::new();
+        for run in runs {
+            let Some((text, lines)) = self.doc.text[run.page].clone().zip(self.run_lines(run).map(|lines| lines.plain().0)) else { continue };
+            let rects = run.rects(&text);
+            if !rects.is_empty() {
+                marks.push((run.page, rects, lines));
+            }
+        }
+        marks
+    }
+
     /// Turns the selection into highlights, underlines or strike-throughs.
     pub fn highlight_selection(&mut self, style: HighlightStyle) {
         let color = self.current_color();
-        let mut added = Vec::new();
-        for run in self.selection_runs(|_| true) {
-            let Some((text, lines)) = self.doc.text[run.page].clone().zip(self.run_lines(&run).map(|lines| lines.plain().0)) else { continue };
-            let rects = run.rects(&text);
-            if !rects.is_empty() {
-                added.push((run.page, rects, lines));
-            }
-        }
+        let marks = self.run_marks(&self.selection_runs(|_| true));
         self.clear_selection();
-        let added =
-            added.into_iter().map(|(page, rects, text)| Annotation::Highlight { id: self.side.take_id(), page, rects, color, text, style }).collect();
+        let added = self.new_marks(marks, color, style, "");
         self.add_annotations(added);
+    }
+
+    /// Highlights, underlines or strike-throughs of `marks`, with `comment` on the first.
+    fn new_marks(&mut self, marks: Vec<MarkedText>, color: [u8; 3], style: HighlightStyle, comment: &str) -> Vec<Annotation> {
+        let mut comment = Some(comment.to_owned());
+        marks
+            .into_iter()
+            .map(|(page, rects, text)| Annotation::Highlight {
+                id: self.side.take_id(),
+                page,
+                rects,
+                color,
+                text,
+                comment: comment.take().unwrap_or_default(),
+                style,
+            })
+            .collect()
+    }
+
+    /// Opens the comment bar for the selection: on the mark under it if there is one, else on highlights to make when the comment is
+    /// entered. What it goes on is settled now, so that nothing done while typing can change it.
+    pub fn comment_selection(&mut self) {
+        if self.selection.is_none() {
+            return self.say("nothing selected");
+        }
+        let runs = self.selection_runs(|_| true);
+        let marks = self.side.annotations.iter().filter_map(|a| match a {
+            Annotation::Highlight { id, page, rects, .. } => Some((*id, *page, rects.as_slice())),
+            _ => None,
+        });
+        let under = crate::select::mark_under(&self.doc.text, &runs, marks);
+        let new = self.run_marks(&runs);
+        let existing = under.and_then(|id| self.side.annotations.iter().find(|a| a.id() == id)).cloned();
+        let (entry, text) = match existing {
+            Some(Annotation::Highlight { id, page, comment, .. }) => {
+                (Entry { kind: EntryKind::Comment, page, at: [0.0; 2], editing: Some(id), merge: false }, comment)
+            }
+            _ => {
+                let Some(page) = new.first().map(|m| m.0) else { return self.say("nothing selected") };
+                self.comment_on = Some(NewMarks { color: self.current_color(), marks: new });
+                (Entry { kind: EntryKind::Comment, page, at: [0.0; 2], editing: None, merge: false }, String::new())
+            }
+        };
+        self.clear_selection();
+        self.open_entry(entry, text);
+    }
+
+    /// Puts the comment typed in the bar on the mark it was opened for, or on new highlights; an empty one takes a comment away
+    /// and makes no highlight.
+    fn comment_done(&mut self, entry: Entry, text: String) {
+        let new = self.comment_on.take();
+        match (entry.editing, new) {
+            (Some(id), _) => self.replace_comment(id, text, entry.merge),
+            (None, Some(new)) if !text.is_empty() => {
+                let added = self.new_marks(new.marks, new.color, HighlightStyle::Highlight, &text);
+                self.add_annotations(added);
+            }
+            (None, _) => {}
+        }
+    }
+
+    fn replace_comment(&mut self, id: u64, new: String, merge: bool) {
+        let Some(before) = self.side.annotations.iter().find(|a| a.id() == id).cloned() else { return self.say("the mark is gone") };
+        let Some(after) = crate::edit::with_comment(&before, &new) else { return };
+        self.replace_annotation(before, after, merge);
     }
 
     /// Marks the selection made in normal mode, or says there is none.
@@ -972,6 +1048,7 @@ impl App {
             Action::HighlightSelection => self.mark_selection(HighlightStyle::Highlight),
             Action::UnderlineSelection => self.mark_selection(HighlightStyle::Underline),
             Action::StrikeSelection => self.mark_selection(HighlightStyle::StrikeOut),
+            Action::CommentSelection => self.comment_selection(),
             Action::ToolDraw => self.pick_tool(Tool::Draw),
             Action::ToolErase => self.pick_tool(Tool::Erase),
             Action::ToolNote => self.pick_tool(Tool::Note),
@@ -1096,14 +1173,40 @@ impl App {
         store::fitted_width(text, size, measured / PROBE * size)
     }
 
-    /// The box around `a` in page points, text as wide as it is drawn on screen: see `Annotation::bounds_with`.
+    /// The top left of the icon of a note put at `at` on `page`, as shown: see `store::note_corner`.
+    pub fn note_corner(&self, page: usize, at: [f32; 2]) -> [f32; 2] {
+        let size = self.doc.layout.page_sizes.get(page);
+        size.map_or(at, |size| store::note_corner(at, self.config.view.note_icon_size, *size))
+    }
+
+    /// The box around `a` in page points as it is shown: text as wide as it is drawn on screen (see `Annotation::bounds_with`), a note
+    /// with its icon's size.
     pub fn annotation_bounds(&self, a: &Annotation) -> [f32; 4] {
+        if let Annotation::Note { page, at, .. } = a {
+            let ([x, y], side) = (self.note_corner(*page, *at), self.config.view.note_icon_size);
+            return [x, y, x + side, y + side];
+        }
         a.bounds_with(|line, size| self.text_page_width(line, size))
     }
 
-    /// Whether the point touches `a` within `reach`, text as wide as it is drawn on screen.
+    /// Whether the point touches `a`, as it is shown, within `reach`.
     pub fn annotation_hit(&self, a: &Annotation, at: [f32; 2], reach: f32) -> bool {
+        if let Annotation::Note { .. } = a {
+            return within(self.annotation_bounds(a), at, reach);
+        }
         a.hit(at, reach, |line, size| self.text_page_width(line, size))
+    }
+
+    /// The icons of the comments on `page`: the id of the highlight and the top left of the icon's box, in page points.
+    pub fn comment_icons(&self, page: usize) -> Vec<(u64, [f32; 2])> {
+        let Some(size) = self.doc.layout.page_sizes.get(page) else { return Vec::new() };
+        store::comment_icons(&self.side.annotations, page, *size, self.config.view.note_icon_size)
+    }
+
+    /// The highlight whose comment icon touches the point (page points) within `reach`; the one drawn last of those that do.
+    pub fn comment_icon_at(&self, page: usize, at: [f32; 2], reach: f32) -> Option<u64> {
+        let touches = |corner: &[f32; 2]| within(store::note_ink(*corner, self.config.view.note_icon_size), at, reach);
+        self.comment_icons(page).iter().rfind(|(_, corner)| touches(corner)).map(|(id, _)| *id)
     }
 
     /// Where `text` put at `at` on `page` starts, and the lines it is in: see `store::text_layout`.
@@ -1149,12 +1252,12 @@ impl App {
 
     /// `place_extent` for an item of `size`.
     fn place_extent_at(&self, item: PlaceItem, size: f32) -> [f32; 4] {
-        let half = NOTE_SIDE / 2.0;
+        let half = self.config.view.note_icon_size / 2.0;
         if let Some(mark) = item.mark() {
             return store::mark_ink(mark, size);
         }
         match item {
-            PlaceItem::Note => store::note_ink([-half, -half]),
+            PlaceItem::Note => store::note_ink([-half, -half], 2.0 * half),
             // Its width is not known until it is typed, and it moves left, then wraps, at the page's edge: room for a wide glyph is kept.
             PlaceItem::Fill(FillItem::Text) => [0.0, -size * 0.6, self.text_page_width("W", size), size * 0.6],
             PlaceItem::Fill(FillItem::Date) => [0.0, -size * 0.6, self.text_page_width(&self.date_text(), size), size * 0.6],
@@ -1217,7 +1320,8 @@ impl App {
                 Some(id) => self.edit_note(id),
                 None => {
                     let at = kept(self);
-                    let corner = [at[0] - NOTE_SIDE / 2.0, at[1] - NOTE_SIDE / 2.0];
+                    let half = self.config.view.note_icon_size / 2.0;
+                    let corner = [at[0] - half, at[1] - half];
                     self.open_entry(Entry { kind: EntryKind::Note, page, at: corner, editing: None, merge: false }, String::new());
                 }
             },
@@ -1287,6 +1391,9 @@ impl App {
     /// Makes what was typed in the bar.
     pub fn entry_done(&mut self, entry: Entry, text: &str) {
         let text = text.trim().to_owned();
+        if entry.kind == EntryKind::Comment {
+            return self.comment_done(entry, text);
+        }
         if text.is_empty() {
             return;
         }
@@ -1299,6 +1406,7 @@ impl App {
             }
             (EntryKind::Text, Some(id)) => self.replace_text(id, text, merge),
             (EntryKind::Text, None) => self.add_text(page, at, text),
+            (EntryKind::Comment, _) => {}
         }
     }
 
@@ -1373,8 +1481,17 @@ impl App {
             return;
         }
         let (bytes, pages) = (self.doc.bytes.clone(), &self.doc.info.pages);
-        let result =
-            crate::export::export(bytes, self.doc.password(), pages, &self.side.annotations, &self.side.form, &self.side.hidden, &path, force);
+        let result = crate::export::export(
+            bytes,
+            self.doc.password(),
+            pages,
+            &self.side.annotations,
+            self.config.view.note_icon_size,
+            &self.side.form,
+            &self.side.hidden,
+            &path,
+            force,
+        );
         match result {
             Ok(report) => self.say(exported_message(self.side.annotations.len(), report, &path)),
             Err(e) => self.error(format!("export failed: {e}")),
@@ -1712,15 +1829,27 @@ impl App {
         let notes =
             self.doc.notes.iter().enumerate().filter(|(_, n)| areas.iter().any(|(page, area)| *page == n.page && hint::intersects(n.rect, *area)));
         out.extend(notes.map(|(index, n)| Target { label: String::new(), page: n.page, rect: n.rect, kind: TargetKind::PdfNote(index) }));
-        out.extend(self.annotation_targets(areas).into_iter().filter_map(|t| self.own_note_target(t)));
+        out.extend(self.annotation_targets(areas).into_iter().filter_map(|t| self.own_note_target(t, areas)));
         out
     }
 
-    /// The target again as a pinnable note, if the annotation it names is a sticky note.
-    fn own_note_target(&self, target: Target) -> Option<Target> {
+    /// The target again as a pinnable note, if the annotation it names is a sticky note or a markup with a comment.
+    fn own_note_target(&self, target: Target, areas: &[(usize, [f32; 4])]) -> Option<Target> {
         let TargetKind::Annotation(id) = target.kind else { return None };
-        let is_note = self.side.annotations.iter().any(|a| a.id() == id && matches!(a, Annotation::Note { .. }));
-        is_note.then_some(Target { kind: TargetKind::Note(id), ..target })
+        let own = self.side.annotations.iter().find(|a| a.id() == id)?;
+        match own {
+            Annotation::Note { .. } => Some(Target { kind: TargetKind::Note(id), ..target }),
+            // A comment is labelled at its icon, when that is in view.
+            Annotation::Highlight { .. } => {
+                let (_, corner) = self.comment_icons(target.page).into_iter().find(|(icon, _)| *icon == id)?;
+                let shown = |rect: [f32; 4]| areas.iter().any(|(page, area)| *page == target.page && hint::intersects(rect, *area));
+                let icon = store::note_ink(corner, self.config.view.note_icon_size);
+                // The icon if it is in view, else the markup, else nothing to label.
+                let rect = if shown(icon) { icon } else { Some(target.rect).filter(|r| shown(*r))? };
+                Some(Target { kind: TargetKind::Note(id), rect, ..target })
+            }
+            _ => None,
+        }
     }
 
     fn annotation_targets(&self, areas: &[(usize, [f32; 4])]) -> Vec<Target> {
@@ -2647,6 +2776,7 @@ mod tests {
             HighlightSelection,
             UnderlineSelection,
             StrikeSelection,
+            CommentSelection,
             ToolDraw,
             ToolErase,
             ToolNote,

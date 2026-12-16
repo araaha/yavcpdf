@@ -6,7 +6,7 @@ use crate::hint::{keep_inside, page_direction};
 use crate::keymap::{Action, Stroke, notation_of};
 use crate::layout::Layout;
 use crate::select::{Lines, Run, Shape, covered};
-use crate::store::Annotation;
+use crate::store::{Annotation, note_corner};
 use crate::text::PageText;
 use crate::visual::{self, Motion};
 
@@ -128,10 +128,16 @@ pub fn fits_page(annotation: &Annotation, page: [f32; 2], measure: &impl Fn(&str
     r - l <= page[0] && b - t <= page[1]
 }
 
-/// The annotation moved by `delta` page points and kept on the page; none for a highlight, which sits on its text.
-pub fn moved(annotation: &Annotation, delta: [f32; 2], page: [f32; 2], measure: &impl Fn(&str, f32) -> f32) -> Option<Annotation> {
+/// The annotation moved by `delta` page points and kept on the page; none for a highlight, which sits on its text. A note, its icon
+/// `note_side` points on a side, moves from where it is shown, which near an edge is not where it was put.
+pub fn moved(annotation: &Annotation, delta: [f32; 2], page: [f32; 2], note_side: f32, measure: &impl Fn(&str, f32) -> f32) -> Option<Annotation> {
     if matches!(annotation, Annotation::Highlight { .. }) {
         return None;
+    }
+    if let Annotation::Note { at, .. } = annotation {
+        let from = note_corner(*at, note_side, page);
+        let to = keep_inside([from[0] + delta[0], from[1] + delta[1]], [0.0, 0.0, note_side, note_side], page);
+        return Some(translated(annotation, [to[0] - at[0], to[1] - at[1]]));
     }
     Some(kept_on_page(translated(annotation, delta), page, measure))
 }
@@ -223,7 +229,7 @@ pub fn highlight_span(layout: &Layout, text: &PageText, fractions: &[Fraction], 
 /// The highlight over the glyphs of `run`, with the rectangles and the text of what is there now, with fractions inline, as `y` copies
 /// it; none for what is no highlight or when no text is under it.
 pub fn rehighlighted(annotation: &Annotation, text: &PageText, run: &Run, fractions: &[Fraction]) -> Option<Annotation> {
-    let Annotation::Highlight { id, page, color, style, .. } = annotation else { return None };
+    let Annotation::Highlight { id, page, color, comment, style, .. } = annotation else { return None };
     let rects = run.rects(text);
     (!rects.is_empty()).then(|| Annotation::Highlight {
         id: *id,
@@ -231,6 +237,7 @@ pub fn rehighlighted(annotation: &Annotation, text: &PageText, run: &Run, fracti
         rects,
         color: *color,
         text: Lines::new(&run.layout, text, run.glyphs(), fractions).plain().0,
+        comment: comment.clone(),
         style: *style,
     })
 }
@@ -321,10 +328,11 @@ pub fn dragged(
     start: [f32; 2],
     now: [f32; 2],
     page: [f32; 2],
+    note_side: f32,
     measure: &impl Fn(&str, f32) -> f32,
 ) -> Option<Annotation> {
     match kind {
-        DragKind::Move => moved(base, [now[0] - start[0], now[1] - start[1]], page, measure),
+        DragKind::Move => moved(base, [now[0] - start[0], now[1] - start[1]], page, note_side, measure),
         DragKind::Corner(corner) => resized_to(base, corner, now, page, measure),
     }
 }
@@ -344,6 +352,16 @@ pub fn with_text(annotation: &Annotation, new: &str) -> Option<Annotation> {
     let mut out = annotation.clone();
     match &mut out {
         Annotation::Note { text, .. } | Annotation::Text { text, .. } => *text = new.to_owned(),
+        _ => return None,
+    }
+    Some(out)
+}
+
+/// The highlight, underline or strike-through with another comment, an empty one taking it away; none for what carries no comment.
+pub fn with_comment(annotation: &Annotation, new: &str) -> Option<Annotation> {
+    let mut out = annotation.clone();
+    match &mut out {
+        Annotation::Highlight { comment, .. } => *comment = new.to_owned(),
         _ => return None,
     }
     Some(out)
@@ -644,7 +662,9 @@ impl App {
         let page = drag.base.page();
         let Some(size) = self.layout_page(page) else { return };
         let now = self.view.transform(&self.doc.layout, page).to_page(p);
-        if let Some(changed) = dragged(&drag.base, drag.kind, drag.start, now, size, &|l, s| self.text_page_width(l, s)) {
+        if let Some(changed) =
+            dragged(&drag.base, drag.kind, drag.start, now, size, self.config.view.note_icon_size, &|l, s| self.text_page_width(l, s))
+        {
             self.put_edited(changed);
             self.choose_shown();
         }
@@ -664,7 +684,7 @@ impl App {
         let changed = self.change_edited("position to move", |app, a| {
             let page = app.layout_page(a.page())?;
             let dir = page_direction(rotation, page, dir);
-            moved(a, [dir[0] * step, dir[1] * step], page, &|l, s| app.text_page_width(l, s))
+            moved(a, [dir[0] * step, dir[1] * step], page, app.config.view.note_icon_size, &|l, s| app.text_page_width(l, s))
         });
         if changed {
             self.show_edited(self.config.view.follow_centred);
@@ -672,12 +692,13 @@ impl App {
         self.choose_shown();
     }
 
-    /// Opens the bar with the text of a note or of typed text. The session ends first, with what it changed.
+    /// Opens the bar with the text of a note or of typed text, or the comment of a highlight. The session ends first, with what it changed.
     fn edit_text(&mut self) {
         let Some(current) = self.editing().cloned() else { return };
         let (kind, page, at, text) = match &current {
             Annotation::Note { page, at, text, .. } => (EntryKind::Note, *page, *at, text.clone()),
             Annotation::Text { page, at, text, .. } => (EntryKind::Text, *page, *at, text.clone()),
+            Annotation::Highlight { page, comment, .. } => (EntryKind::Comment, *page, [0.0; 2], comment.clone()),
             other => {
                 self.say(format!("a {} has no text", label(other)));
                 return;
@@ -692,7 +713,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::actions::apply_annotation_edit;
-    use crate::store::MarkKind;
+    use crate::store::{MarkKind, NOTE_SIDE};
 
     const PAGE: [f32; 2] = [200.0, 300.0];
 
@@ -716,10 +737,20 @@ mod tests {
     }
 
     #[test]
+    fn a_big_note_put_near_the_edge_moves_at_once_from_where_it_shows() {
+        let side = NOTE_SIDE * 3.0;
+        let at = [PAGE[0] - NOTE_SIDE, 50.0];
+        let note = Annotation::Note { id: 1, page: 0, at, color: [0; 3], text: String::new() };
+        let shown = note_corner(at, side, PAGE);
+        let Some(Annotation::Note { at: now, .. }) = moved(&note, [-5.0, 0.0], PAGE, side, &helvetica) else { panic!("a note moves") };
+        assert!(now[0] < shown[0] && now[0] >= shown[0] - 5.01, "{shown:?} {now:?}");
+    }
+
+    #[test]
     fn a_moved_item_stays_on_the_page() {
         for item in items() {
             for delta in [[-500.0, -500.0], [500.0, 500.0], [-500.0, 500.0], [500.0, -500.0]] {
-                let moved = moved(&item, delta, PAGE, &helvetica).expect("movable");
+                let moved = moved(&item, delta, PAGE, NOTE_SIDE, &helvetica).expect("movable");
                 assert!(inside(&moved), "{} left the page", label(&item));
                 assert_ne!(moved, item, "{} did not move", label(&item));
             }
@@ -729,7 +760,7 @@ mod tests {
     #[test]
     fn text_moved_to_the_right_edge_ends_where_the_clamp_takes_it_to_end() {
         let text = Annotation::Text { id: 1, page: 0, at: [10.0, 10.0], size: 12.0, text: "awesome".to_owned(), lines: vec![] };
-        let Some(Annotation::Text { at, .. }) = moved(&text, [5000.0, 0.0], PAGE, &helvetica) else { panic!("text moves") };
+        let Some(Annotation::Text { at, .. }) = moved(&text, [5000.0, 0.0], PAGE, NOTE_SIDE, &helvetica) else { panic!("text moves") };
         let fitted = crate::store::fitted_width("awesome", 12.0, 0.0);
         assert!(at[0] + fitted >= PAGE[0] - 0.01, "stopped short of the edge, so the drawing does not pin it there");
     }
@@ -739,7 +770,7 @@ mod tests {
         // Stands for CJK or a wide interface font, which Helvetica's metrics undercount.
         let wide = |line: &str, size: f32| helvetica(line, size) * 1.8;
         let text = Annotation::Text { id: 1, page: 0, at: [10.0, 10.0], size: 12.0, text: "awesome".to_owned(), lines: vec![] };
-        let Some(moved) = moved(&text, [5000.0, 0.0], PAGE, &wide) else { panic!("text moves") };
+        let Some(moved) = moved(&text, [5000.0, 0.0], PAGE, NOTE_SIDE, &wide) else { panic!("text moves") };
         let Annotation::Text { at, .. } = &moved else { panic!("still text") };
         let measured = wide("awesome", 12.0);
         assert!(at[0] + measured <= PAGE[0] + 0.01, "ends past the page");
@@ -756,9 +787,10 @@ mod tests {
             rects: vec![[1.0, 1.0, 20.0, 9.0]],
             color: [0; 3],
             text: String::new(),
+            comment: String::new(),
             style: Default::default(),
         };
-        assert_eq!(moved(&highlight, [5.0, 5.0], PAGE, &helvetica), None);
+        assert_eq!(moved(&highlight, [5.0, 5.0], PAGE, NOTE_SIDE, &helvetica), None);
     }
 
     /// One step as the session takes it: what is shown and what the next step starts from; a refused step changes nothing.
@@ -919,7 +951,7 @@ mod tests {
         let original = items().remove(2);
         let mut current = original.clone();
         for dir in [[4.0, 0.0], [0.0, 4.0], [-400.0, 0.0]] {
-            current = moved(&current, dir, PAGE, &helvetica).unwrap_or(current);
+            current = moved(&current, dir, PAGE, NOTE_SIDE, &helvetica).unwrap_or(current);
         }
         current = resized(&current, true, PAGE, &helvetica).unwrap_or(current);
         assert_ne!(current, original);
@@ -955,7 +987,7 @@ mod tests {
     #[test]
     fn undoing_a_session_that_ends_in_deleting_restores_the_original() {
         let original = items().remove(2);
-        let moved_then = moved(&original, [30.0, 0.0], PAGE, &helvetica).unwrap();
+        let moved_then = moved(&original, [30.0, 0.0], PAGE, NOTE_SIDE, &helvetica).unwrap();
         // What delete_edited records: the original, though the stored item had moved.
         let mut list: Vec<Annotation> = vec![];
         assert_ne!(moved_then, original);
@@ -1003,10 +1035,31 @@ mod tests {
     }
 
     #[test]
+    fn moving_the_ends_of_a_highlight_keeps_its_comment() {
+        let page = line_page("ab cd ef");
+        let Annotation::Highlight { id, page: at, rects, color, text, style, .. } = highlight_of("ab") else { panic!("a highlight") };
+        let commented = Annotation::Highlight { id, page: at, rects, color, text, comment: "why".to_owned(), style };
+        let Some(Annotation::Highlight { comment, .. }) = rehighlighted(&commented, &page, &between(&page, 0, 4), &[]) else { panic!("a highlight") };
+        assert_eq!(comment, "why");
+    }
+
+    #[test]
+    fn commenting_on_a_mark_and_clearing_the_comment_leaves_the_mark_as_it_was() {
+        let mark = highlight_of("ab");
+        let commented = with_comment(&mark, "why").unwrap();
+        assert_eq!((commented.id(), commented.page(), commented.bounds()), (mark.id(), mark.page(), mark.bounds()));
+        assert_ne!(commented, mark);
+        let cleared = with_comment(&commented, "").unwrap();
+        assert_eq!(cleared, mark, "the colour, style, rectangles and text are as they were");
+        assert!(with_comment(&items()[0], "x").is_none(), "a note has no comment");
+    }
+
+    #[test]
     fn re_extending_an_underline_keeps_it_an_underline() {
         let page = line_page("ab cd ef");
         let Annotation::Highlight { id, page: at, rects, color, text, .. } = highlight_of("ab") else { panic!("a highlight") };
-        let under = Annotation::Highlight { id, page: at, rects, color, text, style: crate::store::HighlightStyle::Underline };
+        let under =
+            Annotation::Highlight { id, page: at, rects, color, text, comment: String::new(), style: crate::store::HighlightStyle::Underline };
         let Some(Annotation::Highlight { style, .. }) = rehighlighted(&under, &page, &between(&page, 0, 4), &[]) else { panic!("a highlight") };
         assert_eq!(style, crate::store::HighlightStyle::Underline);
     }
@@ -1096,18 +1149,34 @@ mod tests {
     }
 
     fn highlight_of(text: &str) -> Annotation {
-        Annotation::Highlight { id: 1, page: 0, rects: vec![[0.0, 0.0, 20.0, 10.0]], color: [0; 3], text: text.to_owned(), style: Default::default() }
+        Annotation::Highlight {
+            id: 1,
+            page: 0,
+            rects: vec![[0.0, 0.0, 20.0, 10.0]],
+            color: [0; 3],
+            text: text.to_owned(),
+            comment: String::new(),
+            style: Default::default(),
+        }
     }
 
     fn highlight_over(rects: &[[f32; 4]], text: &str) -> Annotation {
-        Annotation::Highlight { id: 1, page: 0, rects: rects.to_vec(), color: [0; 3], text: text.to_owned(), style: Default::default() }
+        Annotation::Highlight {
+            id: 1,
+            page: 0,
+            rects: rects.to_vec(),
+            color: [0; 3],
+            text: text.to_owned(),
+            comment: String::new(),
+            style: Default::default(),
+        }
     }
 
     #[test]
     fn a_dragged_item_stays_on_the_page() {
         for item in items() {
             for now in [[-500.0, -500.0], [900.0, 900.0], [-500.0, 900.0], [900.0, -500.0]] {
-                let moved = dragged(&item, DragKind::Move, [20.0, 20.0], now, PAGE, &helvetica).expect("movable");
+                let moved = dragged(&item, DragKind::Move, [20.0, 20.0], now, PAGE, NOTE_SIDE, &helvetica).expect("movable");
                 assert!(inside(&moved), "{} left the page", label(&item));
                 assert_ne!(moved, item, "{} did not move", label(&item));
             }
@@ -1121,14 +1190,15 @@ mod tests {
             let corners = [[l, t], [r, t], [r, b], [l, b]];
             for (i, c) in corners.into_iter().enumerate() {
                 let o = corners[(i + 2) % 4];
-                let grown = dragged(&item, DragKind::Corner(i), c, [o[0] + (c[0] - o[0]) * 2.0, o[1] + (c[1] - o[1]) * 2.0], PAGE, &helvetica);
+                let grown =
+                    dragged(&item, DragKind::Corner(i), c, [o[0] + (c[0] - o[0]) * 2.0, o[1] + (c[1] - o[1]) * 2.0], PAGE, NOTE_SIDE, &helvetica);
                 let grown = grown.expect("sized");
                 assert!(inside(&grown) || matches!(grown, Annotation::Text { .. }), "{} left the page", label(&item));
                 let [gl, gt, gr, gb] = grown.bounds();
                 assert!((gr - gl) * (gb - gt) > (r - l) * (b - t), "{} did not grow", label(&item));
             }
         }
-        assert_eq!(dragged(&items()[0], DragKind::Corner(0), [0.0; 2], [5.0, 5.0], PAGE, &helvetica), None, "a note has no size");
+        assert_eq!(dragged(&items()[0], DragKind::Corner(0), [0.0; 2], [5.0, 5.0], PAGE, NOTE_SIDE, &helvetica), None, "a note has no size");
     }
 
     #[test]
