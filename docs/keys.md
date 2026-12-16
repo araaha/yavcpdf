@@ -99,7 +99,7 @@ work only while the box is marked, and are set under `[keys.region]`.
 | Keys | Action |
 | --- | --- |
 | <kbd>r</kbd> | Show the grid, pick a label for one corner and another for the opposite one ([Marking a region](features.md#marking-a-region)) |
-| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Move the active corner left or right / down or up, by `hints.place_step` page points |
+| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Move the active corner left or right / down or up, by `hints.region_step` page points |
 | <kbd>o</kbd> | Make the other corner the active one |
 | <kbd>y</kbd> | Copy the text inside the box, as lines, and leave |
 | <kbd>Y</kbd> | Copy an [image](features.md#copying-an-image) of the box, and leave |

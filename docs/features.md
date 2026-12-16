@@ -151,8 +151,8 @@ one page: it cannot cross pages, also in two-page view. Rotating the pages,
 changing the page layout and reloading the document cancel it.
 
 - <kbd>h</kbd>, <kbd>j</kbd>, <kbd>k</kbd>, <kbd>l</kbd> and the arrows move the
-  active corner by `hints.place_step` page points (4 by default), as they do the
-  preview of a placed item, and never off the page. The directions are those on
+  active corner by `hints.region_step` page points (4 by default), and never off
+  the page. The directions are those on
   screen, whatever the rotation.
 - <kbd>o</kbd> makes the other corner the active one.
 - <kbd>y</kbd> copies the text and leaves. The status bar says how many lines were

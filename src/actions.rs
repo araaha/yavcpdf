@@ -1957,7 +1957,7 @@ impl App {
     /// Moves the active corner of the region one step on screen in `dir`.
     pub fn nudge_region(&mut self, dir: [f32; 2]) {
         let Mode::Region(region) = &mut self.mode else { return };
-        region.nudge(self.doc.layout.rotation, dir, self.config.hints.place_step);
+        region.nudge(self.doc.layout.rotation, dir, self.config.hints.region_step);
         self.reveal_region_corner();
     }
 

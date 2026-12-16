@@ -510,7 +510,16 @@ mod tests {
     }
 
     fn hint_config(scale: bool) -> HintConfig {
-        HintConfig { alphabet: "ab".to_owned(), font_size: 10.0, scale, min_font_size: 6.0, scale_factor: 1.0, grid_size: 50.0, place_step: 4.0 }
+        HintConfig {
+            alphabet: "ab".to_owned(),
+            font_size: 10.0,
+            scale,
+            min_font_size: 6.0,
+            scale_factor: 1.0,
+            grid_size: 50.0,
+            place_step: 4.0,
+            region_step: 4.0,
+        }
     }
 
     const METRICS: Metrics = Metrics { char_width: 0.5, row_height: 1.0 };

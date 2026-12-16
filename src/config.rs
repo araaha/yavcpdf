@@ -284,6 +284,8 @@ pub struct HintConfig {
     pub grid_size: f32,
     /// How far a press of a key under `[keys.place]` moves the preview, in page points.
     pub place_step: f32,
+    /// How far a press of a key under `[keys.region]` moves the active corner, in page points.
+    pub region_step: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -524,6 +526,7 @@ impl Config {
             ("min_font_size", hints.min_font_size),
             ("scale_factor", hints.scale_factor),
             ("place_step", hints.place_step),
+            ("region_step", hints.region_step),
         ] {
             if !size.is_finite() || size <= 0.0 {
                 return Err(format!("hints.{name} = {size} is out of range: it must be above 0"));
