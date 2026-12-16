@@ -557,10 +557,13 @@ impl App {
             let color = self.config.hotbar.colors[self.color.min(self.config.hotbar.colors.len() - 1)].rgb();
             self.draw_stroke(painter, view, *page, points, color, self.stroke_width);
         }
-        for (page, part) in self.selection_parts() {
-            if let Some(text) = self.doc.text[page].as_ref().filter(|_| shown.contains(&page)) {
-                let rows = self.pages.borrow_mut().get(page, text);
-                self.fill_rects(painter, view, page, &part.rects(text, &rows), theme.selection);
+        if self.selection.is_some() {
+            // The pages shown and the two ends of the selection, so that none is laid out again by the next.
+            self.layouts.borrow_mut().keep_at_least(shown.end().saturating_sub(*shown.start()) + 3);
+        }
+        for run in self.selection_runs(|page| shown.contains(&page)) {
+            if let Some(text) = self.doc.text[run.page].as_ref() {
+                self.fill_rects(painter, view, run.page, &run.rects(text), theme.selection);
             }
         }
         if let Mode::Visual(state) = &self.mode
@@ -570,7 +573,11 @@ impl App {
         {
             let kind = self.config.view.caret;
             let t = view.transform(&self.doc.layout, page);
-            let points = caret_points(g.quad(), kind, state.caret >= state.anchor);
+            let (anchor, caret) = {
+                let mut layouts = self.layouts.borrow_mut();
+                (crate::select::key(&self.doc.text, &mut layouts, state.anchor), crate::select::key(&self.doc.text, &mut layouts, state.caret))
+            };
+            let points = caret_points(g.quad(), kind, caret >= anchor);
             painter.add(caret_shape(points, kind, theme.caret_color(kind).egui(), |p| t.point(p)));
         }
     }

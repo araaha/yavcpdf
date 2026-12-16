@@ -22,7 +22,7 @@ use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::keymap::{Action, Bound};
 use crate::protect::{Job, Security};
 use crate::search::{Match, Search};
-use crate::select::Part;
+use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
     Line, Reference, definitions_on, find_definitions, line_spans, lines_of, mentioned, mentions_of, references_in, snap_to_line, touches,
 };
@@ -673,22 +673,24 @@ impl App {
 
     // Selections, highlights and drawings.
 
-    /// The glyphs the selection covers on each page it touches.
-    pub fn selection_parts(&self) -> Vec<(usize, Part)> {
+    /// The glyphs the selection covers on each page it touches that `wanted` takes.
+    pub fn selection_runs(&self, wanted: impl Fn(usize) -> bool) -> Vec<Run> {
         let Some(selection) = self.selection else { return Vec::new() };
-        self.parts_cache.borrow_mut().get(&self.doc.text, &mut self.pages.borrow_mut(), &selection)
+        covered(&self.doc.text, &mut self.layouts.borrow_mut(), selection.start, selection.end, selection.shape, wanted)
     }
 
-    /// The stacked fractions on the page of each of `parts`.
-    fn fractions_of(&self, parts: &[(usize, Part)]) -> Vec<Rc<Vec<crate::fraction::Fraction>>> {
-        parts.iter().map(|(page, _)| self.page_fractions(*page)).collect()
+    /// The text of the glyphs of `run` as copying and notes take it, a stacked fraction in it inline.
+    fn run_lines(&self, run: &Run) -> Option<Lines<'_>> {
+        let text = self.doc.text.get(run.page)?.as_deref()?;
+        Some(Lines::new(&run.layout, text, run.glyphs(), &self.page_fractions(run.page)))
     }
 
     /// The stacked fractions on `page`. They are found once, and only when it has lines stacked over one another.
     pub fn page_fractions(&self, page: usize) -> Rc<Vec<crate::fraction::Fraction>> {
         let Some(text) = self.doc.text.get(page).and_then(Option::as_ref) else { return Rc::default() };
         self.fractions.borrow_mut().get(page, text, || {
-            let (Some(info), true) = (self.doc.info.pages.get(page), crate::select::has_stacked(text)) else { return Vec::new() };
+            let layout = self.layouts.borrow_mut().get(page, text);
+            let (Some(info), true) = (self.doc.info.pages.get(page), has_stacked(&layout, text)) else { return Vec::new() };
             let Some(doc) = self.doc.drawing() else { return Vec::new() };
             crate::fraction::fractions(text, &crate::fraction::bars_of_page(doc, info, page))
         })
@@ -696,52 +698,24 @@ impl App {
 
     /// The number of characters `y` copies for the selection, kept while the selection is the same.
     pub fn copied_chars(&self) -> usize {
+        let Some(selection) = self.selection else { return 0 };
         let reflow = self.config.view.copy_reflow;
-        self.selection_parts();
-        if let Some(n) = self.parts_cache.borrow().copied(reflow) {
+        let arrived = self.doc.text.iter().filter(|t| t.is_some()).count();
+        if let Some((kept, kept_reflow, kept_arrived, n)) = self.copied.get()
+            && (kept, kept_reflow, kept_arrived) == (selection, reflow, arrived)
+        {
             return n;
         }
         let n = self.copied_selection().chars().count();
-        self.parts_cache.borrow_mut().set_copied(reflow, n);
+        self.copied.set(Some((selection, reflow, arrived, n)));
         n
     }
 
-    /// The text of one part of the selection as copying and notes take it, a stacked fraction in it inline.
-    fn part_text(&self, page: usize, part: &Part, fractions: &[crate::fraction::Fraction]) -> String {
-        let Some(text) = self.doc.text[page].as_ref() else { return String::new() };
-        let rows = self.pages.borrow_mut().get(page, text);
-        crate::fraction::part_text(text, &rows, part, fractions)
-    }
-
-    /// The selection as running text, with its lines joined and its hyphenation undone. Rows laid out as a table are copied as
-    /// laid out: joining their lines would run the cells together; other rows are reflowed like a range. A stacked fraction comes
-    /// out inline, and its parts are not joined to the text around it.
-    fn reflowed_selection(&self) -> String {
-        let parts = self.selection_parts();
-        let fractions = self.fractions_of(&parts);
-        let as_laid_out = |(page, part): &(usize, Part)| self.doc.text[*page].as_ref().is_some_and(|text| part.is_table(text));
-        if parts.iter().any(as_laid_out) {
-            return parts.iter().zip(&fractions).map(|((page, part), f)| self.part_text(*page, part, f)).collect::<Vec<_>>().join("\n");
-        }
-        let mut rows = Vec::new();
-        for ((page, part), fractions) in parts.iter().zip(&fractions) {
-            let Some(text) = self.doc.text[*page].as_ref() else { continue };
-            // Only the glyphs of the part are read: a part of rows has the others blanked.
-            let masked = part.masked(text);
-            let copy = crate::fraction::inlined(&masked, &part.glyphs(), fractions);
-            crate::reflow::rows_of(copy.as_ref().unwrap_or(&masked), part.span(), &mut rows);
-        }
-        crate::reflow::reflow(&rows)
-    }
-
-    /// The selected text as `yank` copies it: reflowed or as laid out, by `copy_reflow`.
+    /// The selected text as `yank` copies it: as laid out, or reflowed by `copy_reflow`.
     fn copied_selection(&self) -> String {
-        if self.config.view.copy_reflow {
-            return self.reflowed_selection();
-        }
-        let parts = self.selection_parts();
-        let fractions = self.fractions_of(&parts);
-        parts.iter().zip(&fractions).map(|((page, part), f)| self.part_text(*page, part, f)).collect::<Vec<_>>().join("\n")
+        let runs = self.selection_runs(|_| true);
+        let pages: Vec<Lines> = runs.iter().filter_map(|run| self.run_lines(run)).collect();
+        crate::select::copy(&pages, self.config.view.copy_reflow)
     }
 
     fn yank(&mut self, ctx: &egui::Context) {
@@ -791,23 +765,16 @@ impl App {
     pub fn highlight_selection(&mut self, style: HighlightStyle) {
         let color = self.current_color();
         let mut added = Vec::new();
-        let parts = self.selection_parts();
-        let fractions = self.fractions_of(&parts);
-        for ((page, part), fractions) in parts.into_iter().zip(&fractions) {
-            let Some(text) = self.doc.text[page].clone() else { continue };
-            let rects = part.rects(&text, &self.pages.borrow_mut().get(page, &text));
+        for run in self.selection_runs(|_| true) {
+            let Some((text, lines)) = self.doc.text[run.page].clone().zip(self.run_lines(&run).map(|lines| lines.plain().0)) else { continue };
+            let rects = run.rects(&text);
             if !rects.is_empty() {
-                added.push(Annotation::Highlight {
-                    id: self.side.take_id(),
-                    page,
-                    rects,
-                    color,
-                    text: self.part_text(page, &part, fractions),
-                    style,
-                });
+                added.push((run.page, rects, lines));
             }
         }
         self.clear_selection();
+        let added =
+            added.into_iter().map(|(page, rects, text)| Annotation::Highlight { id: self.side.take_id(), page, rects, color, text, style }).collect();
         self.add_annotations(added);
     }
 
@@ -1937,18 +1904,8 @@ impl App {
     pub fn finish_selection(&mut self, end: (usize, usize, usize)) {
         let Mode::Hint(state) = &self.mode else { return };
         let Some(start) = state.start else { return };
-        let (first, last) = if (end.0, end.1) < (start.0, start.1) { (end, start) } else { (start, end) };
-        let mut selection = Selection::new((first.0, first.1), (last.0, last.2));
-        // Rows run from the left end of the upper word to the right end of the lower, whichever reading order puts first.
-        if start.0 == end.0
-            && let Some(text) = self.doc.text.get(start.0).and_then(Option::as_ref)
-        {
-            let rows = self.pages.borrow_mut().get(start.0, text);
-            let (a, b) = crate::select::word_ends_with(&rows, rows.flip_of(start.1), (start.1, start.2), (end.1, end.2));
-            selection.outer = Some(((start.0, a), (start.0, b)));
-        }
-        selection.origin = (start.0, start.1);
-        self.selection = Some(selection);
+        let (a, b) = crate::visual::word_ends(&self.doc.text, self.layouts.get_mut(), start, end);
+        self.selection = Some(Selection::new(a, b, Shape::Stream));
         self.mode = Mode::Normal;
         if let Some(style) = self.tool.and_then(markup_style) {
             self.highlight_selection(style);
@@ -1963,9 +1920,8 @@ impl App {
             self.selection = None;
             return;
         };
-        state.caret = crate::visual::caret_for_word(state.anchor, page, first, last);
+        state.caret = crate::visual::caret_for_word(&self.doc.text, self.layouts.get_mut(), state.anchor, page, first, last);
         state.goal_x = None;
-        state.trail.clear();
         self.mode = Mode::Visual(state);
         self.sync_visual();
     }
@@ -1990,7 +1946,9 @@ impl App {
             return;
         }
         if let (Purpose::Visual | Purpose::VisualLine, TargetKind::Word(first, last)) = (purpose, target.kind) {
-            self.enter_visual((target.page, first), (target.page, last), purpose == Purpose::VisualLine);
+            let word = (target.page, first, last);
+            let (anchor, caret) = crate::visual::word_ends(&self.doc.text, self.layouts.get_mut(), word, word);
+            self.enter_visual(anchor, caret, if purpose == Purpose::VisualLine { Shape::Lines } else { Shape::Stream });
             return;
         }
         if let (Purpose::VisualCaret, TargetKind::Word(first, last)) = (purpose, target.kind) {

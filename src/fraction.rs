@@ -2,7 +2,6 @@
 //! as one inline `numerator/denominator`.
 
 use std::collections::HashSet;
-use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
@@ -10,8 +9,6 @@ use crate::text::PageText;
 use pdfcraft_cos::Document;
 use pdfcraft_measure::snap;
 use pdfcraft_render::PageInfo;
-
-use crate::select::{Page, Part};
 
 /// A rule is at most this many points off level, and at least this many long, to be a fraction bar.
 const LEVEL: f64 = 0.2;
@@ -224,15 +221,23 @@ fn fits(text: &PageText, bar: &Bar, above: &[usize], below: &[usize]) -> bool {
         && !clipped(text, below, down, down_down, height, bar)
 }
 
+/// The text of a selection with its fractions inline: `text` has the fraction's glyphs blank but for the one that holds it, and
+/// `hosts` has each such glyph with the glyph of the text beside the fraction, if there is one, whose line it is read on.
+pub struct Inlined {
+    pub text: PageText,
+    pub hosts: Vec<(usize, Option<usize>)>,
+}
+
 /// The text of `glyphs` with each of `fractions` that has glyphs of both its parts among them as `numerator/denominator`, its other
 /// glyphs blank. The text sits where reading order has the fraction: after the text on its row that comes before it. `None` when
 /// none has.
-pub fn inlined(text: &PageText, glyphs: &[usize], fractions: &[Fraction]) -> Option<PageText> {
+pub fn inlined(text: &PageText, glyphs: &[usize], fractions: &[Fraction]) -> Option<Inlined> {
     let selected: HashSet<usize> = glyphs.iter().copied().collect();
     let touched = |parts: &[usize]| parts.iter().any(|g| selected.contains(g));
     let mut inside = fractions.iter().filter(|f| touched(&f.numerator) && touched(&f.denominator)).peekable();
     inside.peek()?;
     let mut copy = text.clone();
+    let mut hosts = Vec::new();
     for fraction in inside {
         let all: Vec<usize> = fraction.glyphs().collect();
         let (across, tallest, down) = extent(text, &all);
@@ -244,19 +249,18 @@ pub fn inlined(text: &PageText, glyphs: &[usize], fractions: &[Fraction]) -> Opt
         let beside = beside(text, &own, across, down, tallest * NEIGHBOUR);
         let [top, bottom] = beside.map_or([down[0], down[1]], |i| [text.glyphs[i].rect[1], text.glyphs[i].rect[3]]);
         copy.glyphs[first].rect = [across[0], top, across[1], bottom];
-        if let Some(i) = beside {
-            if let Some(&line) = text.line_of.get(i) {
-                copy.line_of[first] = line;
-            }
-            if text.glyphs[i].rect[2] <= across[0] && across[0] - text.glyphs[i].rect[2] > (bottom - top) * 0.2 {
-                copy.space_before[first] = true;
-            }
+        if let Some(i) = beside
+            && text.glyphs[i].rect[2] <= across[0]
+            && across[0] - text.glyphs[i].rect[2] > (bottom - top) * 0.2
+        {
+            copy.space_before[first] = true;
         }
+        hosts.push((first, beside));
         for &i in all.iter().filter(|&&i| i != first) {
             copy.glyphs[i].text = Default::default();
         }
     }
-    Some(copy)
+    Some(Inlined { text: copy, hosts })
 }
 
 /// The glyph of `fraction` among `selected` that carries its text. Reading order has the numerator, then the text beside the
@@ -285,46 +289,6 @@ fn beside(text: &PageText, own: &HashSet<usize>, across: [f32; 2], down: [f32; 2
         })
         .min_by(|a, b| gap(a.1).total_cmp(&gap(b.1)))
         .map(|(i, _)| i)
-}
-
-/// The text of `part` as copying and notes take it: with its stacked fractions inline when it has some, else as `Part::text`.
-pub fn part_text(text: &PageText, page: &Page, part: &Part, fractions: &[Fraction]) -> String {
-    with_fractions(text, page, part, fractions).unwrap_or_else(|| part.text(text, page))
-}
-
-/// The text of `part` as copying takes it with its stacked fractions inline: reading order for a range, rows for rows. `None` when
-/// it has none.
-pub fn with_fractions(text: &PageText, page: &Page, part: &Part, fractions: &[Fraction]) -> Option<String> {
-    let copy = inlined(text, &part.glyphs(), fractions)?;
-    Some(match part {
-        Part::Rows(glyphs) | Part::Wrapped(glyphs, _) => {
-            let kept: Vec<usize> = glyphs.iter().copied().filter(|&i| copy.glyphs.get(i).is_some_and(|g| !g.text.is_empty())).collect();
-            // The rows are those of the text as it is laid out, not of the copy with its fractions inline.
-            let pair = if let Part::Wrapped(_, pair) = part { Some(*pair) } else { None };
-            crate::select::row_text_with(&copy, page, &kept, pair)
-        }
-        Part::Range(range) => text_of(&copy, range.clone()),
-    })
-}
-
-/// `PageText::text_of` for text with blank glyphs, which leave no space and no line break of their own.
-fn text_of(text: &PageText, range: Range<usize>) -> String {
-    let mut s = String::new();
-    let mut previous: Option<u32> = None;
-    for i in range {
-        let Some(g) = text.glyphs.get(i).filter(|g| !g.text.is_empty()) else { continue };
-        let line = text.line_of.get(i).copied();
-        if let Some(p) = previous {
-            if Some(p) != line {
-                s.push('\n');
-            } else if text.space_before.get(i).copied().unwrap_or(false) {
-                s.push(' ');
-            }
-        }
-        s.push_str(&g.text);
-        previous = line;
-    }
-    s
 }
 
 /// One side of a fraction as an operand: in parentheses when it is more than one term or factor.
@@ -359,7 +323,22 @@ fn is_atom(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Layout;
+    use crate::select::{Lines, copy};
     use crate::text::TextGlyph;
+
+    /// The lines `glyphs` of `text` make as copying takes them, laid out as the page is.
+    fn lines<'a>(text: &'a PageText, layout: &Layout, glyphs: &[usize], found: &[Fraction]) -> Lines<'a> {
+        let mut glyphs = glyphs.to_vec();
+        glyphs.sort_by_key(|&g| layout.slot_of(g));
+        Lines::new(layout, text, &glyphs, found)
+    }
+
+    /// What copying `glyphs` of `text` gives, `None` when no fraction comes out inline.
+    fn copied(text: &PageText, glyphs: &[usize], found: &[Fraction]) -> Option<String> {
+        inlined(text, glyphs, found)?;
+        Some(lines(text, &Layout::of(text), glyphs, found).plain().0)
+    }
 
     /// A page from pieces of text, `(text, x, y)` each its own line, glyphs 6 wide and 8 tall.
     fn page(pieces: &[(&str, f32, f32)]) -> PageText {
@@ -383,7 +362,7 @@ mod tests {
 
     /// A label, then a fraction beside it: `ab` over `c+d` with a bar as wide as the denominator.
     fn row() -> (PageText, Vec<Bar>) {
-        (page(&[("A", 0.0, 10.0), ("ab", 30.0, 4.0), ("c+d", 24.0, 14.0)]), vec![Bar { x0: 24.0, x1: 42.0, y: 13.0 }])
+        (page(&[("A", 14.0, 10.0), ("ab", 30.0, 4.0), ("c+d", 24.0, 14.0)]), vec![Bar { x0: 24.0, x1: 42.0, y: 13.0 }])
     }
 
     #[test]
@@ -392,7 +371,7 @@ mod tests {
         let found = fractions(&text, &bars);
         assert_eq!(found, [Fraction { numerator: vec![1, 2], denominator: vec![3, 4, 5] }]);
         let all: Vec<usize> = (0..text.glyphs.len()).collect();
-        let copied = with_fractions(&text, &Page::new(&text), &Part::Rows(all), &found).unwrap();
+        let copied = copied(&text, &all, &found).unwrap();
         assert!(copied.contains("ab/(c+d)"), "{copied:?}");
         assert!(copied.starts_with('A') && !copied.contains('\n'), "the fraction stays on its label's row: {copied:?}");
     }
@@ -402,10 +381,10 @@ mod tests {
         let (text, bars) = row();
         let found = fractions(&text, &bars);
         // `b` of the numerator and `d` of the denominator, as a selection cut by position leaves them.
-        let copied = with_fractions(&text, &Page::new(&text), &Part::Rows(vec![2, 5]), &found).unwrap();
-        assert!(copied.contains('/'), "{copied:?}");
+        let copied_both = copied(&text, &[2, 5], &found).unwrap();
+        assert!(copied_both.contains('/'), "{copied_both:?}");
         // Only one of its parts is not a fraction.
-        assert!(!with_fractions(&text, &Page::new(&text), &Part::Rows(vec![1, 2]), &found).is_some_and(|t| t.contains('/')));
+        assert!(!copied(&text, &[1, 2], &found).is_some_and(|t| t.contains('/')));
     }
 
     #[test]
@@ -414,19 +393,23 @@ mod tests {
         let text = page(&[("ab", 30.0, 4.0), ("Vn =", 0.0, 10.0), ("c+d", 24.0, 14.0)]);
         let found = fractions(&text, &[Bar { x0: 24.0, x1: 42.0, y: 13.0 }]);
         assert_eq!(found.len(), 1);
-        let copied = with_fractions(&text, &Page::new(&text), &Part::Range(0..text.glyphs.len()), &found).unwrap();
+        let all: Vec<usize> = (0..text.glyphs.len()).collect();
+        let copied = copied(&text, &all, &found).unwrap();
         assert!(copied.find("Vn").unwrap() < copied.find("ab/(c+d)").unwrap(), "{copied:?}");
     }
 
     #[test]
-    fn a_range_keeps_reading_order_with_the_fraction_in_place() {
-        // Two columns: the left one's text, a fraction at its end, then the right column, read after it.
+    fn a_fraction_with_nothing_beside_it_is_a_line_of_its_own_between_the_lines_around_it() {
+        // Some text, a fraction under it, and text far to the right, which the fraction has no row with.
         let text = page(&[("left", 0.0, 0.0), ("ab", 30.0, 24.0), ("c+d", 24.0, 34.0), ("right", 200.0, 0.0)]);
         let found = fractions(&text, &[Bar { x0: 24.0, x1: 42.0, y: 33.0 }]);
         assert_eq!(found.len(), 1);
         let all: Vec<usize> = (0..text.glyphs.len()).collect();
-        assert_eq!(with_fractions(&text, &Page::new(&text), &Part::Range(0..text.glyphs.len()), &found).as_deref(), Some("left\nab/(c+d)\nright"));
-        assert!(with_fractions(&text, &Page::new(&text), &Part::Rows(all), &found).unwrap().contains("left\t"), "rows are by position");
+        let copied = copied(&text, &all, &found).unwrap();
+        let rows: Vec<&str> = copied.lines().collect();
+        let at = |s: &str| rows.iter().position(|r| r.contains(s)).unwrap();
+        assert_eq!(rows[at("ab/(c+d)")], "ab/(c+d)", "{copied:?}");
+        assert!(at("left") < at("ab/(c+d)") && copied.contains("left\tright"), "rows are by position: {copied:?}");
     }
 
     #[test]
@@ -458,7 +441,7 @@ mod tests {
     #[test]
     fn a_fraction_only_partly_selected_is_left_as_it_is() {
         let (text, bars) = row();
-        assert_eq!(with_fractions(&text, &Page::new(&text), &Part::Rows(vec![0, 1, 2]), &fractions(&text, &bars)), None);
+        assert_eq!(copied(&text, &[0, 1, 2], &fractions(&text, &bars)), None);
     }
 
     #[test]
@@ -492,10 +475,8 @@ mod tests {
         let found = fractions(&text, &[Bar { x0: 40.0, x1: 58.0, y: 13.0 }]);
         assert_eq!(found.len(), 1);
         let all: Vec<usize> = (0..text.glyphs.len()).collect();
-        let copy = inlined(&text, &all, &found).unwrap();
-        let mut rows = Vec::new();
-        crate::reflow::rows_of(&copy, 0..copy.glyphs.len(), &mut rows);
-        assert_eq!(crate::reflow::reflow(&rows), "see ab/(c+d) holds");
+        let lines = lines(&text, &Layout::of(&text), &all, &found);
+        assert_eq!(copy(&[lines], true), "see ab/(c+d) holds");
     }
 
     #[test]

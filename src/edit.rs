@@ -4,7 +4,8 @@ use crate::app::{App, Edit, Entry, EntryKind, Mode};
 use crate::fraction::Fraction;
 use crate::hint::{keep_inside, page_direction};
 use crate::keymap::{Action, Stroke, notation_of};
-use crate::select::{Page, Part};
+use crate::layout::Layout;
+use crate::select::{Lines, Run, Shape, covered};
 use crate::store::Annotation;
 use crate::text::PageText;
 use crate::visual::{self, Motion};
@@ -184,87 +185,52 @@ pub fn resized_from(chosen: &Annotation, larger: bool, page: [f32; 2], measure: 
     Some(Resize::Resized { shown: kept_on_page(out.clone(), page, measure), free: out })
 }
 
-/// The first and last glyph of the longest run of glyphs in a row whose centres lie in one of `rects`, so that a stray glyph
-/// elsewhere on the page does not stretch it.
-pub fn glyph_span(text: &PageText, rects: &[[f32; 4]]) -> Option<(usize, usize)> {
-    let covered = |g: &crate::text::TextGlyph| {
-        let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
-        rects.iter().any(|r| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y))
-    };
-    let mut best: Option<(usize, usize)> = None;
-    let mut run: Option<(usize, usize)> = None;
-    for (i, g) in text.glyphs.iter().enumerate() {
-        run = match (covered(g), run) {
-            (true, Some((first, _))) => Some((first, i)),
-            (true, None) => Some((i, i)),
-            (false, _) => None,
-        };
-        if let Some((first, last)) = run
-            && best.is_none_or(|(f, l)| last - first > l - f)
-        {
-            best = run;
-        }
-    }
-    best
-}
-
-/// The glyphs whose centres lie in one of `rects`, not blank.
-fn covered_glyphs(text: &PageText, rects: &[[f32; 4]]) -> Vec<usize> {
-    let covered = |g: &crate::text::TextGlyph| {
-        let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
-        !g.text.trim().is_empty() && rects.iter().any(|r| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y))
-    };
-    text.glyphs.iter().enumerate().filter(|(_, g)| covered(g)).map(|(i, _)| i).collect()
-}
-
-/// The two ends of the highlight over `rects`, if the text under it is the `stored` text of the highlight, whitespace aside: stored
-/// as `y` copies it (reading order, or rows, with its fractions inline). A highlight of rows has its ends the first and last glyph of
-/// the rows that the caret passes, and covers what `select::between` gives for them.
-pub fn highlight_span(text: &PageText, page: &Page, fractions: &[Fraction], rects: &[[f32; 4]], stored: &str) -> Option<(usize, usize)> {
-    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+/// The two ends of the highlight over `rects`, if the text under it is the `stored` text of the highlight, whitespace aside: stored as
+/// `y` copies it (with its fractions inline). The ends are the first and last glyph in layout order whose centres lie in `rects`, and
+/// the stream between them must be those glyphs and no others, not counting blanks. A rectangle is first taken to cover the glyphs of
+/// the line it lies mostly on, so that a tall glyph, whose box reaches over the next line, does not draw that line's glyphs in; if
+/// that finds nothing, any glyph under it counts.
+pub fn highlight_span(layout: &Layout, text: &PageText, fractions: &[Fraction], rects: &[[f32; 4]], stored: &str) -> Option<(usize, usize)> {
+    let words = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
     let stored = words(stored);
-    let matches = |part: &Part| words(&part.text(text, page)) == stored || words(&crate::fraction::part_text(text, page, part, fractions)) == stored;
-    if let Some((first, last)) = glyph_span(text, rects)
-        && matches(&Part::Range(first..last + 1))
-    {
-        return Some((first, last));
-    }
-    let covered = covered_glyphs(text, rects);
-    // The ends are the first covered glyph and the last in the order the caret walks, which is the other way round beside a figure
-    // when the highlight began in the figure (see `Page::flip_of`): each walk is tried.
-    let place = |flip: Option<usize>| {
-        move |i: &usize| page.walk_at(*i, flip).map(|r| (r, page.walk_row(r, flip).and_then(|row| row.iter().position(|g| g == i))))
+    let inked = |&i: &usize| text.glyphs.get(i).is_some_and(|g| !g.text.trim().is_empty());
+    let area = |a: &[f32; 4], b: &[f32; 4]| (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+    let own_line: Vec<Option<usize>> = rects
+        .iter()
+        .map(|r| (0..layout.lines.len()).max_by(|&a, &b| area(r, &layout.lines[a].rect).total_cmp(&area(r, &layout.lines[b].rect))))
+        .collect();
+    let own_line = &own_line;
+    let under = |own: bool| {
+        move |&i: &usize| {
+            let Some(g) = text.glyphs.get(i) else { return false };
+            let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
+            rects
+                .iter()
+                .zip(own_line.iter())
+                .any(|(r, line)| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y) && (!own || *line == layout.line_of(i)))
+        }
     };
-    let walks = std::iter::once(None).chain((0..page.floats.len()).map(Some));
-    walks.filter_map(|flip| Some((covered.iter().copied().min_by_key(place(flip))?, covered.iter().copied().max_by_key(place(flip))?))).find(
-        |&(anchor, caret)| {
-            let Some((rows, wrapped)) = crate::select::between_with(text, page, anchor, caret, false, page.flip_of(anchor)) else { return false };
-            let rows: Vec<usize> = rows.into_iter().filter(|&i| !text.glyphs[i].text.trim().is_empty()).collect();
-            rows == covered && matches(&Part::picked(rows, wrapped))
-        },
-    )
+    let find = |own: bool| {
+        let covered: Vec<usize> = layout.order.iter().copied().filter(inked).filter(under(own)).collect();
+        let (&first, &last) = covered.first().zip(covered.last())?;
+        let stream = layout.order.get(layout.slot_of(first)?..=layout.slot_of(last)?)?;
+        let matches = |fractions: &[Fraction]| words(&Lines::new(layout, text, stream, fractions).plain().0) == stored;
+        (stream.iter().copied().filter(inked).eq(covered.iter().copied()) && (matches(&[]) || matches(fractions))).then_some((first, last))
+    };
+    find(true).or_else(|| find(false))
 }
 
-/// The highlight over the glyphs between its two ends, both included, with the rectangles and the text of what is there now: the
-/// rows between them as the caret passes them, with fractions inline, as `y` copies them; none for what is no highlight or when no
-/// text is under the ends.
-pub fn rehighlighted(
-    annotation: &Annotation,
-    text: &PageText,
-    page_rows: &Page,
-    fractions: &[Fraction],
-    (anchor, caret): (usize, usize),
-) -> Option<Annotation> {
+/// The highlight over the glyphs of `run`, with the rectangles and the text of what is there now, with fractions inline, as `y` copies
+/// it; none for what is no highlight or when no text is under it.
+pub fn rehighlighted(annotation: &Annotation, text: &PageText, run: &Run, fractions: &[Fraction]) -> Option<Annotation> {
     let Annotation::Highlight { id, page, color, style, .. } = annotation else { return None };
-    text.glyphs.len().checked_sub(1)?;
-    let part = crate::select::part_between(text, page_rows, anchor, caret, false);
-    let rects = part.rects(text, page_rows);
+    let rects = run.rects(text);
     (!rects.is_empty()).then(|| Annotation::Highlight {
         id: *id,
         page: *page,
         rects,
         color: *color,
-        text: crate::fraction::part_text(text, page_rows, &part, fractions),
+        text: Lines::new(&run.layout, text, run.glyphs(), fractions).plain().0,
         style: *style,
     })
 }
@@ -592,10 +558,10 @@ impl App {
             self.say("the text of the page has not arrived");
             return;
         };
-        let rows = self.pages.borrow_mut().get(page, &text);
+        let layout = self.layouts.borrow_mut().get(page, &text);
         let fractions = self.page_fractions(page);
         let Mode::Edit(state) = &self.mode else { return };
-        let Some((anchor, mut caret)) = state.ends.or_else(|| highlight_span(&text, &rows, &fractions, &rects, &stored)) else {
+        let Some((anchor, mut caret)) = state.ends.or_else(|| highlight_span(&layout, &text, &fractions, &rects, &stored)) else {
             let label = self.editing().map_or("highlight", label);
             self.say(format!("the text under the {label} is not what it was made from"));
             return;
@@ -608,12 +574,12 @@ impl App {
         };
         match motion {
             Some(motion) => {
-                let (to, _) = visual::step_n(&self.doc.text, (page, caret), motion, None, count, Some((page, anchor)), self.pages.get_mut());
+                let (to, _) = visual::step_n(&self.doc.text, self.layouts.get_mut(), (page, caret), motion, None, count);
                 let forward = motion != Motion::WordBack;
                 let now = match (to.0 == page, forward) {
                     (true, _) => to.1,
-                    (false, true) => text.glyphs.len().saturating_sub(1),
-                    (false, false) => 0,
+                    (false, true) => layout.order.last().copied().unwrap_or(0),
+                    (false, false) => layout.order.first().copied().unwrap_or(0),
                 };
                 if now == caret {
                     let label = self.editing().map_or("highlight", label);
@@ -632,7 +598,8 @@ impl App {
         if let Mode::Edit(state) = &mut self.mode {
             state.ends = Some((anchor, caret));
         }
-        if let Some(changed) = self.editing().and_then(|a| rehighlighted(a, &text, &rows, &fractions, (anchor, caret))) {
+        let runs = covered(&self.doc.text, self.layouts.get_mut(), (page, anchor), (page, caret), Shape::Stream, |_| true);
+        if let Some(changed) = self.editing().zip(runs.first()).and_then(|(a, run)| rehighlighted(a, &text, run, &fractions)) {
             self.put_edited(changed);
             self.choose_shown();
             self.show_edited(self.config.view.follow_centred);
@@ -1020,6 +987,12 @@ mod tests {
         PageText { line_of: vec![0; glyphs.len()], glyphs, space_before }
     }
 
+    /// What lies between glyphs `a` and `b` of `page`, in layout order.
+    fn between(page: &PageText, a: usize, b: usize) -> Run {
+        let texts = [Some(std::sync::Arc::new(page.clone()))];
+        covered(&texts, &mut Default::default(), (0, a), (0, b), Shape::Stream, |_| true).remove(0)
+    }
+
     fn width_of(r: &[[f32; 4]]) -> f32 {
         r.iter().map(|r| r[2] - r[0]).sum()
     }
@@ -1034,7 +1007,7 @@ mod tests {
         let page = line_page("ab cd ef");
         let Annotation::Highlight { id, page: at, rects, color, text, .. } = highlight_of("ab") else { panic!("a highlight") };
         let under = Annotation::Highlight { id, page: at, rects, color, text, style: crate::store::HighlightStyle::Underline };
-        let Some(Annotation::Highlight { style, .. }) = rehighlighted(&under, &page, &Page::new(&page), &[], (0, 4)) else { panic!("a highlight") };
+        let Some(Annotation::Highlight { style, .. }) = rehighlighted(&under, &page, &between(&page, 0, 4), &[]) else { panic!("a highlight") };
         assert_eq!(style, crate::store::HighlightStyle::Underline);
     }
 
@@ -1042,44 +1015,58 @@ mod tests {
     fn extending_a_highlight_with_word_forward_updates_its_rects_and_text() {
         let page = line_page("ab cd ef");
         let texts = [Some(std::sync::Arc::new(line_page("ab cd ef")))];
-        let (rects, text) = rects_and_text(rehighlighted(&highlight_of("ab"), &page, &Page::new(&page), &[], (0, 1)));
-        let (to, _) = visual::step_n(&texts, (0, 1), Motion::WordForward, None, 1, None, &mut Default::default());
+        let (rects, text) = rects_and_text(rehighlighted(&highlight_of("ab"), &page, &between(&page, 0, 1), &[]));
+        let (to, _) = visual::step_n(&texts, &mut Default::default(), (0, 1), Motion::WordForward, None, 1);
         assert!(to.1 > 1, "the caret moved forward");
-        let (wider, longer) = rects_and_text(rehighlighted(&highlight_over(&rects, &text), &page, &Page::new(&page), &[], (0, to.1)));
+        let (wider, longer) = rects_and_text(rehighlighted(&highlight_over(&rects, &text), &page, &between(&page, 0, to.1), &[]));
         assert!(width_of(&wider) > width_of(&rects), "the rectangles grew");
         assert!(longer.len() > text.len() && longer.starts_with("ab"), "{longer:?}");
         assert!(longer.contains('c') && !longer.contains("ef"), "{longer:?}");
-        let span = glyph_span(&page, &rects).expect("text under it");
+        let span = highlight_span(&Layout::of(&page), &page, &[], &rects, &text).expect("text under it");
         assert!(span.1 > span.0, "the span covers the highlighted glyphs");
     }
 
     #[test]
-    fn a_stray_covered_glyph_does_not_stretch_the_span() {
-        let mut page = line_page("ab cd ef");
+    fn a_highlight_is_found_again_only_over_the_text_it_was_made_from() {
+        let page = line_page("ab cd ef");
+        let layout = Layout::of(&page);
         let rects = [[0.0, 0.0, 20.0, 10.0]];
-        // A glyph late in reading order, such as a watermark, whose centre lies in the rectangle too.
-        let mut stray = page.glyphs[0].clone();
-        stray.text = "x".into();
-        page.glyphs.push(stray);
-        page.line_of.push(1);
-        page.space_before.push(false);
-        let (first, last) = glyph_span(&page, &rects).expect("text under it");
-        assert!(last < page.glyphs.len() - 1, "the stray glyph is left out");
-        assert!(first <= last && last < 3);
-        assert!(highlight_span(&page, &Page::new(&page), &[], &rects, "ab").is_some());
-        assert!(highlight_span(&page, &Page::new(&page), &[], &rects, "something else").is_none(), "other text is refused");
+        assert_eq!(highlight_span(&layout, &page, &[], &rects, "ab"), Some((0, 1)));
+        assert!(highlight_span(&layout, &page, &[], &rects, "something else").is_none(), "other text is refused");
+        assert!(highlight_span(&layout, &page, &[], &[[500.0, 500.0, 600.0, 600.0]], "ab").is_none(), "no text under it");
     }
 
     #[test]
     fn shrinking_a_highlight_with_word_back_updates_its_rects_and_text() {
         let page = line_page("ab cd ef");
         let texts = [Some(std::sync::Arc::new(line_page("ab cd ef")))];
-        let (rects, text) = rects_and_text(rehighlighted(&highlight_of("ab cd"), &page, &Page::new(&page), &[], (0, 4)));
-        let (to, _) = visual::step_n(&texts, (0, 4), Motion::WordBack, None, 1, None, &mut Default::default());
+        let (rects, text) = rects_and_text(rehighlighted(&highlight_of("ab cd"), &page, &between(&page, 0, 4), &[]));
+        let (to, _) = visual::step_n(&texts, &mut Default::default(), (0, 4), Motion::WordBack, None, 1);
         assert!(to.1 < 4, "the caret moved back");
-        let (narrower, shorter) = rects_and_text(rehighlighted(&highlight_over(&rects, &text), &page, &Page::new(&page), &[], (0, to.1)));
+        let (narrower, shorter) = rects_and_text(rehighlighted(&highlight_over(&rects, &text), &page, &between(&page, 0, to.1), &[]));
         assert!(width_of(&narrower) < width_of(&rects), "the rectangles shrank");
         assert!(shorter.len() < text.len() && shorter.starts_with("ab"), "{shorter:?}");
+    }
+
+    #[test]
+    fn a_highlight_over_a_line_with_a_tall_glyph_is_found_again() {
+        // A line with a tall bracket in it, whose box reaches over the glyphs of the line below.
+        let mut page = line_page("ab(cd");
+        let below = line_page("efghi");
+        let n = page.glyphs.len();
+        page.glyphs[2].rect = [20.0, -2.0, 30.0, 22.0];
+        for (c, mut g) in below.glyphs.into_iter().enumerate() {
+            g.rect = [g.rect[0], 14.0, g.rect[2], 24.0];
+            page.glyphs.push(g);
+            page.line_of.push(1);
+            page.space_before.push(c == 0);
+        }
+        page.space_before[n] = false;
+        let layout = Layout::of(&page);
+        assert_eq!(layout.lines.len(), 2, "two lines");
+        let run = between(&page, 0, n - 1);
+        let Some(Annotation::Highlight { rects, text, .. }) = rehighlighted(&highlight_of("ab"), &page, &run, &[]) else { panic!("a highlight") };
+        assert_eq!(highlight_span(&layout, &page, &[], &rects, &text), Some((0, n - 1)));
     }
 
     /// A table read column by column: the labels "a" and "b", then their values "1" and "2".
@@ -1096,16 +1083,16 @@ mod tests {
     }
 
     #[test]
-    fn a_highlight_of_rows_is_kept_as_rows_when_its_ends_move_and_is_found_again() {
+    fn a_highlight_of_a_row_is_kept_as_a_row_when_its_ends_move_and_is_found_again() {
         let page = table_page();
-        let rows = Page::new(&page);
-        let Some(Annotation::Highlight { rects, text, .. }) = rehighlighted(&highlight_of("a"), &page, &rows, &[], (0, 2)) else {
+        let layout = Layout::of(&page);
+        let Some(Annotation::Highlight { rects, text, .. }) = rehighlighted(&highlight_of("a"), &page, &between(&page, 0, 2), &[]) else {
             panic!("a highlight")
         };
         assert_eq!(text, "a\t1", "the row, as y copies it, and not the label and the label below it");
-        assert_eq!(rects.len(), 2, "a rectangle for each glyph of the row");
-        assert_eq!(highlight_span(&page, &rows, &[], &rects, &text), Some((0, 2)));
-        assert_eq!(highlight_span(&page, &rows, &[], &rects, "a b 1 2"), None, "not what the highlight was made from");
+        assert_eq!(rects.len(), 1, "a rectangle for the row");
+        assert_eq!(highlight_span(&layout, &page, &[], &rects, &text), Some((0, 2)));
+        assert_eq!(highlight_span(&layout, &page, &[], &rects, "a b 1 2"), None, "not what the highlight was made from");
     }
 
     fn highlight_of(text: &str) -> Annotation {

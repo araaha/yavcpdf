@@ -105,9 +105,10 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
 - `store.rs`: what is kept per document outside the PDF (position, marks, bookmarks, history, annotations)
 - `annotations.rs`: the list of annotations and the Markdown export of the highlights and notes
 - `status.rs`: the text of the status bar
-- `select.rs`: what a text selection covers: the page's rows in visual reading order (tables row by row, figures beside
-  their paragraph as a block of their own), the order every selection, motion and copy follows
-- `layout.rs`: a page's text in lanes and lines by position (columns cut at their gutters, turned text apart), in reading order
+- `select.rs`: what a text selection covers and the text it copies: the glyphs of the page layouts between its two ends
+- `layout.rs`: a page's text in lanes and lines by position (columns cut at their gutters, turned text apart), in reading order,
+  and the per-page cache of it
+- `visual.rs`: visual mode's caret motions over the layout, without a window
 - `fraction.rs`: stacked fractions, found from the rules the page draws and copied inline as `numerator/denominator`
 - `text.rs`: a page's text as it is kept: PdfCraft's, made compact when it arrives, with what selection, search and copy ask of it
 - `search.rs`, `hint.rs`, `smart.rs`, `overview.rs`, `contents.rs`, `bookmarks.rs`, `recent.rs`,

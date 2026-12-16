@@ -201,7 +201,7 @@ impl App {
             return hint_name().to_owned();
         }
         if let Mode::Visual(state) = &self.mode {
-            return visual_name(state.linewise).to_owned();
+            return visual_name(state.shape == crate::select::Shape::Lines).to_owned();
         }
         if self.editing().is_some() {
             return "EDIT".to_owned();

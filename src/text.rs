@@ -60,23 +60,6 @@ impl PageText {
         self.glyphs.is_empty()
     }
 
-    /// The text of glyphs `range`: a glyph on a new line starts with a line break, a glyph after a word gap with a space.
-    pub fn text_of(&self, range: std::ops::Range<usize>) -> String {
-        let mut out = String::new();
-        let mut line = None;
-        for i in range {
-            let (Some(g), Some(&on)) = (self.glyphs.get(i), self.line_of.get(i)) else { break };
-            match line {
-                Some(previous) if previous != on => out.push('\n'),
-                Some(_) if self.space_before.get(i).copied().unwrap_or(false) => out.push(' '),
-                _ => {}
-            }
-            out.push_str(&g.text);
-            line = Some(on);
-        }
-        out
-    }
-
     /// The first and last glyph of the word glyph `i` is in. A word ends at a word gap, a line end or a blank glyph.
     pub fn word_at(&self, i: usize) -> Option<(usize, usize)> {
         self.glyphs.get(i)?;
@@ -121,20 +104,6 @@ impl PageText {
     /// The glyph ranges where `needle` occurs, by PdfCraft's rules ([`pdfcraft_render::PageText::find_opts`]).
     pub fn find_opts(&self, needle: &str, case_sensitive: bool, whole_words: bool) -> Vec<std::ops::Range<usize>> {
         self.expanded().find_opts(needle, case_sensitive, whole_words)
-    }
-
-    /// The text of `glyphs` laid out as on the page, cells parted by tabs ([`pdfcraft_render::PageText::column_text`]).
-    pub fn column_text(&self, glyphs: &[usize]) -> String {
-        self.column_texts(&[glyphs]).pop().unwrap_or_default()
-    }
-
-    /// [`PageText::column_text`] of each of `groups`, the page rebuilt once for all of them.
-    pub fn column_texts(&self, groups: &[&[usize]]) -> Vec<String> {
-        if groups.is_empty() {
-            return Vec::new();
-        }
-        let expanded = self.expanded();
-        groups.iter().map(|glyphs| expanded.column_text(glyphs)).collect()
     }
 
     /// PdfCraft's form of this text, for those of its methods whose rules are not ours to repeat. It is built for the call and
@@ -256,7 +225,6 @@ mod tests {
                 assert_eq!(ours.line_at(i), theirs.line_at(i), "line_at({i}) of {theirs:?}");
                 for j in 0..n + 3 {
                     let range = i..j;
-                    assert_eq!(ours.text_of(range.clone()), theirs.text_of(range.clone()), "text_of({range:?}) of {theirs:?}");
                     assert_eq!(ours.line_rects(range.clone()), theirs.line_rects(range.clone()), "line_rects({range:?}) of {theirs:?}");
                 }
             }
@@ -287,8 +255,6 @@ mod tests {
         for (x, y) in [(5.0, 5.0), (-10.0, -10.0), (500.0, 21.0), (35.0, 40.0)] {
             assert_eq!(ours.nearest(x, y), theirs.nearest(x, y), "nearest({x}, {y})");
         }
-        let all: Vec<usize> = (0..7).collect();
-        assert_eq!(ours.column_text(&all), theirs.column_text(&all));
         assert_eq!(PageText::default().nearest(1.0, 1.0), None);
     }
 }

@@ -156,13 +156,9 @@ pub struct VisualState {
     /// The glyph the selection started at, and the one the caret is on, which is part of it.
     pub anchor: crate::visual::Pos,
     pub caret: crate::visual::Pos,
-    /// The glyph the selection began at: `anchor` until `o` swaps the ends, and then still this one (see `Selection::origin`).
-    pub origin: crate::visual::Pos,
-    pub linewise: bool,
+    pub shape: crate::select::Shape,
     /// The column up and down aim for.
     pub goal_x: Option<f32>,
-    /// The way back of the ups and downs since the caret last moved otherwise.
-    pub trail: crate::visual::Trail,
     /// The count typed so far.
     pub count: Option<u32>,
     /// The keys typed so far of a web search.
@@ -519,40 +515,32 @@ fn save_sidecar(locked: bool, store: &Store, side: &Sidecar) -> Result<(), Strin
     if locked { Ok(()) } else { store.save(side) }
 }
 
-/// A text selection between two glyphs, inclusive. `start` and `end` bound it in reading order; on one page, what it covers is
-/// what lies between its ends on the page, row by row, where reading order strays from that (see `select::parts_in`).
-#[derive(Clone, Copy, Debug)]
+/// A text selection between two glyphs, inclusive. `start` is where it began (the anchor) and `end` where it ends (the caret), by
+/// position in the text of their pages, which is not always their order in the document: what it covers is what lies between them in
+/// layout order (see `select::covered`). Two selections are equal when they have the same ends, whichever began where.
+#[derive(Clone, Copy, Debug, Eq)]
 pub struct Selection {
     pub start: (usize, usize),
     pub end: (usize, usize),
-    /// The glyphs rows are picked between, when not `start` and `end`: the outer ends of two words picked with hints.
-    pub outer: Option<((usize, usize), (usize, usize))>,
-    /// Whether it takes whole rows (`visual_line`).
-    pub linewise: bool,
-    /// The glyph it began at, kept whichever end it is, and whichever end the caret is at: a paragraph that wraps round a figure is
-    /// read before the figure, unless the selection began in the figure (see `Page::flip_of`).
-    pub origin: (usize, usize),
+    pub shape: crate::select::Shape,
 }
-
-/// Selections are equal when they cover the same ends: the same text selected from either end is one selection (see `origin`).
-impl PartialEq for Selection {
-    fn eq(&self, other: &Self) -> bool {
-        (self.start, self.end, self.outer, self.linewise) == (other.start, other.end, other.outer, other.linewise)
-    }
-}
-
-impl Eq for Selection {}
 
 impl Selection {
-    /// The selection that began at `a` and was taken to `b`.
-    pub fn new(a: (usize, usize), b: (usize, usize)) -> Self {
-        let (start, end) = if a <= b { (a, b) } else { (b, a) };
-        Self { start, end, outer: None, linewise: false, origin: a }
+    /// The selection from the anchor `a` to the caret `b`.
+    pub fn new(a: (usize, usize), b: (usize, usize), shape: crate::select::Shape) -> Self {
+        Self { start: a, end: b, shape }
     }
 
-    /// The two glyphs it runs between on the page.
+    /// The anchor and the caret it runs between.
     pub fn ends(&self) -> ((usize, usize), (usize, usize)) {
-        self.outer.unwrap_or((self.start, self.end))
+        (self.start, self.end)
+    }
+}
+
+impl PartialEq for Selection {
+    fn eq(&self, other: &Self) -> bool {
+        let ordered = |s: &Self| if s.start <= s.end { (s.start, s.end) } else { (s.end, s.start) };
+        self.shape == other.shape && ordered(self) == ordered(other)
     }
 }
 
@@ -725,10 +713,11 @@ pub struct App {
     pub history: crate::history::History,
     pub search: Option<Search>,
     pub selection: Option<Selection>,
-    /// What `selection` covers, kept between frames (see `select::PartsCache`).
-    pub parts_cache: std::cell::RefCell<crate::select::PartsCache>,
-    /// The rows of the pages the caret and the selection are on (see `select::Pages`).
-    pub pages: std::cell::RefCell<crate::select::Pages>,
+    /// The number of characters copying a selection gives, with what it was found for: the selection, `copy_reflow`, and the number of
+    /// pages whose text had arrived.
+    pub copied: std::cell::Cell<Option<(Selection, bool, usize, usize)>>,
+    /// The layouts of the pages the caret and the selection are on.
+    pub layouts: std::cell::RefCell<crate::layout::Layouts>,
     /// The stacked fractions of the pages copied from (see `fraction::Cache`).
     pub fractions: std::cell::RefCell<crate::fraction::Cache>,
     pub drag_anchor: Option<(usize, usize)>,
@@ -930,8 +919,8 @@ impl App {
             history: store::load_search_history(),
             search: None,
             selection: None,
-            parts_cache: Default::default(),
-            pages: Default::default(),
+            copied: Default::default(),
+            layouts: Default::default(),
             fractions: Default::default(),
             drag_anchor: None,
             tool: None,
@@ -2251,5 +2240,20 @@ mod alternate_tests {
         assert_eq!(alternate_after(to_b.clone(), Some(b), Some(b), true), to_b, "a reload keeps it");
         assert_eq!(alternate_after(to_b.clone(), None, Some(b), false), to_b, "a blank start keeps it");
         assert_eq!(alternate_after(None, Some(Path::new("")), Some(b), false), None, "the blank page is never the alternate");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::select::Shape;
+
+    #[test]
+    fn a_selection_keeps_its_anchor_and_caret_where_the_text_order_differs_from_the_reading_order() {
+        // The anchor is glyph 9 of the text and the caret glyph 2, which the layout may well read the other way round.
+        let selection = Selection::new((0, 9), (0, 2), Shape::Stream);
+        assert_eq!(selection.ends(), ((0, 9), (0, 2)));
+        assert_eq!(selection, Selection::new((0, 2), (0, 9), Shape::Stream), "the same glyphs are the same selection");
+        assert_ne!(selection, Selection::new((0, 2), (0, 9), Shape::Lines));
     }
 }

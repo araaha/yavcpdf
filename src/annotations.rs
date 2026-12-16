@@ -33,13 +33,13 @@ impl Item {
 }
 
 /// A highlight's text with its lines joined and its hyphenation undone, as copying does. The lines of the text are those of the
-/// rectangles when they agree; else they are taken to be evenly stacked. Rows picked across a table, with a tab between their cells,
+/// rectangles when they agree (blank lines, between the lanes a highlight crosses, are not lines); else they are taken to be evenly stacked. Rows picked across a table, with a tab between their cells,
 /// keep their rows: joining them would run the cells together.
 pub fn highlight_text(rects: &[[f32; 4]], text: &str) -> String {
     if text.lines().filter(|l| l.contains('\t')).count() > 1 {
         return text.trim().to_owned();
     }
-    let lines: Vec<&str> = text.split('\n').collect();
+    let lines: Vec<&str> = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
     let rows: Vec<Row> = lines
         .iter()
         .enumerate()
@@ -225,6 +225,14 @@ mod tests {
         let text = "A\t1.5\nB\t2.5";
         assert_eq!(highlight_text(&[[0.0, 0.0, 10.0, 10.0], [0.0, 12.0, 10.0, 22.0]], text), text);
         assert_eq!(items(&[highlight(1, 0, 100.0, text)])[0].text, text);
+    }
+
+    #[test]
+    fn the_blank_line_between_lanes_does_not_keep_a_highlight_from_being_read_by_its_rectangles() {
+        // The end of a column and the top of the next, far apart on the page: two lines, but three in the text.
+        let text = "a line ending a column.\n\nand the next column";
+        let rects = [[0.0, 0.0, 100.0, 10.0], [200.0, 0.0, 300.0, 10.0]];
+        assert_eq!(highlight_text(&rects, text), highlight_text(&rects, "a line ending a column.\nand the next column"));
     }
 
     #[test]

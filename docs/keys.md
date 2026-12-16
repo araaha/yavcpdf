@@ -79,14 +79,14 @@ character or by line. These keys work only inside it, and are set under
 
 | Keys | Action |
 | --- | --- |
-| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | One character / one row of the page |
+| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | One character along the reading order / one line up or down in the lane, on to the next lane or page at its end |
 | <kbd>w</kbd> / <kbd>b</kbd> / <kbd>e</kbd> | Next word / start of word / end of word; take a count, e.g. <kbd>3</kbd> <kbd>w</kbd> |
-| <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> | Start / end of the row of the page the caret is on |
+| <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> | First / last glyph of the line the caret is on |
 | <kbd>f</kbd> | Move the caret to a word by hint |
 | <kbd>o</kbd> | Move the caret to the other end |
 | <kbd>H</kbd> / <kbd>U</kbd> / <kbd>S</kbd> | Highlight / underline / strike through, and leave |
 | <kbd>y</kbd> | Copy and leave |
-| <kbd>v</kbd> / <kbd>V</kbd> | Switch to character-wise / line-wise, or leave if already in it |
+| <kbd>v</kbd> / <kbd>V</kbd> | Switch to character-wise (stream) / line-wise (whole lines inside the lane), or leave if already in it |
 | <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave and clear the selection |
 
 ### Annotating

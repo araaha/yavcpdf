@@ -10,6 +10,7 @@ use crate::keymap::{Action, Sequence, Stroke};
 use crate::menu::{Menu, Outcome};
 use crate::panel::Picker;
 use crate::search::Search;
+use crate::select::Shape;
 use crate::store::HighlightStyle;
 use crate::view::Anchor;
 use crate::visual::{self, Motion, Pos};
@@ -450,6 +451,7 @@ impl App {
     /// Forgets the selection, and visual mode with it, which would point at glyphs that are not there.
     pub fn clear_selection(&mut self) {
         self.selection = None;
+        self.copied.set(None);
         if matches!(self.mode, Mode::Visual(_)) {
             self.mode = Mode::Normal;
         }
@@ -459,10 +461,7 @@ impl App {
     pub fn start_visual(&mut self, linewise: bool) {
         if let Some(selection) = self.selection {
             let (anchor, caret) = selection.ends();
-            self.enter_visual(anchor, caret, linewise);
-            if let Mode::Visual(state) = &mut self.mode {
-                state.origin = selection.origin;
-            }
+            self.enter_visual(anchor, caret, if linewise { Shape::Lines } else { Shape::Stream });
             self.update_selection();
         } else {
             let purpose = if linewise { Purpose::VisualLine } else { Purpose::Visual };
@@ -470,9 +469,8 @@ impl App {
         }
     }
 
-    pub fn enter_visual(&mut self, anchor: Pos, caret: Pos, linewise: bool) {
-        self.mode =
-            Mode::Visual(VisualState { anchor, caret, origin: anchor, linewise, goal_x: None, trail: Vec::new(), count: None, pending: Vec::new() });
+    pub fn enter_visual(&mut self, anchor: Pos, caret: Pos, shape: Shape) {
+        self.mode = Mode::Visual(VisualState { anchor, caret, shape, goal_x: None, count: None, pending: Vec::new() });
         self.sync_visual();
     }
 
@@ -484,9 +482,7 @@ impl App {
     /// Makes the selection what the caret and the anchor span.
     pub fn update_selection(&mut self) {
         let Mode::Visual(state) = &self.mode else { return };
-        let mut selection = visual::selection(&self.doc.text, state.anchor, state.caret, state.linewise);
-        selection.origin = state.origin;
-        self.selection = Some(selection);
+        self.selection = Some(Selection::new(state.anchor, state.caret, state.shape));
     }
 
     /// Updates the selection and scrolls to the caret, which has moved.
@@ -541,10 +537,10 @@ impl App {
             Action::VisualHighlight => self.highlight_selection(HighlightStyle::Highlight),
             Action::VisualUnderline => self.highlight_selection(HighlightStyle::Underline),
             Action::VisualStrike => self.highlight_selection(HighlightStyle::StrikeOut),
-            Action::Visual if !state.linewise => self.leave_visual(),
-            Action::VisualLine if state.linewise => self.leave_visual(),
+            Action::Visual if state.shape == Shape::Stream => self.leave_visual(),
+            Action::VisualLine if state.shape == Shape::Lines => self.leave_visual(),
             Action::Visual | Action::VisualLine => {
-                state.linewise = !state.linewise;
+                state.shape = if action == Action::Visual { Shape::Stream } else { Shape::Lines };
                 self.update_selection();
             }
             Action::VisualHint => {
@@ -555,21 +551,12 @@ impl App {
             Action::VisualSwap => {
                 (state.anchor, state.caret) = (state.caret, state.anchor);
                 state.goal_x = None;
-                state.trail.clear();
                 self.sync_visual();
             }
             _ => {
                 let Some(motion) = visual_motion(action) else { return };
                 let caret = (state.caret, state.goal_x);
-                (state.caret, state.goal_x) = visual::step_retracing(
-                    &self.doc.text,
-                    caret,
-                    motion,
-                    count.unwrap_or(1),
-                    Some(state.origin),
-                    self.pages.get_mut(),
-                    &mut state.trail,
-                );
+                (state.caret, state.goal_x) = visual::step_n(&self.doc.text, self.layouts.get_mut(), caret.0, motion, caret.1, count.unwrap_or(1));
                 self.sync_visual();
             }
         }
@@ -1090,7 +1077,7 @@ impl App {
             && let (Some(anchor), Some(p)) = (self.drag_anchor, response.interact_pointer_pos())
             && let Some(glyph) = self.glyph_at(p)
         {
-            self.selection = Some(Selection::new(anchor, glyph));
+            self.selection = Some(Selection::new(anchor, glyph, Shape::Stream));
         }
         if response.drag_stopped() {
             self.drag_anchor = None;

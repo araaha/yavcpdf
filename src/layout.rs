@@ -3,12 +3,14 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::rc::Rc;
+use std::sync::{Arc, Weak};
 
 use crate::text::{PageText, TextGlyph};
 
 /// Two glyphs share a row when they overlap across the writing direction by this fraction of the shorter one: a script joins the
 /// line of its base, the lines of a paragraph, apart by their leading, do not.
-const ROW_OVERLAP: f32 = 0.3;
+pub const ROW_OVERLAP: f32 = 0.3;
 /// A glyph this many times taller than the usual one (a drop cap, a bracket) joins a row without shaping it.
 const TALL: f32 = 1.8;
 /// White this many line heights wide between two glyphs of a row cuts it into pieces, and a gutter is never narrower.
@@ -35,6 +37,18 @@ const ALIGNED: f32 = 0.5;
 /// longer or do not agree so.
 const CELL_PAIRS: usize = 3;
 const MAX_CELL_LINES: usize = 3;
+/// Ink narrower than this many line heights beside a gutter is a label, an icon or a fragment of a formula, not a line of text: it
+/// does not count as one of the lines that make a side a column.
+const LABEL_EMS: f32 = 2.0;
+/// A side that is as wide as a column only in the ink it holds, not on average, is one unless it is ragged and paired: fewer than
+/// half of its pieces are this fraction of the widest or more (most lines of a text are nearly as long as the longest, the cells
+/// of a table and the code of a listing are not), and fewer than half stand this many line heights from the gutter (the lines of a
+/// margin or a figure's labels begin at it)...
+const FULL: f32 = 0.75;
+const FLUSH_EMS: f32 = 2.0;
+/// ...and at least this fraction of its pieces have one of the other side at their height, as the code of a listing has its
+/// comments and a table's first column its second.
+const PAIRED: f32 = 0.9;
 /// A glyph is written along the page's rows when its direction has at least this much of its length along them.
 const HORIZONTAL: f32 = 0.9;
 /// A blank glyph looks at this many rows, nearest first, for the one it sits in.
@@ -69,6 +83,8 @@ pub struct Layout {
     /// The index in `order` of each glyph.
     slot: Vec<u32>,
     line: Vec<u32>,
+    /// The lane of each line.
+    lane: Vec<u32>,
 }
 
 /// The glyphs of the lines of one lane, as they are before the layout numbers them.
@@ -176,6 +192,7 @@ impl Layout {
                 glyphs.sort_by(|&a, &b| along(a).total_cmp(&along(b)));
                 if d[0] >= HORIZONTAL && is_rtl(text, &glyphs) {
                     glyphs.reverse();
+                    keep_left_to_right_runs(text, &mut glyphs);
                 }
                 for &i in &glyphs {
                     layout.line[i] = layout.lines.len() as u32;
@@ -186,6 +203,7 @@ impl Layout {
                 layout.lines.push(Line { rect: ink(text, &glyphs), direction: d, glyphs });
             }
             lane.rect = lane.lines.iter().map(|&k| layout.lines[k].rect).reduce(union).unwrap_or_default();
+            layout.lane.extend(lane.lines.iter().map(|_| layout.lanes.len() as u32));
             layout.lanes.push(lane);
         }
         layout
@@ -194,6 +212,56 @@ impl Layout {
     /// The index in `lines` of the line glyph `i` is on.
     pub fn line_of(&self, i: usize) -> Option<usize> {
         self.line.get(i).filter(|&&k| k != u32::MAX).map(|&k| k as usize)
+    }
+
+    /// The index in `order` of glyph `i`.
+    pub fn slot_of(&self, i: usize) -> Option<usize> {
+        self.slot.get(i).filter(|&&k| k != u32::MAX).map(|&k| k as usize)
+    }
+
+    /// The index in `lanes` of the lane line `line` is in.
+    pub fn lane_of_line(&self, line: usize) -> Option<usize> {
+        self.lane.get(line).map(|&k| k as usize)
+    }
+
+    /// The first and last index in `order` of the line holding the glyph in slot `slot`: its glyphs follow one another there.
+    pub fn line_slots(&self, slot: usize) -> Option<(usize, usize)> {
+        let line = &self.lines[self.line_of(*self.order.get(slot)?)?];
+        Some((self.slot_of(*line.glyphs.first()?)?, self.slot_of(*line.glyphs.last()?)?))
+    }
+}
+
+/// The layouts of the pages the caret and the selection are on, kept while the text of a page is what they were made from.
+#[derive(Default)]
+pub struct Layouts {
+    slots: Vec<(usize, Weak<PageText>, Rc<Layout>)>,
+    /// The pages asked to be kept at once, if more than `KEPT_PAGES`.
+    wanted: usize,
+}
+
+/// The pages kept at once, unless more are asked for.
+const KEPT_PAGES: usize = 8;
+
+impl Layouts {
+    /// Keeps at least `pages` layouts at once, so that a frame that goes over more pages than that does not lay out each of them
+    /// again every time. It does not shrink again.
+    pub fn keep_at_least(&mut self, pages: usize) {
+        self.wanted = self.wanted.max(pages);
+    }
+
+    /// The layout of page `number`, whose text is `text`.
+    pub fn get(&mut self, number: usize, text: &Arc<PageText>) -> Rc<Layout> {
+        let weak = Arc::downgrade(text);
+        if let Some((_, _, found)) = self.slots.iter().find(|(n, w, _)| *n == number && Weak::ptr_eq(w, &weak)) {
+            return found.clone();
+        }
+        let found = Rc::new(Layout::of(text));
+        self.slots.retain(|(n, _, _)| *n != number);
+        if self.slots.len() >= self.wanted.max(KEPT_PAGES) {
+            self.slots.remove(0);
+        }
+        self.slots.push((number, weak, found.clone()));
+        found
     }
 }
 
@@ -231,11 +299,41 @@ fn blank(g: &TextGlyph) -> bool {
     g.text.trim().is_empty()
 }
 
+/// Whether `c` is a letter of a script written right to left.
+fn is_rtl_char(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// Puts back in reading order the runs of digits and Latin letters (and what lies between two of them) of the glyphs of a line that
+/// were reversed whole, so that "2024" in a line of Arabic does not read "4202".
+fn keep_left_to_right_runs(text: &PageText, glyphs: &mut [usize]) {
+    let text_of = |i: usize| text.glyphs[i].text.chars();
+    let ltr = |i: usize| text_of(i).any(|c| c.is_alphanumeric() && !is_rtl_char(c));
+    let rtl = |i: usize| text_of(i).any(is_rtl_char);
+    let mut at = 0;
+    while at < glyphs.len() {
+        if !ltr(glyphs[at]) {
+            at += 1;
+            continue;
+        }
+        let mut end = at;
+        for (k, &i) in glyphs.iter().enumerate().skip(at + 1) {
+            if rtl(i) {
+                break;
+            }
+            if ltr(i) {
+                end = k;
+            }
+        }
+        glyphs[at..=end].reverse();
+        at = end + 1;
+    }
+}
+
 /// Whether most of the ink of `glyphs` is written right to left: by its direction, or by the script of its letters.
 fn is_rtl(text: &PageText, glyphs: &[usize]) -> bool {
-    let rtl = |c: char| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF);
     let inked: Vec<&TextGlyph> = glyphs.iter().map(|&i| &text.glyphs[i]).filter(|g| !blank(g)).collect();
-    let right_to_left = inked.iter().filter(|g| g.direction()[0] < -HORIZONTAL || g.text.chars().any(rtl)).count();
+    let right_to_left = inked.iter().filter(|g| g.direction()[0] < -HORIZONTAL || g.text.chars().any(is_rtl_char)).count();
     right_to_left * 2 > inked.len()
 }
 
@@ -488,10 +586,25 @@ fn runs(side: &[Piece], em: f32) -> Vec<(f32, f32)> {
     out
 }
 
-/// Whether the pieces of one side of a gutter read as a column: wide enough, and in runs of lines.
-fn column(side: &[Piece], runs: &[(f32, f32)], em: f32) -> bool {
+/// Whether the pieces of one side of a gutter are as wide as a column's lines: on average (`.0`), or in the ink they hold when at
+/// least `COLUMN_LINES` of them are lines and, when it is ragged, a piece of the `other` side stands at the height of fewer than
+/// `PAIRED` of them (a margin of notes with figure labels among them; not the code of a listing with comments) (`.1`).
+fn wide(side: &[Piece], other: &[Piece], em: f32, away: impl Fn(&Piece) -> f32) -> (bool, bool) {
     let n = side.len() as f32;
-    !side.is_empty() && side.iter().map(|p| p[2] - p[0]).sum::<f32>() >= COLUMN_EMS * em * n && n >= RUN_LINES * runs.len() as f32
+    let width = |p: &Piece| p[2] - p[0];
+    let (sum, squares) = (side.iter().map(width).sum::<f32>(), side.iter().map(|p| width(p) * width(p)).sum::<f32>());
+    let lines = side.iter().filter(|p| width(p) >= LABEL_EMS * em).count() as f32;
+    let widest = side.iter().map(width).fold(0.0, f32::max);
+    let paired = side.iter().filter(|p| other.iter().any(|q| (p[1] - q[1]).abs() <= ALIGNED * em)).count() as f32;
+    let flush = side.iter().filter(|p| away(p) <= FLUSH_EMS * em).count() as f32;
+    let full = side.iter().filter(|p| width(p) >= FULL * widest).count() as f32;
+    let ragged = full * 2.0 < n && flush * 2.0 < n && paired >= PAIRED * n;
+    (sum >= COLUMN_EMS * em * n, squares >= COLUMN_EMS * em * sum && lines >= COLUMN_LINES && !ragged)
+}
+
+/// Whether the pieces of one side of a gutter come in runs of lines.
+fn column(side: &[Piece], runs: &[(f32, f32)]) -> bool {
+    !side.is_empty() && side.len() as f32 >= RUN_LINES * runs.len() as f32
 }
 
 /// How far down the page two lists of runs, each top to bottom, overlap.
@@ -532,27 +645,66 @@ fn cells(left: &[(f32, f32, usize)], right: &[(f32, f32, usize)], em: f32) -> bo
         && pairs.len() * 2 > right.len()
 }
 
-/// Whether a gutter separates two columns: see the constants.
-fn separates(pieces: &[Vec<Piece>], g: &Gutter, em: f32) -> bool {
+/// The ink of each row of a gutter on its left and on its right, read two ways: the nearest piece of each row, and, when a side is at
+/// least `COLUMN_LINES` lines tall, the cells of each of its rows as one piece, out to the nearest gutter on that side that runs
+/// along all the rows of this one with ink on both sides (or to the edge of the page): the halves of a page that are tables of items, or a margin of notes and
+/// tables. A gutter on each side of a strip of line numbers or bullets stops at the other and so holds only the strip: that one is
+/// read by its nearest pieces.
+fn sides(pieces: &[Vec<Piece>], g: &Gutter, found: &[Gutter]) -> [(Vec<Piece>, Vec<Piece>); 2] {
+    let both = |row: &Vec<Piece>| matches!(beside(row, g), (Some(_), Some(_)));
+    let first = (g.first..=g.last).find(|&r| both(&pieces[r])).unwrap_or(g.first);
+    let last = (g.first..=g.last).rfind(|&r| both(&pieces[r])).unwrap_or(g.last);
+    let along: Vec<&Gutter> = found.iter().filter(|f| f.first <= first && last <= f.last).collect();
+    let stop_left = along.iter().filter(|f| f.hi <= g.lo).map(|f| f.hi).fold(f32::MIN, f32::max);
+    let stop_right = along.iter().filter(|f| f.lo >= g.hi).map(|f| f.lo).fold(f32::MAX, f32::min);
+    let (mut near_left, mut near_right) = (Vec::new(), Vec::new());
     let (mut left, mut right) = (Vec::new(), Vec::new());
     for row in &pieces[g.first..=g.last] {
-        let (l, r) = beside(row, g);
-        left.extend(l);
-        right.extend(r);
+        let k = row.partition_point(|p| p[2] <= g.lo);
+        near_left.extend(k.checked_sub(1).map(|k| row[k]));
+        near_right.extend(row.get(k).copied());
+        left.extend(row[..k].iter().rev().take_while(|p| p[0] >= stop_left).copied().reduce(union));
+        right.extend(row[k..].iter().take_while(|p| p[2] <= stop_right).copied().reduce(union));
     }
-    let all = left.iter().chain(&right).copied().reduce(union).unwrap_or_default();
-    let (a, b) = (runs(&left, em), runs(&right, em));
+    let tall = COLUMN_LINES as usize;
+    [
+        (if left.len() >= tall { left } else { near_left.clone() }, if right.len() >= tall { right } else { near_right.clone() }),
+        (near_left, near_right),
+    ]
+}
+
+/// Whether the rows of a gutter hold ink `COLUMN_LINES` line heights tall: a bound of what `separates` asks of its two sides.
+fn tall(pieces: &[Vec<Piece>], g: &Gutter, em: f32) -> bool {
+    let rows = pieces[g.first..=g.last].iter().flatten();
+    let (top, bottom) = rows.fold((f32::MAX, f32::MIN), |(t, b), p| (t.min(p[1]), b.max(p[3])));
+    bottom - top >= COLUMN_LINES * em
+}
+
+/// Whether the two sides of a gutter read as columns: see the constants. Only the cells read as one piece (`weighted`) may be as wide
+/// in the ink they hold as on average: the nearest pieces of a table's rows are dominated by one wide header.
+fn read(left: &[Piece], right: &[Piece], g: &Gutter, weighted: bool, em: f32) -> bool {
+    let all = left.iter().chain(right).copied().reduce(union).unwrap_or_default();
+    let (a, b) = (runs(left, em), runs(right, em));
+    let (l, r) = (wide(left, right, em, |p| g.lo - p[2]), wide(right, left, em, |p| p[0] - g.hi));
     all[3] - all[1] >= COLUMN_LINES * em
-        && column(&left, &a, em)
-        && column(&right, &b, em)
+        && (l.0 || l.1 && weighted)
+        && (r.0 || r.1 && weighted)
+        && (l.0 || r.0)
+        && column(left, &a)
+        && column(right, &b)
         && shared(&a, &b) >= BESIDE_LINES * em
-        && !cells(&blocks(&left, em), &blocks(&right, em), em)
+        && !cells(&blocks(left, em), &blocks(right, em), em)
+}
+
+/// Whether a gutter separates two columns: either reading of its sides is two columns.
+fn separates(pieces: &[Vec<Piece>], g: &Gutter, found: &[Gutter], em: f32) -> bool {
+    tall(pieces, g, em) && sides(pieces, g, found).iter().zip([true, false]).any(|((left, right), weighted)| read(left, right, g, weighted, em))
 }
 
 /// The gutters of `found` that separate columns, trimmed, sorted by their middles, without the ones another accounts for: one that
 /// lies within it over all its rows puts the same lines on each side.
 fn columns(pieces: &[Vec<Piece>], found: Vec<Gutter>, em: f32) -> Vec<Gutter> {
-    let mut kept: Vec<Gutter> = found.iter().filter_map(|g| trim(pieces, g, em)).filter(|g| separates(pieces, g, em)).collect();
+    let mut kept: Vec<Gutter> = found.iter().filter_map(|g| trim(pieces, g, em)).filter(|g| separates(pieces, g, &found, em)).collect();
     kept.sort_by(|a, b| a.middle().total_cmp(&b.middle()));
     let within = |b: &Gutter, a: &Gutter| a.lo <= b.lo && b.hi <= a.hi && b.first <= a.first && a.last <= b.last;
     let spare: Vec<bool> =
@@ -793,6 +945,28 @@ mod tests {
         let first = &layout.lines[layout.lanes[0].lines[0]];
         assert!(page.glyphs[first.glyphs[0]].rect[0] > 200.0, "the right column is read first");
         assert!(page.glyphs[first.glyphs[0]].rect[0] > page.glyphs[*first.glyphs.last().unwrap()].rect[0]);
+    }
+
+    #[test]
+    fn digits_and_latin_letters_in_a_right_to_left_line_keep_their_order() {
+        // Left to right on the page: three Hebrew letters, "2 0 2 4", two Hebrew letters.
+        let glyphs: Vec<TextGlyph> =
+            ["א", "ב", "ג", "2", "0", "2", "4", "ד", "ה"].iter().enumerate().map(|(c, s)| glyph(s, c as f32 * 6.0, 0.0, [1.0, 0.0])).collect();
+        let page = text(glyphs);
+        let layout = Layout::of(&page);
+        let read: String = layout.order.iter().map(|&i| page.glyphs[i].text.to_string()).collect();
+        assert_eq!(read, "הד2024גבא");
+    }
+
+    #[test]
+    fn more_pages_than_the_default_are_kept_when_asked_for() {
+        let pages: Vec<Arc<PageText>> = (0..12).map(|_| Arc::new(text(columns(1, [1.0, 0.0])))).collect();
+        let touch = |layouts: &mut Layouts| -> Vec<Rc<Layout>> { pages.iter().enumerate().map(|(n, p)| layouts.get(n, p)).collect() };
+        let kept = |layouts: &mut Layouts| touch(layouts).iter().zip(touch(layouts)).all(|(a, b)| Rc::ptr_eq(a, &b));
+        assert!(!kept(&mut Layouts::default()), "the default keeps fewer pages than that, one after another");
+        let mut layouts = Layouts::default();
+        layouts.keep_at_least(pages.len());
+        assert!(kept(&mut layouts), "each page is laid out once");
     }
 
     #[test]
@@ -1396,5 +1570,133 @@ mod tests {
         let order = order(&parts, &[vec![0, 1], vec![0, 1], vec![0, 1], vec![0, 1]], &[false, true]);
         assert_eq!(order.len(), parts.len());
         assert!(order[..4].iter().all(|&p| parts[p].seg == parts[order[0]].seg), "one column is read whole before the others");
+    }
+
+    /// Asserts that no line holds glyphs of both `left` and `right`, and that they are in different lanes.
+    fn assert_apart(layout: &Layout, left: Range<usize>, right: Range<usize>) {
+        let holds = |line: &Line, side: &Range<usize>| line.glyphs.iter().any(|g| side.contains(g));
+        assert!(layout.lines.iter().all(|l| !(holds(l, &left) && holds(l, &right))), "a line joins the two sides");
+        assert_ne!(lane_of(layout, left.start), lane_of(layout, right.start));
+    }
+
+    /// `rows` lines of 25 glyphs, the body that the tests below put something beside.
+    fn body(rows: usize) -> Vec<TextGlyph> {
+        let mut out = Vec::new();
+        (0..rows).for_each(|r| run(&mut out, 0.0, r as f32 * 12.0, 25, [1.0, 0.0]));
+        out
+    }
+
+    #[test]
+    fn a_margin_note_beside_the_body_across_a_narrow_gutter_is_a_lane() {
+        let mut glyphs = body(12);
+        let left = glyphs.len();
+        (0..6).for_each(|r| run(&mut glyphs, 160.0, r as f32 * 12.0, 14, [1.0, 0.0]));
+        let n = glyphs.len();
+        assert_apart(&Layout::of(&text(glyphs)), 0..left, left..n);
+    }
+
+    #[test]
+    fn a_margin_with_figure_labels_among_its_notes_is_a_lane() {
+        let mut glyphs = body(12);
+        let left = glyphs.len();
+        (0..6).for_each(|r| run(&mut glyphs, 160.0, r as f32 * 12.0, 14, [1.0, 0.0]));
+        for r in 6..12 {
+            run(&mut glyphs, 170.0, r as f32 * 12.0, 1, [1.0, 0.0]);
+            run(&mut glyphs, 210.0, r as f32 * 12.0, 1, [1.0, 0.0]);
+        }
+        let n = glyphs.len();
+        assert_apart(&Layout::of(&text(glyphs)), 0..left, left..n);
+    }
+
+    #[test]
+    fn a_page_of_two_columns_of_items_in_two_columns_keeps_its_halves_apart() {
+        let mut glyphs = Vec::new();
+        for r in 0..6 {
+            for x in [0.0, 70.0] {
+                run(&mut glyphs, x, r as f32 * 12.0, 5, [1.0, 0.0]);
+            }
+        }
+        (6..12).for_each(|r| run(&mut glyphs, 0.0, r as f32 * 12.0, 16, [1.0, 0.0]));
+        let left = glyphs.len();
+        for r in 0..12 {
+            let icon = r % 3 == 0;
+            if icon {
+                run(&mut glyphs, 160.0, r as f32 * 12.0, 1, [1.0, 0.0]);
+            }
+            run(&mut glyphs, if icon { 180.0 } else { 166.0 }, r as f32 * 12.0, 25, [1.0, 0.0]);
+        }
+        let n = glyphs.len();
+        assert_apart(&Layout::of(&text(glyphs)), 0..left, left..n);
+    }
+
+    #[test]
+    fn a_paragraph_beside_a_figure_of_short_labels_is_a_lane() {
+        let mut glyphs = body(12);
+        let left = glyphs.len();
+        for (r, count) in [14, 14, 14, 14, 12, 12, 12, 12, 4, 4, 4, 4].into_iter().enumerate() {
+            run(&mut glyphs, 170.0, r as f32 * 12.0, count, [1.0, 0.0]);
+        }
+        let n = glyphs.len();
+        assert_apart(&Layout::of(&text(glyphs)), 0..left, left..n);
+    }
+
+    /// Rows of the left text (33 glyphs wide) and of the right text, with `marks` of them (the glyphs of a mark, its x) between.
+    fn text_with_marks(rows: usize, every: usize, mark: (usize, f32)) -> (Vec<TextGlyph>, usize, usize) {
+        let mut glyphs = Vec::new();
+        (0..rows).for_each(|r| run(&mut glyphs, 0.0, r as f32 * 12.0, 33, [1.0, 0.0]));
+        let left = glyphs.len();
+        for r in 0..rows {
+            if r % every == 0 {
+                run(&mut glyphs, mark.1, r as f32 * 12.0, mark.0, [1.0, 0.0]);
+            }
+        }
+        let marks = glyphs.len();
+        (0..rows).for_each(|r| run(&mut glyphs, 234.0, r as f32 * 12.0, 33, [1.0, 0.0]));
+        (glyphs, left, marks)
+    }
+
+    #[test]
+    fn line_numbers_between_two_columns_keep_them_apart() {
+        let (glyphs, left, marks) = text_with_marks(30, 5, (2, 212.0));
+        let n = glyphs.len();
+        assert_apart(&Layout::of(&text(glyphs)), 0..left, marks..n);
+    }
+
+    #[test]
+    fn bullets_hung_between_two_columns_keep_them_apart() {
+        let (glyphs, left, marks) = text_with_marks(30, 3, (1, 218.0));
+        let n = glyphs.len();
+        assert_apart(&Layout::of(&text(glyphs)), 0..left, marks..n);
+    }
+
+    #[test]
+    fn a_header_spanning_the_number_columns_of_a_table_does_not_split_it() {
+        let mut glyphs = Vec::new();
+        run(&mut glyphs, 130.0, 0.0, 29, [1.0, 0.0]);
+        for r in 1..9 {
+            run(&mut glyphs, 2.0, r as f32 * 12.0, 18, [1.0, 0.0]);
+            [130.0, 180.0, 230.0, 280.0].into_iter().for_each(|x| run(&mut glyphs, x, r as f32 * 12.0, 4, [1.0, 0.0]));
+        }
+        assert_eq!(Layout::of(&text(glyphs)).lanes.len(), 1);
+    }
+
+    #[test]
+    fn a_listing_with_ragged_code_and_trailing_comments_is_not_two_columns() {
+        let mut glyphs = Vec::new();
+        for (r, count) in [15, 5, 20, 1, 10, 1, 17, 4].into_iter().enumerate() {
+            run(&mut glyphs, 0.0, r as f32 * 12.0, count, [1.0, 0.0]);
+            run(&mut glyphs, 220.0, r as f32 * 12.0, 14, [1.0, 0.0]);
+        }
+        assert_eq!(Layout::of(&text(glyphs)).lanes.len(), 1);
+    }
+
+    #[test]
+    fn a_single_spaced_table_of_ragged_cells_is_not_two_columns() {
+        let mut glyphs = Vec::new();
+        for (r, count) in [5, 7, 15, 17, 4, 5, 16].into_iter().enumerate() {
+            run(&mut glyphs, 0.0, r as f32 * 12.0, count, [1.0, 0.0]);
+            run(&mut glyphs, 200.0, r as f32 * 12.0, 25, [1.0, 0.0]);
+        }
+        assert_eq!(Layout::of(&text(glyphs)).lanes.len(), 1);
     }
 }

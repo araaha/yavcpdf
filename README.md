@@ -122,7 +122,7 @@ Not supported
 - Printing
 - Panning the overview sideways on its own: in `"view"` it follows the main view's x, and with a numeric `overview.zoom` above 1 the page's edges are hidden
 - Reloading a document read from standard input
-- Rectangular (block) selection; a selection across pages, from one column into the next, or in right-to-left or vertical writing follows the PDF's text order
+- Rectangular (block) selection and vertical writing (turned text is read column by column from left to right, so Japanese columns come out in the opposite order); a figure set into a paragraph is read where it stands, beside the paragraph; a caption or margin note that is only a few lines long, or very close to the text beside it, can be read together with that text, line by line
 - Text in scanned documents; there is no OCR, and smart jump needs text
 - Copying a stacked fraction inline when its bar is not a drawn rule (it copies as laid out), or when only one of its parts is selected
 
