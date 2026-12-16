@@ -23,6 +23,7 @@ mod history;
 mod info;
 mod input;
 mod keymap;
+mod layout;
 mod menu;
 mod overview;
 mod panel;

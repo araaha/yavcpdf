@@ -112,9 +112,16 @@ impl Cache {
 /// lines of prose beside its ends: they are not fractions.
 pub fn fractions(text: &PageText, bars: &[Bar]) -> Vec<Fraction> {
     let mut found: Vec<Fraction> = Vec::new();
-    let lines = crate::select::lines(text);
+    if bars.is_empty() {
+        return found;
+    }
+    let layout = crate::layout::Layout::of(text);
     for bar in bars {
-        let height_of = |i: usize| crate::select::line_of(&lines, i).map_or(text.glyphs[i].rect[3] - text.glyphs[i].rect[1], |k| lines[k].height());
+        let height_of = |i: usize| {
+            layout
+                .line_of(i)
+                .map_or(text.glyphs[i].rect[3] - text.glyphs[i].rect[1], |k| (layout.lines[k].rect[3] - layout.lines[k].rect[1]).max(0.1))
+        };
         let candidate = |g: &crate::text::TextGlyph| {
             let across = (g.rect[0] + g.rect[2]) / 2.0;
             !g.text.trim().is_empty() && g.direction()[0] > 0.9 && across >= bar.x0 && across <= bar.x1

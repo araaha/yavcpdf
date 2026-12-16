@@ -107,6 +107,7 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
 - `status.rs`: the text of the status bar
 - `select.rs`: what a text selection covers: the page's rows in visual reading order (tables row by row, figures beside
   their paragraph as a block of their own), the order every selection, motion and copy follows
+- `layout.rs`: a page's text in lanes and lines by position (columns cut at their gutters, turned text apart), in reading order
 - `fraction.rs`: stacked fractions, found from the rules the page draws and copied inline as `numerator/denominator`
 - `text.rs`: a page's text as it is kept: PdfCraft's, made compact when it arrives, with what selection, search and copy ask of it
 - `search.rs`, `hint.rs`, `smart.rs`, `overview.rs`, `contents.rs`, `bookmarks.rs`, `recent.rs`,
