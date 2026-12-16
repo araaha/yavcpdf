@@ -329,6 +329,8 @@ pub enum Mode {
     Hint(HintState),
     Place(PlaceState),
     Visual(VisualState),
+    /// A box marked on a page, to copy the text inside.
+    Region(crate::region::Region),
     /// An annotation being edited, which only the edit keys act on.
     Edit(crate::edit::EditState),
     Toc(TocState),

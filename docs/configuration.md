@@ -55,7 +55,7 @@ line at the edge of the character; `"block"`, which fills the character; or
 `"outline"`, its box.
 
 **`view.follow_centred`** (default false) when true keeps what you are moving, in edit mode,
-visual mode, search and the place preview, vertically centred in the window on
+visual mode, search, the place preview and the active corner of a region, vertically centred in the window on
 every step. When false, the view scrolls only once it leaves the screen (the
 place preview scrolls just enough). Clicking or dragging an annotation with
 the mouse does not re-centre the view, and neither does resizing: the view
@@ -115,6 +115,7 @@ The keys that only work in one mode have a table of their own:
 | Table | Works |
 | --- | --- |
 | `[keys.visual]` | In [visual mode](features.md#visual-mode); `enter` starts it |
+| `[keys.region]` | While a [region is marked](features.md#marking-a-region); `enter` starts it |
 | `[keys.annotation]` | While [editing an annotation](features.md#editing-annotations) |
 | `[keys.place]` | While [placing an item](features.md#fill--sign) from the keyboard |
 | `[keys.edit]` | Where you [type text](keys.md#editing-text) |
@@ -126,14 +127,14 @@ something else in normal mode.
 
 In the `:` menu, an action from a table is called `table_name`: `highlight` under
 `[keys.tool]` is `:tool_highlight`. The exceptions are `[keys.visual] enter`,
-which is `:visual`, and `[keys.overview] open`, which is `:overview`.
+which is `:visual`, `[keys.region] enter`, which is `:region`, and `[keys.overview] open`, which is `:overview`.
 
 A few things to know:
 
 - <kbd>Esc</kbd> and <kbd>Ctrl</kbd>+<kbd>C</kbd> are the `cancel` action.
 - A key that types a character can't be used under `[keys.edit]`.
-- In visual mode and while editing an annotation, keys are read one at a time,
-  so only single-key bindings work there.
+- In visual mode, while editing an annotation and under `[keys.region]`, keys are
+  read one at a time, so only single-key bindings work there.
 - In the [`:info`](keys.md#the-info-panel) panel, `yank` copies, and the
   closing keys always work first. With `yank = ["gy"]`, <kbd>g</kbd> waits for
   the <kbd>y</kbd> and no longer goes to the first row.

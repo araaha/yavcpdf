@@ -51,6 +51,7 @@ pub enum Action {
     HintSelect,
     Visual,
     VisualLine,
+    Region,
     HintLink,
     HintForm,
     Yank,
@@ -147,6 +148,12 @@ pub enum Action {
     VisualUnderline,
     VisualStrike,
     VisualHint,
+    RegionLeft,
+    RegionRight,
+    RegionUp,
+    RegionDown,
+    RegionSwap,
+    RegionYank,
     AnnotationLeft,
     AnnotationRight,
     AnnotationUp,
@@ -163,7 +170,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 146] = [
+    pub const ALL: [Self; 153] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -202,6 +209,7 @@ impl Action {
         Self::HintSelect,
         Self::Visual,
         Self::VisualLine,
+        Self::Region,
         Self::HintLink,
         Self::HintForm,
         Self::Yank,
@@ -298,6 +306,12 @@ impl Action {
         Self::VisualUnderline,
         Self::VisualStrike,
         Self::VisualHint,
+        Self::RegionLeft,
+        Self::RegionRight,
+        Self::RegionUp,
+        Self::RegionDown,
+        Self::RegionSwap,
+        Self::RegionYank,
         Self::AnnotationLeft,
         Self::AnnotationRight,
         Self::AnnotationUp,
@@ -354,6 +368,7 @@ impl Action {
             Self::HintSelect => "hint_select",
             Self::Visual => "visual",
             Self::VisualLine => "visual_line",
+            Self::Region => "region",
             Self::HintLink => "hint_link",
             Self::HintForm => "hint_form",
             Self::Yank => "yank",
@@ -450,6 +465,12 @@ impl Action {
             Self::VisualUnderline => "visual_underline",
             Self::VisualStrike => "visual_strike",
             Self::VisualHint => "visual_hint",
+            Self::RegionLeft => "region_left",
+            Self::RegionRight => "region_right",
+            Self::RegionUp => "region_up",
+            Self::RegionDown => "region_down",
+            Self::RegionSwap => "region_swap",
+            Self::RegionYank => "region_yank",
             Self::AnnotationLeft => "annotation_left",
             Self::AnnotationRight => "annotation_right",
             Self::AnnotationUp => "annotation_up",
@@ -476,12 +497,13 @@ impl Action {
         !matches!(self, Self::Command | Self::Cancel) && !self.scoped()
     }
 
-    /// Whether this works in one mode alone, the text fields, the placing of an item, visual mode or the editing of an
+    /// Whether this works in one mode alone, the text fields, the placing of an item, visual mode, a marked region or the editing of an
     /// annotation, so it can share keys with what the same keys do in normal mode.
     pub fn scoped(self) -> bool {
         self.edit().is_some()
             || matches!(self, Self::PlaceLeft | Self::PlaceRight | Self::PlaceUp | Self::PlaceDown)
             || self.visual_only()
+            || self.region_only()
             || self.annotation_only()
     }
 
@@ -502,6 +524,11 @@ impl Action {
                 | Self::AnnotationWordEnd
                 | Self::AnnotationSwapEnd
         )
+    }
+
+    /// Whether this works while a region is marked alone.
+    fn region_only(self) -> bool {
+        matches!(self, Self::RegionLeft | Self::RegionRight | Self::RegionUp | Self::RegionDown | Self::RegionSwap | Self::RegionYank)
     }
 
     /// Whether this works in visual mode alone.
@@ -1252,7 +1279,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 14 + 12);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 16 + 4 + 14 + 6 + 12);
     }
 
     #[test]
@@ -1422,6 +1449,24 @@ mod tests {
         ] {
             assert!(map.is(&stroke(key), place), "{key}");
             assert_eq!(map.exact(&[stroke(key)]), Some(Bound::Action(scroll)), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_region_keys_are_scoped_and_r_starts_one() {
+        let map = default_keymap();
+        assert_eq!(map.exact(&[stroke("r")]), Some(Bound::Action(Action::Region)));
+        assert!(Action::Region.is_listed());
+        for (key, region) in [
+            ("h", Action::RegionLeft),
+            ("j", Action::RegionDown),
+            ("k", Action::RegionUp),
+            ("l", Action::RegionRight),
+            ("o", Action::RegionSwap),
+            ("y", Action::RegionYank),
+        ] {
+            assert!(map.is(&stroke(key), region) && region.scoped() && !region.is_listed(), "{key}");
+            assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == region), "{key} leaks into normal mode");
         }
     }
 

@@ -28,7 +28,7 @@ prefetch_text = true      # read every page's text in the background, for search
 texture_budget_mb = 128
 smartcase = true          # an upper-case letter makes a search case sensitive
 decorations = false       # window title bar
-follow_centred = false    # true keeps what edit, visual, search and place follow vertically centred on every step
+follow_centred = false    # true keeps what edit, visual, search, place and the region corner follow vertically centred on every step
 restore_position = true   # reopen a document where you left it
 highlight_links = true    # tint links to places in the document; `toggle_links` turns it off
 highlight_fields = true   # tint the fields of a form; `toggle_fields` turns it off
@@ -82,8 +82,8 @@ font_size = 18.0       # label size at 100% zoom, in points; the largest before 
 scale = true           # shrink labels as you zoom out; false gives font_size * scale_factor, at least min_font_size
 min_font_size = 4.0    # the smallest label size shown, a hard floor
 scale_factor = 1.0     # multiplies the size before the min_font_size floor
-grid_size = 50.0       # the side of a cell of the grid that the place keys cut the current page into, in page points; at least 5, so that the grid stays small
-place_step = 4.0       # how far the place keys (left, right, up and down under [keys.place]) move the preview, in page points
+grid_size = 50.0       # the side of a cell of the grid that the place keys and the region (`r`) cut the current page into, in page points; at least 5, so that the grid stays small
+place_step = 4.0       # how far the place keys (left, right, up and down under [keys.place]) move the preview, and the region keys the active corner, in page points
 
 [hotbar]
 position = "bottom"       # top, bottom, left or right
@@ -283,6 +283,18 @@ left = ["h"]
 right = ["l"]
 up = ["k"]
 down = ["j"]
+
+# Marking a region of the page: `enter` shows the grid of the place keys; pick one label for a corner and another for the opposite one
+# (the first label gives its cell's top-left corner, the second the far corner of its cell, so that cell is inside the region). The rest work only while a region is marked: they move the corner that is
+# active, by `hints.place_step`, switch to the other corner, or copy the text inside.
+[keys.region]
+enter = ["r"]
+left = ["h", "<left>"]
+right = ["l", "<right>"]
+up = ["k", "<up>"]
+down = ["j", "<down>"]
+swap = ["o"]
+yank = ["y"]
 
 # Visual mode: `enter` starts it (with a selection already, from it); the rest work only there, moving the caret or acting on what it selects.
 [keys.visual]

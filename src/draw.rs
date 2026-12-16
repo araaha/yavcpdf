@@ -12,8 +12,13 @@ use crate::hint::{
     HintState, LabelLayout, Metrics, PAD, Purpose, Target, TargetKind, fitted_size, ink_extent, label_chars, label_layout, next_and_later,
 };
 use crate::present::{PREFETCH_AHEAD, PREFETCH_BEHIND};
+use crate::region::{Corner, Region};
 use crate::store::{Annotation, HighlightStyle, MarkKind, NOTE_SIDE, Portal, mark_rect};
 use crate::view::{View, rotate_point, tile_side, tile_uv, tiles_crossing, visible_pixels};
+
+/// The sides in screen points of the square on the active corner of a region, and of the hollow one on the other.
+const CORNER_ACTIVE: f32 = 14.0;
+const CORNER_IDLE: f32 = 8.0;
 
 const UV: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
 /// Pages up to this long in device pixels are rendered whole: a tile costs an interpretation of
@@ -384,8 +389,11 @@ impl App {
         if let Mode::Hint(state) = &self.mode {
             self.draw_hints(&painter, &view, state);
         }
-        if let Mode::Place(state) = &self.mode {
-            self.draw_place_preview(&painter, &view, state);
+        match &self.mode {
+            Mode::Place(state) => self.draw_place_preview(&painter, &view, state),
+            Mode::Region(region) => self.draw_region(&painter, &view, region),
+            Mode::Hint(HintState { corner: Some((page, at)), .. }) => self.draw_corner(&painter, &view, *page, *at, CORNER_ACTIVE),
+            _ => {}
         }
         if let Mode::Bar(Bar { kind: BarKind::Entry(entry), field, .. }) = &self.mode
             && entry.kind == EntryKind::Text
@@ -455,6 +463,35 @@ impl App {
         }
         let (top, lines) = self.text_layout_sized(entry.page, entry.at, text, size);
         self.draw_text_preview(painter, view, entry.page, top, size, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+
+    /// A square of `side` screen points on the corner `at` of `page`, in the accent colour.
+    fn draw_corner(&self, painter: &Painter, view: &View, page: usize, at: [f32; 2], side: f32) {
+        if !view.visible_pages(&self.doc.layout).contains(&page) {
+            return;
+        }
+        let accent = self.config.active_theme().ui_accent.egui();
+        let square = Rect::from_center_size(view.transform(&self.doc.layout, page).point(at), Vec2::splat(side));
+        if side >= CORNER_ACTIVE {
+            painter.rect_filled(square, 0.0, accent);
+        } else {
+            painter.rect_stroke(square, 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Middle);
+        }
+    }
+
+    /// The marked region: filled and bordered, the active corner a larger filled square and the other a small hollow one.
+    fn draw_region(&self, painter: &Painter, view: &View, region: &Region) {
+        if !view.visible_pages(&self.doc.layout).contains(&region.page) {
+            return;
+        }
+        let theme = self.config.active_theme();
+        let rect = view.transform(&self.doc.layout, region.page).rect(region.rect());
+        painter.rect_filled(rect, 0.0, theme.selection.egui());
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.5, theme.ui_accent.egui()), egui::StrokeKind::Inside);
+        for corner in [Corner::First, Corner::Second] {
+            let side = if corner == region.active { CORNER_ACTIVE } else { CORNER_IDLE };
+            self.draw_corner(painter, view, region.page, region.corner(corner), side);
+        }
     }
 
     /// Where the item being placed will go: the item itself, outlined in the accent colour.

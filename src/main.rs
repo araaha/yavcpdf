@@ -31,6 +31,7 @@ mod present;
 mod protect;
 mod recent;
 mod reflow;
+mod region;
 mod search;
 mod select;
 mod smart;

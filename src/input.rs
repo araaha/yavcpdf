@@ -68,6 +68,10 @@ const VISUAL_ACTIONS: [Action; 17] = [
     Action::VisualLine,
 ];
 
+/// The keys that move the active corner of a region, and the way on screen (x right, y down).
+const REGION_MOVES: [(Action, [f32; 2]); 4] =
+    [(Action::RegionLeft, [-1.0, 0.0]), (Action::RegionRight, [1.0, 0.0]), (Action::RegionUp, [0.0, -1.0]), (Action::RegionDown, [0.0, 1.0])];
+
 /// How the menu's highlight moves for a key: Up and Ctrl-p back, Down and Ctrl-n forward.
 fn menu_move(stroke: &Stroke) -> Option<isize> {
     if stroke.is("down") || stroke.is_ctrl("n") {
@@ -163,6 +167,7 @@ impl App {
             Mode::Hint(_) => self.hint_key(ctx, &stroke),
             Mode::Place(_) => self.place_key(&stroke),
             Mode::Visual(_) => self.visual_key(ctx, &stroke),
+            Mode::Region(_) => self.region_key(ctx, &stroke),
             Mode::Edit(_) => self.edit_key(&stroke),
             Mode::Toc(_) => self.toc_key(&stroke),
             Mode::Bookmarks(_) => self.picker_key(Picker::Bookmarks, &stroke),
@@ -452,7 +457,7 @@ impl App {
     pub fn clear_selection(&mut self) {
         self.selection = None;
         self.copied.set(None);
-        if matches!(self.mode, Mode::Visual(_)) {
+        if matches!(self.mode, Mode::Visual(_) | Mode::Region(_)) || matches!(&self.mode, Mode::Hint(h) if h.purpose == Purpose::Region) {
             self.mode = Mode::Normal;
         }
     }
@@ -559,6 +564,24 @@ impl App {
                 (state.caret, state.goal_x) = visual::step_n(&self.doc.text, self.layouts.get_mut(), caret.0, motion, caret.1, count.unwrap_or(1));
                 self.sync_visual();
             }
+        }
+    }
+
+    // A region of a page.
+
+    fn region_key(&mut self, ctx: &egui::Context, stroke: &Stroke) {
+        let Mode::Region(region) = &mut self.mode else { return };
+        if self.keymap.cancels(stroke) {
+            self.mode = Mode::Normal;
+        } else if self.keymap.is(stroke, Action::RegionYank) {
+            self.yank_region(ctx);
+        } else if self.keymap.is(stroke, Action::RegionSwap) {
+            region.swap();
+            self.reveal_region_corner();
+        } else if let Some((_, dir)) = REGION_MOVES.into_iter().find(|(action, _)| self.keymap.is(stroke, *action)) {
+            self.nudge_region(dir);
+        } else if [Action::VisualHighlight, Action::VisualUnderline, Action::VisualStrike].into_iter().any(|a| self.keymap.is(stroke, a)) {
+            self.say("a region has no highlight");
         }
     }
 
@@ -970,7 +993,7 @@ impl App {
             self.pointer_edit(&response);
             return;
         }
-        if matches!(self.mode, Mode::Place(_) | Mode::Visual(_)) {
+        if matches!(self.mode, Mode::Place(_) | Mode::Visual(_) | Mode::Region(_)) {
             // The keys place the item, or move the caret; the pointer does nothing meanwhile.
             self.hover = None;
             return;

@@ -126,6 +126,50 @@ A few limits:
   nothing.
 - A web search whose keys start with a visual-mode key can't be used here.
 
+## Marking a region
+
+<kbd>r</kbd> copies the text inside a box you mark on the page, which is
+handy where a selection would take a whole column or run into the next one. It
+is made in two steps, both from the keyboard.
+
+1. The grid of the place keys (`hints.grid_size`) is drawn over the current
+   page. Type the label of the cell for the first corner: the corner is the top
+   left of that cell on screen. A filled square marks it, and the status bar asks for the opposite one.
+2. Type the label of a second cell. The box runs from the first corner to the
+   far corner of that cell, the one that lies away from the first, so the box always holds the whole
+   second cell: pick the last cell of a row or a column and the box reaches the
+   page's right or bottom edge. The grid only covers the part of the page in
+   view, so zoom out, or move the corner with the keys below, to reach a part
+   that is off screen.
+
+The box is drawn in the theme's `selection` colour with a border. The active
+corner is the larger filled square and the other a small hollow one, and the
+status bar reads `region corner 1 of 2` or `region corner 2 of 2`. The box is
+kept in page points, so zooming and scrolling do not move it, and it stays on
+one page: it cannot cross pages, also in two-page view. Rotating the pages,
+changing the page layout and reloading the document cancel it.
+
+- <kbd>h</kbd>, <kbd>j</kbd>, <kbd>k</kbd>, <kbd>l</kbd> and the arrows move the
+  active corner by `hints.place_step` page points (4 by default), as they do the
+  preview of a placed item, and never off the page. The directions are those on
+  screen, whatever the rotation.
+- <kbd>o</kbd> makes the other corner the active one.
+- <kbd>y</kbd> copies the text and leaves. The status bar says how many lines were
+  copied, or that there is no text in the box or that the page's text is not
+  read yet, in which case the box stays so you can move it.
+- <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels, at every step.
+- The keys that highlight a selection do nothing on a region, and say so.
+
+**What is copied.** The glyphs whose centre is inside the box, in the order of
+the page's layout (see [visual mode](#visual-mode)), a line of the layout to a
+line of text with its line breaks kept. Nothing is joined into paragraphs and no
+hyphen is undone; `view.copy_reflow` does not apply. A gap between glyphs of a
+line is a space. Each line is indented by how far its left edge lies from the
+leftmost line's, in spaces of the median glyph width. Text that stands on
+one row of the page but that the layout puts in two columns comes out as two
+lines, in the layout's order. The
+keys are under `[keys.region]` ([Configuration](configuration.md)).
+
 ## Hints
 
 Hints put a short label on things so you can pick one by typing it. They cover

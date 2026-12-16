@@ -89,6 +89,20 @@ character or by line. These keys work only inside it, and are set under
 | <kbd>v</kbd> / <kbd>V</kbd> | Switch to character-wise (stream) / line-wise (whole lines inside the lane), or leave if already in it |
 | <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave and clear the selection |
 
+### Marking a region
+
+<kbd>r</kbd> marks a box on the current page and copies the text inside it. Two
+hint labels from the grid of the place keys pick its corners; these keys then
+work only while the box is marked, and are set under `[keys.region]`.
+
+| Keys | Action |
+| --- | --- |
+| <kbd>r</kbd> | Show the grid, pick a label for one corner and another for the opposite one ([Marking a region](features.md#marking-a-region)) |
+| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Move the active corner left or right / down or up, by `hints.place_step` page points |
+| <kbd>o</kbd> | Make the other corner the active one |
+| <kbd>y</kbd> | Copy the text inside the box, as lines, and leave |
+| <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave, at any step, including while picking from the grid |
+
 ### Annotating
 
 | Keys | Action |

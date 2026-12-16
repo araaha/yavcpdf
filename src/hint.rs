@@ -241,6 +241,8 @@ pub enum Purpose {
     Form,
     /// A cell of a grid over the page, to place this item at its centre.
     Grid(PlaceItem),
+    /// A cell of a grid over the page whose corner is one corner of a region: the first pick, then the opposite one.
+    Region,
 }
 
 impl Purpose {
@@ -271,11 +273,13 @@ pub struct HintState {
     pub start: Option<(usize, usize, usize)>,
     /// The visual mode to go back to when the hints end, for `Purpose::VisualCaret`.
     pub resume: Option<crate::app::VisualState>,
+    /// The first corner of a region, once it is picked: the page and the point.
+    pub corner: Option<(usize, [f32; 2])>,
 }
 
 impl HintState {
     pub fn new(purpose: Purpose) -> Self {
-        Self { purpose, targets: Vec::new(), ready: false, typed: String::new(), start: None, resume: None }
+        Self { purpose, targets: Vec::new(), ready: false, typed: String::new(), start: None, resume: None, corner: None }
     }
 
     /// Gives the targets their labels in order: numbers for links, letters of `alphabet` otherwise.

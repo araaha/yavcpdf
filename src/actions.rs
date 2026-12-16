@@ -21,6 +21,7 @@ use crate::form::Report;
 use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::keymap::{Action, Bound};
 use crate::protect::{Job, Security};
+use crate::region::{self, Region};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
@@ -599,6 +600,10 @@ impl App {
             Action::HintSelect => self.mode = Mode::Hint(HintState::new(Purpose::Select)),
             Action::Visual => self.start_visual(false),
             Action::VisualLine => self.start_visual(true),
+            Action::Region => {
+                self.selection = None;
+                self.mode = Mode::Hint(HintState::new(Purpose::Region));
+            }
             Action::SmartJump => self.mode = Mode::Hint(HintState::new(Purpose::Smart)),
             Action::SmartReferences => self.mode = Mode::Hint(HintState::new(Purpose::References)),
             Action::Overview => self.mode = Mode::Hint(HintState::new(Purpose::Overview)),
@@ -1863,7 +1868,7 @@ impl App {
             Purpose::Select | Purpose::Visual | Purpose::VisualCaret => self.word_targets(&areas),
             Purpose::VisualLine => self.line_targets(&areas),
             Purpose::Place => self.place_targets(&areas),
-            Purpose::Grid(_) => self.grid_targets(&areas),
+            Purpose::Grid(_) | Purpose::Region => self.grid_targets(&areas),
             Purpose::Link => self.link_targets(&areas),
             Purpose::Form => self.form_targets(&areas),
             Purpose::DeleteAnnotation | Purpose::EditAnnotation => self.annotation_targets(&areas),
@@ -1890,7 +1895,7 @@ impl App {
                 Purpose::DeleteAnnotation | Purpose::EditAnnotation => "no annotations here",
                 Purpose::Smart | Purpose::Overview => "no references here",
                 Purpose::References => "nothing here that is referred to",
-                Purpose::Grid(_) => "nothing in view",
+                Purpose::Grid(_) | Purpose::Region => "nothing in view",
             });
             return;
         }
@@ -1926,6 +1931,53 @@ impl App {
         self.sync_visual();
     }
 
+    /// The cell `target` of the grid is a corner of the region: the first pick sets one corner at the cell's top left on screen, the
+    /// second the far corner of its cell (the one farthest from the first), so that the region holds the second cell whole.
+    fn pick_region_corner(&mut self, target: &Target) {
+        let size = self.doc.layout.page_sizes.get(target.page).copied().unwrap_or_default();
+        let Mode::Hint(state) = &mut self.mode else { return };
+        state.typed.clear();
+        if let Some((page, first)) = state.corner {
+            self.mode = Mode::Region(Region::new(page, size, first, region::far_corner(first, target.rect)));
+            self.reveal_region_corner();
+        } else {
+            state.corner = Some((target.page, hint::top_left_corner(self.doc.layout.rotation, size, target.rect)));
+        }
+    }
+
+    /// Scrolls to the active corner of the region.
+    pub fn reveal_region_corner(&mut self) {
+        let Mode::Region(region) = &self.mode else { return };
+        let [x, y] = region.corner(region.active);
+        self.view.reveal(&self.doc.layout, region.page, [x - 1.0, y - 1.0, x + 1.0, y + 1.0], self.config.view.follow_centred);
+    }
+
+    /// Moves the active corner of the region one step on screen in `dir`.
+    pub fn nudge_region(&mut self, dir: [f32; 2]) {
+        let Mode::Region(region) = &mut self.mode else { return };
+        region.nudge(self.doc.layout.rotation, dir, self.config.hints.place_step);
+        self.reveal_region_corner();
+    }
+
+    /// Copies the text inside the region and leaves it, or says why there is nothing to copy.
+    pub fn yank_region(&mut self, ctx: &egui::Context) {
+        let Mode::Region(region) = &self.mode else { return };
+        let Some(text) = self.doc.text.get(region.page).and_then(Option::as_ref).cloned() else {
+            self.say("the text of this page is not read yet");
+            return;
+        };
+        let layout = self.layouts.get_mut().get(region.page, &text);
+        let copied = region::region_text(&text, &layout, &region::glyphs_inside(&text, &layout, region.rect()));
+        if copied.is_empty() {
+            self.say("no text in the region");
+            return;
+        }
+        let lines = copied.lines().count();
+        ctx.copy_text(copied);
+        self.mode = Mode::Normal;
+        self.say(format!("copied {lines} {}", if lines == 1 { "line" } else { "lines" }));
+    }
+
     /// Acts on a chosen label.
     pub fn hint_chosen(&mut self, ctx: &egui::Context, target: &Target) {
         let purpose = if let Mode::Hint(state) = &self.mode { state.purpose } else { Purpose::Select };
@@ -1943,6 +1995,10 @@ impl App {
             let mut state = PlaceState { page: target.page, at, item, field: None };
             state.at = self.shown_place(&state);
             self.mode = Mode::Place(state);
+            return;
+        }
+        if let (Purpose::Region, TargetKind::Cell) = (purpose, target.kind) {
+            self.pick_region_corner(target);
             return;
         }
         if let (Purpose::Visual | Purpose::VisualLine, TargetKind::Word(first, last)) = (purpose, target.kind) {

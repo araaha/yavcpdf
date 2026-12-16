@@ -383,14 +383,15 @@ pub struct Config {
 }
 
 /// The prefixes of the actions bound in a table of their own, `[keys.visual]` for `visual_left`.
-const KEY_TABLES: [&str; 7] = ["visual", "annotation", "edit", "place", "fill", "tool", "overview"];
+const KEY_TABLES: [&str; 8] = ["visual", "region", "annotation", "edit", "place", "fill", "tool", "overview"];
 /// Actions that start with one of those prefixes and stay flat, as `visual_line = [...]`.
 const FLAT_PREFIXED: [&str; 4] = ["visual_line", "edit_annotation", "edit_portal", "goto_overview"];
 
-/// The action a `[keys.table]` entry binds: `visual.enter` is `visual`, `overview.open` is `overview`, else `table_sub`.
+/// The action a `[keys.table]` entry binds: `visual.enter` is `visual`, `region.enter` is `region`, `overview.open` is `overview`, else `table_sub`.
 fn nested_action(table: &str, sub: &str) -> Option<Action> {
     let name = match (table, sub) {
         ("visual", "enter") => "visual".to_owned(),
+        ("region", "enter") => "region".to_owned(),
         ("overview", "open") => "overview".to_owned(),
         _ => format!("{table}_{sub}"),
     };
@@ -406,6 +407,7 @@ fn is_flat(name: &str) -> bool {
 pub(crate) fn key_name(name: &str) -> String {
     match name {
         "visual" => "visual.enter".to_owned(),
+        "region" => "region.enter".to_owned(),
         "overview" => "overview.open".to_owned(),
         _ if is_flat(name) => name.to_owned(),
         _ => KEY_TABLES.iter().find_map(|t| name.strip_prefix(&format!("{t}_")).map(|sub| format!("{t}.{sub}"))).unwrap_or_else(|| name.to_owned()),
