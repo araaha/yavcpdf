@@ -43,8 +43,8 @@ pub fn note_corner(at: [f32; 2], side: f32, size: [f32; 2]) -> [f32; 2] {
 const COMMENT_MARGIN: f32 = 3.0;
 
 /// Where the icons of the comments on `page` (of a page of `size`), in boxes `side` points on a side, have their top left, with the id of the highlight each is
-/// for. An icon is in the margin nearer the middle of its highlight's lines (the right one when level), level with the first
-/// line and always on the page. One that would cover another goes down below it, as far as the page allows.
+/// for. An icon is in the margin nearer the middle of its highlight's lines (the right one when level), its ink ending where the
+/// first line does, and always on the page. One that would cover another goes down below it, as far as the page allows.
 pub fn comment_icons(annotations: &[Annotation], page: usize, size: [f32; 2], side: f32) -> Vec<(u64, [f32; 2])> {
     let mut placed: Vec<(u64, [f32; 2])> = Vec::new();
     let commented = annotations.iter().filter(|a| a.page() == page);
@@ -58,7 +58,7 @@ pub fn comment_icons(annotations: &[Annotation], page: usize, size: [f32; 2], si
         let left = (bounds[0] + bounds[2]) / 2.0 < size[0] / 2.0;
         let x = if left { COMMENT_MARGIN } else { size[0] - COMMENT_MARGIN - side }.clamp(0.0, (size[0] - side).max(0.0));
         let lowest = (size[1] - side).max(0.0);
-        let wanted = first[1].clamp(0.0, lowest);
+        let wanted = (first[3] - note_ink([0.0, 0.0], side)[3]).clamp(0.0, lowest);
         let corners = placed.iter().map(|(_, c)| *c).chain(notes.iter().copied());
         let beside: Vec<f32> = corners.filter(|c| (c[0] - x).abs() < side).map(|c| c[1]).collect();
         let free = |y: &f32| beside.iter().all(|c| (c - y).abs() >= side - 0.01);
@@ -1099,7 +1099,7 @@ mod tests {
         }
         let at = |id: u64| icons.iter().find(|(i, _)| *i == id).unwrap().1;
         assert!(at(1)[0] < page[0] / 2.0 && at(20)[0] > page[0] / 2.0);
-        assert!(at(2)[1] <= 40.0, "the first is level with its line");
+        assert!((note_ink(at(2), side)[3] - 48.0).abs() < 0.01, "the first ends where its line does");
         assert!(comment_icons(&marks, 1, page, side).is_empty(), "none for another page");
     }
 
