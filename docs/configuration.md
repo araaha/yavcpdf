@@ -50,7 +50,7 @@ upper half. Set 100 to put targets at the top of the window instead.
   fits the width, 2 zooms in twice as much, 0.5 shows twice as much around the
   place. The page is centred, and above 1 its sides are cut off.
 
-**`view.image_dpi`** (default 200, from 36 to 600) is the resolution of the
+**`view.image_dpi`** (default 600, from 36 to 1200) is the resolution of the
 image <kbd>Y</kbd> copies of a [region or a selection](features.md#copying-an-image).
 It is lowered for a box that would have over 8 million pixels or over 4096 on a
 side. The keys are `yank_image` under `[keys.region]` and `[keys.visual]`.

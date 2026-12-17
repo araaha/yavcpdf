@@ -504,8 +504,8 @@ impl Config {
         if !self.view.note_icon_size.is_finite() || !(4.0..=72.0).contains(&self.view.note_icon_size) {
             return Err(format!("view.note_icon_size = {} is out of range: use 4 to 72", self.view.note_icon_size));
         }
-        if !self.view.image_dpi.is_finite() || !(36.0..=600.0).contains(&self.view.image_dpi) {
-            return Err(format!("view.image_dpi = {} is out of range: use 36 to 600", self.view.image_dpi));
+        if !self.view.image_dpi.is_finite() || !(36.0..=1200.0).contains(&self.view.image_dpi) {
+            return Err(format!("view.image_dpi = {} is out of range: use 36 to 1200", self.view.image_dpi));
         }
         if !self.view.jump_position.is_finite() || !(0.0..=100.0).contains(&self.view.jump_position) {
             return Err(format!("view.jump_position = {} is out of range: use 0 to 100", self.view.jump_position));
@@ -888,8 +888,8 @@ mod tests {
 
     #[test]
     fn image_dpi_must_be_a_sensible_resolution() {
-        assert!(Config::load_str("[view]\nimage_dpi = 36").is_ok() && Config::load_str("[view]\nimage_dpi = 600").is_ok());
-        for bad in ["0", "35", "601", "nan", "inf"] {
+        assert!(Config::load_str("[view]\nimage_dpi = 36").is_ok() && Config::load_str("[view]\nimage_dpi = 1200").is_ok());
+        for bad in ["0", "35", "1201", "nan", "inf"] {
             let error = Config::load_str(&format!("[view]\nimage_dpi = {bad}")).unwrap_err().to_string();
             assert!(error.contains("view.image_dpi"), "{bad}: {error}");
         }

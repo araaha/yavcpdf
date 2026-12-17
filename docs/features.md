@@ -182,7 +182,7 @@ box is the one round the selected glyphs, with 2 points to spare so that no
 glyph is cut; a selection across pages has no image, and says so.
 
 - It is the page as the PDF draws it, in the PDF's own colours whatever the
-  theme, at `view.image_dpi` (200 by default). The PDF's own annotations and the
+  theme, at `view.image_dpi` (600 by default). The PDF's own annotations and the
   form values you have typed, once they are applied, are in it; your highlights,
   underlines, drawings and notes, which yavcpdf keeps beside the PDF, are not.
   If a form is still being updated, <kbd>Y</kbd> says so: press it again.

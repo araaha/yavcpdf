@@ -38,7 +38,7 @@ border = 1.0              # width of the outline, 0 to 8, around the menu, hotba
 note_icon_size = 20.0     # side of the icon of sticky notes and comments, on screen and in the exported PDF, in page points, 4 to 72
 jump_position = 50        # where a jump to a link, smart jump or contents entry puts its target, and the overview and Enter from it: percent of the window height from the bottom (0) to the top (100); 50 centres it
 copy_reflow = true        # copying joins a paragraph's lines and undoes hyphenation
-image_dpi = 200           # the resolution of the image `Y` copies of a region or a selection, 36 to 600; lowered when the image would be over 8 million pixels or 4096 on a side
+image_dpi = 600           # the resolution of the image `Y` copies of a region or a selection, 36 to 1200; lowered when the image would be over 8 million pixels or 4096 on a side
 two_page = false          # show pages side by side in pairs; `toggle_two_page` switches, kept per document
 cover_alone = true        # with two_page, the first page sits alone on the right, as in a printed book; `toggle_cover` switches
 
