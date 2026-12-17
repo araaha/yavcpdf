@@ -3,7 +3,6 @@ use std::fmt::Write;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
@@ -20,7 +19,7 @@ use crate::doc::{Spot, dest_spot};
 use crate::field::Field;
 use crate::form::Report;
 use crate::hint::{self, HintState, Purpose, Target, TargetKind};
-use crate::image::{self, Source};
+use crate::image::{self, Goal, Source};
 use crate::keymap::{Action, Bound};
 use crate::protect::{Job, Security};
 use crate::region::{self, Region};
@@ -2135,32 +2134,8 @@ impl App {
     /// Copies an image of the marked region or the box round the selection, in the frame of this key press, which the clipboard needs:
     /// the render is waited for a moment, and when it takes longer it is kept for the next press.
     pub fn yank_image(&mut self, ctx: &egui::Context) {
-        if !self.doc.form.ready {
-            self.say("the document is still being read, press the key again");
-            return;
-        }
-        if self.form.pending() {
-            self.say("the form is still updating, press the key again");
-            return;
-        }
-        let Some((source, page, rect)) = self.image_target() else { return };
-        let Some(size) = self.doc.layout.page_sizes.get(page).copied() else { return };
-        let plan = match image::plan(size, rect, self.config.view.image_dpi) {
-            Ok(plan) => plan,
-            Err(why) => {
-                self.say(why);
-                return;
-            }
-        };
-        let wanted =
-            image::Key { page, tile: plan.tile, scale: plan.scale, rotation: self.doc.layout.rotation, bytes: self.doc.render_bytes.clone() };
-        let next = image::next(self.image.ready.as_ref().map(|r| &r.key), self.image.job.as_ref().map(|j| &j.key), &wanted);
-        if next == image::Next::Start {
-            self.image = image::State {
-                job: Some(image::Job::start(self.doc.render_bytes.clone(), self.doc.password(), page, plan, wanted.rotation, source)),
-                ready: None,
-            };
-        }
+        let Some((next, source, plan, wanted)) = self.image_request() else { return };
+        self.start_image(next, source, plan, &wanted, Goal::Copy);
         if next.waits() {
             let began = Instant::now();
             while self.image.ready.is_none() && self.image.job.is_some() && began.elapsed() < image::IMAGE_WAIT {
@@ -2177,6 +2152,137 @@ impl App {
         }
     }
 
+    /// What a press of a key for an image has to do: with the state of the images, the source, the plan and the key of the image of the
+    /// marked region or selection. It says why when there is none, or the document is not ready for it.
+    fn image_request(&mut self) -> Option<(image::Next, Source, image::Plan, image::Key)> {
+        if !self.doc.form.ready {
+            self.say("the document is still being read, press the key again");
+            return None;
+        }
+        if self.form.pending() {
+            self.say("the form is still updating, press the key again");
+            return None;
+        }
+        let (source, page, rect) = self.image_target()?;
+        let size = self.doc.layout.page_sizes.get(page).copied()?;
+        let plan = match image::plan(size, rect, self.config.view.image_dpi) {
+            Ok(plan) => plan,
+            Err(why) => {
+                self.say(why);
+                return None;
+            }
+        };
+        let wanted =
+            image::Key { page, tile: plan.tile, scale: plan.scale, rotation: self.doc.layout.rotation, bytes: self.doc.render_bytes.clone() };
+        let next = image::next(self.image.ready.as_ref().map(|r| &r.key), self.image.job.as_ref().map(|j| &j.key), &wanted);
+        Some((next, source, plan, wanted))
+    }
+
+    /// Starts the render when `next` says so, and for one that is being rendered already, or is rendered, makes `purpose` what it is for.
+    fn start_image(&mut self, next: image::Next, source: Source, plan: image::Plan, wanted: &image::Key, purpose: Goal) {
+        match next {
+            image::Next::Start => {
+                let job = image::Job::start(self.doc.render_bytes.clone(), self.doc.password(), wanted.page, plan, wanted.rotation, source, purpose);
+                self.image.job = Some(job);
+                self.image.ready = None;
+            }
+            image::Next::Wait => {
+                // The selection can have changed without its box changing.
+                if let Some(job) = self.image.job.as_mut() {
+                    (job.source, job.purpose) = (source, purpose);
+                }
+            }
+            image::Next::Copy => {
+                if let Some(ready) = self.image.ready.as_mut() {
+                    (ready.source, ready.purpose) = (source, purpose);
+                }
+            }
+        }
+    }
+
+    /// Saves an image of the marked region or the box round the selection as a PNG file in `view.image_dir`, and leaves the mode. A
+    /// render that is not done is left to the frames, which save it when it is: a file does not need the frame of the key press.
+    pub fn save_image(&mut self) {
+        if self.image.saving.is_some() {
+            self.say("still saving the image");
+            return;
+        }
+        let Some((next, source, plan, wanted)) = self.image_request() else { return };
+        self.start_image(next, source, plan, &wanted, Goal::Save);
+        if next == image::Next::Copy {
+            self.write_image();
+        } else {
+            self.say("rendering the image...");
+        }
+    }
+
+    /// Starts writing the rendered image to a file; `pump_image` says how it went.
+    fn write_image(&mut self) {
+        let Some(ready) = self.image.ready.take() else { return };
+        let stem = self.doc.source.path().and_then(Path::file_stem).map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+        // As private as the document, but a file the user can write.
+        let mode = self.document_mode().map(|m| m & 0o666 | 0o600);
+        self.image.saving = Some(image::Saving::start(ready, expand_home(&self.config.view.image_dir), stem, mode));
+        self.say("saving the image...");
+    }
+
+    /// Says how the file written for an image went. The mode it was of is left when it is still what is marked,
+    /// unless a copy of the image was asked for since: that still needs it.
+    fn finish_saving(&mut self, ctx: &egui::Context) {
+        let Some(saving) = self.image.saving.as_ref() else { return };
+        let Some(result) = saving.poll() else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            return;
+        };
+        let Some(saving) = self.image.saving.take() else { return };
+        match result {
+            Ok(path) => {
+                let [w, h] = saving.size;
+                let dpi = if saving.plan.lowered { format!(", lowered to {} dpi", saving.plan.dpi()) } else { String::new() };
+                let copying = self.image.job.is_some() || self.image.ready.is_some();
+                if !copying && self.still_marked(&saving.key, saving.source) {
+                    self.mode = Mode::Normal;
+                    self.selection = None;
+                }
+                self.say(format!("saved {} ({w}\u{d7}{h}{dpi})", path.display()));
+            }
+            Err(why) => self.error(format!("could not save the image: {why}")),
+        }
+    }
+
+    /// What is marked now, as the source of an image.
+    fn marked_source(&self) -> Option<Source> {
+        match &self.mode {
+            Mode::Region(region) => Some(Source::Region { page: region.page, rect: region.rect() }),
+            Mode::Visual(_) => self.selection.map(Source::Selection),
+            _ => None,
+        }
+    }
+
+    /// Whether an image of `source` with `key` is still of what is marked.
+    fn still_marked(&self, key: &image::Key, source: Source) -> bool {
+        image::still_marked(key, source, self.marked_source(), self.doc.layout.rotation, &self.doc.render_bytes)
+    }
+
+    /// On quitting: finishes an image that is to be saved, for a few seconds at most, and says on standard error when it is lost.
+    pub fn finish_image(&mut self) {
+        let limit = std::time::Duration::from_secs(2);
+        let began = Instant::now();
+        while self.image.job.as_ref().is_some_and(|j| j.purpose == Goal::Save) && began.elapsed() < limit {
+            self.poll_image();
+            std::thread::sleep(image::IMAGE_POLL);
+        }
+        if self.image.job.as_ref().is_some_and(|j| j.purpose == Goal::Save) {
+            eprintln!("yavcpdf: the image was not saved: it was still being rendered");
+        }
+        if self.image.saving.is_none() && self.image.ready.as_ref().is_some_and(|r| r.purpose == Goal::Save) {
+            self.write_image();
+        }
+        if let Some(Err(why)) = self.image.saving.as_ref().map(|s| s.wait(limit)) {
+            eprintln!("yavcpdf: could not save the image: {why}");
+        }
+    }
+
     /// Takes in the image if it is rendered, or says why it could not be.
     fn poll_image(&mut self) {
         let Some(job) = self.image.job.as_ref() else { return };
@@ -2184,12 +2290,12 @@ impl App {
             None => {}
             Some(Ok(image)) => {
                 if let Some(job) = self.image.job.take() {
-                    self.image.ready = Some(image::Ready { key: job.key.clone(), source: job.source, plan: job.plan, image });
+                    self.image.ready = Some(image::Ready { key: job.key.clone(), source: job.source, plan: job.plan, purpose: job.purpose, image });
                 }
             }
             Some(Err(why)) => {
                 self.image.job = None;
-                self.say(format!("could not render the image: {why}"));
+                self.error(format!("could not render the image: {why}"));
             }
         }
     }
@@ -2207,25 +2313,28 @@ impl App {
 
     /// Each frame: drops an image or a render that is not of what is marked now, and takes in a render that is done.
     pub fn pump_image(&mut self, ctx: &egui::Context) {
+        self.finish_saving(ctx);
         if self.image.job.is_none() && self.image.ready.is_none() {
             return;
         }
-        let now = match &self.mode {
-            Mode::Region(region) => Some(Source::Region { page: region.page, rect: region.rect() }),
-            Mode::Visual(_) => self.selection.map(Source::Selection),
-            _ => None,
-        };
-        let (rotation, bytes) = (self.doc.layout.rotation, &self.doc.render_bytes);
-        let current = |key: &image::Key, source: &Source| now == Some(*source) && key.rotation == rotation && Arc::ptr_eq(&key.bytes, bytes);
-        if self.image.job.as_ref().is_some_and(|j| !current(&j.key, &j.source)) {
+        let mut dropped_save = false;
+        if let Some(job) = self.image.job.as_ref().filter(|j| !self.still_marked(&j.key, j.source)) {
+            dropped_save |= job.purpose == Goal::Save;
             self.image.job = None;
         }
-        if self.image.ready.as_ref().is_some_and(|r| !current(&r.key, &r.source)) {
+        if let Some(ready) = self.image.ready.as_ref().filter(|r| !self.still_marked(&r.key, r.source)) {
+            dropped_save |= ready.purpose == Goal::Save;
             self.image.ready = None;
+        }
+        if dropped_save {
+            self.say(if self.marked_source().is_some() { "image not saved: the box changed" } else { "image not saved" });
         }
         if self.image.job.is_some() {
             self.poll_image();
-            if self.image.ready.is_some() {
+            if self.image.ready.as_ref().is_some_and(|r| r.purpose == Goal::Save) {
+                self.write_image();
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            } else if self.image.ready.is_some() {
                 self.say("image ready, press the key again to copy it");
             } else if self.image.job.is_some() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));

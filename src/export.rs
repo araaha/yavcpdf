@@ -224,7 +224,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8], replace: bool, mode: Option<u32>)
             return std::fs::rename(&temporary, path);
         }
         match std::fs::hard_link(&temporary, path) {
-            Ok(()) => std::fs::remove_file(&temporary),
+            // The file is in place: a temporary one that cannot be removed does not undo that.
+            Ok(()) => {
+                let _ = std::fs::remove_file(&temporary);
+                Ok(())
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
             // No hard links here: best effort.
             Err(_) if path.symlink_metadata().is_ok() => Err(std::io::ErrorKind::AlreadyExists.into()),

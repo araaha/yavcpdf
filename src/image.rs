@@ -1,6 +1,7 @@
-//! An image of a box of a page for the clipboard: the pixels of the box to render, those pixels turned as the page is shown, and
-//! which request a rendered image answers.
+//! An image of a box of a page for the clipboard or a file: the pixels of the box to render, those pixels turned as the page is shown,
+//! which request a rendered image answers, and the PNG file with its name.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,6 +118,15 @@ pub fn color_image(words: Vec<u32>, size: [usize; 2], rotation: u16) -> Result<C
     Ok(ColorImage::from_rgba_premultiplied(size, bytemuck::cast_slice(&words)))
 }
 
+/// What a rendered image is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goal {
+    /// The clipboard, from a press of `Y`.
+    Copy,
+    /// A file, from a press of `D`.
+    Save,
+}
+
 /// What an image is of: the box of a region, or what a selection covers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
@@ -140,6 +150,12 @@ impl Key {
         (self.page, self.tile, self.scale.to_bits(), self.rotation) == (other.page, other.tile, other.scale.to_bits(), other.rotation)
             && Arc::ptr_eq(&self.bytes, &other.bytes)
     }
+}
+
+/// Whether an image of `source` with `key` is still of what is marked: `now`, with the document shown turned by `rotation` and
+/// rendered from `bytes`. The same box in another document is not.
+pub fn still_marked(key: &Key, source: Source, now: Option<Source>, rotation: u16, bytes: &Arc<Vec<u8>>) -> bool {
+    now == Some(source) && key.rotation == rotation && Arc::ptr_eq(&key.bytes, bytes)
 }
 
 /// What a press of the key does.
@@ -177,16 +193,18 @@ pub struct Job {
     pub key: Key,
     pub source: Source,
     pub plan: Plan,
+    /// What the image is for: the last key pressed for it decides.
+    pub purpose: Goal,
 }
 
 impl Job {
     /// Starts rendering `plan` of `page` from `bytes`, in the document's own colours whatever the theme.
-    pub fn start(bytes: Arc<Vec<u8>>, password: Option<&str>, page: usize, plan: Plan, rotation: u16, source: Source) -> Self {
+    pub fn start(bytes: Arc<Vec<u8>>, password: Option<&str>, page: usize, plan: Plan, rotation: u16, source: Source, purpose: Goal) -> Self {
         let config = RenderConfig { password: password.map(Arc::from), ..Default::default() };
         let pool = RenderPool::new(bytes.clone(), 1, config);
         let [x, y, w, h] = plan.tile;
         pool.set_queue(vec![RenderRequest { page, tile: Some(Tile { x, y, w, h }), scale: plan.scale, ..Default::default() }]);
-        Self { pool, key: Key { page, tile: plan.tile, scale: plan.scale, rotation, bytes }, source, plan }
+        Self { pool, key: Key { page, tile: plan.tile, scale: plan.scale, rotation, bytes }, source, plan, purpose }
     }
 
     /// The image once it is rendered, or why it could not be.
@@ -205,14 +223,111 @@ pub struct Ready {
     pub key: Key,
     pub source: Source,
     pub plan: Plan,
+    pub purpose: Goal,
     pub image: ColorImage,
 }
 
-/// The images of the app: one being rendered, or one rendered.
+/// A file being written, on a thread of its own: encoding takes up to a fifth of a second for the largest image.
+pub struct Saving {
+    receiver: std::sync::mpsc::Receiver<Result<PathBuf, String>>,
+    pub key: Key,
+    pub source: Source,
+    pub size: [usize; 2],
+    pub plan: Plan,
+}
+
+impl Saving {
+    /// Starts writing `ready` as a file of a document called `stem`, in `dir`, with permission bits `mode` on unix when given.
+    pub fn start(ready: Ready, dir: PathBuf, stem: String, mode: Option<u32>) -> Self {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (key, source, size, plan) = (ready.key.clone(), ready.source, ready.image.size, ready.plan);
+        std::thread::spawn(move || {
+            let _ = sender.send(encode_png(&ready.image).and_then(|png| save_png(&dir, &stem, ready.key.page + 1, &png, mode)));
+        });
+        Self { receiver, key, source, size, plan }
+    }
+
+    /// Waits up to `limit` for the file to be written, so that quitting does not lose it.
+    pub fn wait(&self, limit: Duration) -> Result<PathBuf, String> {
+        self.receiver.recv_timeout(limit).unwrap_or_else(|e| Err(e.to_string()))
+    }
+
+    /// The path of the file, or why it could not be written, once it is done.
+    pub fn poll(&self) -> Option<Result<PathBuf, String>> {
+        match self.receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("the thread that writes it stopped".to_owned())),
+        }
+    }
+}
+
+/// The images of the app: one being rendered, or one rendered, and a file being written.
 #[derive(Default)]
 pub struct State {
     pub job: Option<Job>,
     pub ready: Option<Ready>,
+    pub saving: Option<Saving>,
+}
+
+/// `image` as the bytes of a PNG file: opaque pixels as RGB, others as RGBA, both as the colours are meant (not premultiplied).
+pub fn encode_png(image: &ColorImage) -> Result<Vec<u8>, String> {
+    let [w, h] = image.size;
+    let opaque = image.pixels.iter().all(|p| p.a() == 255);
+    let mut data = Vec::with_capacity(w * h * if opaque { 3 } else { 4 });
+    for pixel in &image.pixels {
+        let [r, g, b, a] = pixel.to_srgba_unmultiplied();
+        data.extend_from_slice(&[r, g, b]);
+        if !opaque {
+            data.push(a);
+        }
+    }
+    let mut out = Vec::new();
+    let fail = |e: png::EncodingError| format!("could not encode the image: {e}");
+    let mut encoder = png::Encoder::new(&mut out, u32::try_from(w).map_err(|e| e.to_string())?, u32::try_from(h).map_err(|e| e.to_string())?);
+    encoder.set_color(if opaque { png::ColorType::Rgb } else { png::ColorType::Rgba });
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(fail)?;
+    writer.write_image_data(&data).map_err(fail)?;
+    writer.finish().map_err(fail)?;
+    Ok(out)
+}
+
+/// The name of the file of the image of `page` (counted from 1) of a document called `stem`: `n` tells it from the others of that page.
+/// Whatever could lead out of the folder, or is not allowed in a file name somewhere, is replaced.
+pub fn file_name(stem: &str, page: usize, n: u32) -> String {
+    let stem: String = stem.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
+    let stem = if stem.trim().is_empty() { "document" } else { stem.trim() };
+    let mut end = stem.len().min(200);
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    let stem = &stem[..end];
+    format!("{stem}-p{page}-{n}.png")
+}
+
+/// Writes `png` in `dir` (made when missing) under the first name of `file_name` that is free, and returns the path. Nothing that is
+/// there already is touched. `mode` is as for `write_atomic`.
+pub fn save_png(dir: &Path, stem: &str, page: usize, png: &[u8], mode: Option<u32>) -> Result<PathBuf, String> {
+    if !dir.is_absolute() {
+        return Err(format!("{}: not a full path", dir.display()));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut failed = 0;
+    for n in 1..=100_000 {
+        let path = dir.join(file_name(stem, page, n));
+        if path.symlink_metadata().is_ok() {
+            continue;
+        }
+        match crate::export::write_atomic(&path, png, false, mode) {
+            Ok(()) => return Ok(path),
+            // The name was taken since the look, or a temporary file left by a crash is in its way: try the next number, a few times.
+            Err(_) if failed < 3 => failed += 1,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(format!("{}: too many images of this page", dir.display()))
 }
 
 /// The box round what `pages` (each a page and the rectangles of the glyphs on it) cover, grown by the margin. An error says why a
@@ -314,5 +429,84 @@ mod tests {
         assert_eq!(next(None, Some(&key), &key), Next::Wait);
         assert!(!Next::Wait.waits(), "a second press while rendering does not block");
         assert!(Next::Start.waits());
+    }
+
+    #[test]
+    fn an_image_is_of_what_is_marked_only_in_its_own_document_as_it_was_shown() {
+        let bytes = Arc::new(vec![1u8]);
+        let key = Key { page: 2, tile: [1, 2, 30, 40], scale: 2.0, rotation: 0, bytes: bytes.clone() };
+        let source = Source::Region { page: 2, rect: [0.0, 0.0, 10.0, 10.0] };
+        let moved = Source::Region { page: 2, rect: [0.0, 0.0, 10.0, 14.0] };
+        assert!(still_marked(&key, source, Some(source), 0, &bytes));
+        assert!(!still_marked(&key, source, Some(moved), 0, &bytes));
+        assert!(!still_marked(&key, source, None, 0, &bytes));
+        assert!(!still_marked(&key, source, Some(source), 90, &bytes));
+        assert!(!still_marked(&key, source, Some(source), 0, &Arc::new(vec![1u8])), "the same box of another document");
+    }
+
+    #[test]
+    fn a_saved_image_reads_back_and_a_second_save_keeps_the_first() {
+        use egui::Color32;
+        let dir = std::env::temp_dir().join(format!("yavcpdf-image-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir = dir.join("made on the way");
+        let opaque = ColorImage::new([3, 2], vec![Color32::WHITE, Color32::RED, Color32::BLUE, Color32::BLACK, Color32::GREEN, Color32::GRAY]);
+        let see_through = ColorImage::from_rgba_unmultiplied([2, 1], &[10, 20, 30, 128, 0, 0, 0, 0]);
+        let first = save_png(&dir, "a/b", 5, &encode_png(&opaque).unwrap(), None).unwrap();
+        let second = save_png(&dir, "a/b", 5, &encode_png(&see_through).unwrap(), None).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(first.parent(), Some(dir.as_path()), "the name stays in the folder");
+        let read = |path: &Path| {
+            let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap())).read_info().unwrap();
+            let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut buf).unwrap();
+            (info.width, info.height, info.color_type, buf)
+        };
+        let (w, h, color, pixels) = read(&first);
+        assert_eq!((w, h, color), (3, 2, png::ColorType::Rgb));
+        assert_eq!(&pixels[..6], &[255, 255, 255, 255, 0, 0]);
+        let (w, h, color, pixels) = read(&second);
+        assert_eq!((w, h, color), (2, 1, png::ColorType::Rgba));
+        let [r, g, b, a] = see_through.pixels[0].to_srgba_unmultiplied();
+        assert_eq!(&pixels[..4], &[r, g, b, a]);
+        assert!(r.abs_diff(10) <= 2 && a == 128, "the colour is not premultiplied");
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_temporary_file_left_behind_does_not_stop_a_save() {
+        let dir = std::env::temp_dir().join(format!("yavcpdf-image-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let left = dir.join(format!(".{}.{}.tmp", file_name("doc", 1, 1), std::process::id()));
+        std::fs::write(&left, b"left").unwrap();
+        let saved = save_png(&dir, "doc", 1, b"x", None).unwrap();
+        assert_eq!(std::fs::read(saved).unwrap(), b"x");
+        assert_eq!(std::fs::read(&left).unwrap(), b"left");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stem_cannot_lead_out_of_the_folder() {
+        for stem in ["../x", "..", "a\\..\\b", "/etc/passwd", "", "  "] {
+            let name = file_name(stem, 1, 1);
+            let path = Path::new("/base").join(&name);
+            assert_eq!(path.parent(), Some(Path::new("/base")), "{stem:?} -> {name:?}");
+            assert!(!name.contains(['/', '\\']), "{name:?}");
+            assert!(name.ends_with(".png"));
+        }
+    }
+
+    #[test]
+    fn a_long_stem_is_cut_at_a_character() {
+        let name = file_name(&"\u{e9}\u{4e2d}\u{1f600}".repeat(100), 1, 1);
+        assert!(name.len() <= 200 + "-p1-1.png".len(), "{}", name.len());
+        assert!(name.ends_with("-p1-1.png"));
+    }
+
+    #[test]
+    fn a_relative_folder_is_refused() {
+        assert!(save_png(Path::new("pictures"), "doc", 1, b"x", None).is_err());
+        assert!(!Path::new("pictures").exists());
     }
 }

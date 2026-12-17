@@ -88,6 +88,7 @@ character or by line. These keys work only inside it, and are set under
 | <kbd>C</kbd> | [Comment](features.md#comments) on the selection, and leave |
 | <kbd>y</kbd> | Copy and leave |
 | <kbd>Y</kbd> | Copy an [image](features.md#copying-an-image) of the box round the selection, and leave |
+| <kbd>D</kbd> | Save that image as a PNG file in `view.image_dir`, and leave |
 | <kbd>v</kbd> / <kbd>V</kbd> | Switch to character-wise (stream) / line-wise (whole lines inside the lane), or leave if already in it |
 | <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave and clear the selection |
 
@@ -104,6 +105,7 @@ work only while the box is marked, and are set under `[keys.region]`.
 | <kbd>o</kbd> | Make the other corner the active one |
 | <kbd>y</kbd> | Copy the text inside the box, as lines, and leave |
 | <kbd>Y</kbd> | Copy an [image](features.md#copying-an-image) of the box, and leave |
+| <kbd>D</kbd> | Save that image as a PNG file in `view.image_dir`, and leave |
 | <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave, at any step, including while picking from the grid |
 
 ### Annotating

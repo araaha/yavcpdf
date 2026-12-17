@@ -55,6 +55,11 @@ image <kbd>Y</kbd> copies of a [region or a selection](features.md#copying-an-im
 It is lowered for a box that would have over 8 million pixels or over 4096 on a
 side. The keys are `yank_image` under `[keys.region]` and `[keys.visual]`.
 
+**`view.image_dir`** (default `"~/Downloads"`) is the folder <kbd>D</kbd> saves
+that image in. Give a full path or one that starts with `~/`; anything else is
+an error. The folder is made when it's missing. The key is `save_image` under
+`[keys.region]` and `[keys.visual]`.
+
 **`view.note_icon_size`** (default 20, from 4 to 72) is the size, in page
 points, of the icons of sticky notes and [comments](features.md#comments). It
 applies to the notes you already have, and to the ones `:export` writes. A note

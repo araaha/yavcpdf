@@ -4150,6 +4150,7 @@ dependencies = [
  "pdfcraft-forms",
  "pdfcraft-measure",
  "pdfcraft-render",
+ "png",
  "rfd",
  "serde",
  "serde_json",

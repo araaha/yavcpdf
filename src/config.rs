@@ -1,6 +1,6 @@
 //! The configuration: built-in defaults with the user's TOML merged over them.
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -213,6 +213,8 @@ pub struct ViewConfig {
     pub copy_reflow: bool,
     /// The resolution, in dots per inch, of the image of a region or a selection.
     pub image_dpi: f32,
+    /// The folder `D` saves the image of a region or a selection in: a full path, or one starting with `~/`.
+    pub image_dir: String,
     /// Whether pages sit side by side in pairs.
     pub two_page: bool,
     /// With `two_page`, whether the first page sits alone on the right.
@@ -507,6 +509,9 @@ impl Config {
         if !self.view.image_dpi.is_finite() || !(36.0..=1200.0).contains(&self.view.image_dpi) {
             return Err(format!("view.image_dpi = {} is out of range: use 36 to 1200", self.view.image_dpi));
         }
+        if !image_dir_is_full(&self.view.image_dir) {
+            return Err(format!("view.image_dir = {:?} is not a full path: use one that starts with / or ~/", self.view.image_dir));
+        }
         if !self.view.jump_position.is_finite() || !(0.0..=100.0).contains(&self.view.jump_position) {
             return Err(format!("view.jump_position = {} is out of range: use 0 to 100", self.view.jump_position));
         }
@@ -646,6 +651,14 @@ pub fn expand_home(given: &str) -> PathBuf {
     #[cfg(windows)]
     let rest = rest.or_else(|| given.strip_prefix("~\\"));
     rest.map_or_else(|| PathBuf::from(given), |rest| home().join(rest))
+}
+
+/// Whether `given` is a full path, or starts with `~/` (and `~\` on Windows), so that it names the same folder wherever the viewer runs.
+fn image_dir_is_full(given: &str) -> bool {
+    let home = given.starts_with("~/");
+    #[cfg(windows)]
+    let home = home || given.starts_with("~\\");
+    home || Path::new(given).is_absolute()
 }
 
 #[cfg(test)]
@@ -884,6 +897,15 @@ mod tests {
         table.remove("web_search");
         let config: Config = toml::Value::Table(table).try_into().unwrap();
         assert!(config.web_search.is_empty());
+    }
+
+    #[test]
+    fn image_dir_must_be_a_full_path() {
+        assert!(Config::load_str("[view]\nimage_dir = \"/srv/pictures\"").is_ok() && Config::load_str("[view]\nimage_dir = \"~/Pictures\"").is_ok());
+        for bad in ["\"\"", "\"pictures\"", "\"./pictures\"", "\"~\"", "\"~user/x\""] {
+            let error = Config::load_str(&format!("[view]\nimage_dir = {bad}")).unwrap_err().to_string();
+            assert!(error.contains("view.image_dir"), "{bad}: {error}");
+        }
     }
 
     #[test]

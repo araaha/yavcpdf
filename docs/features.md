@@ -92,6 +92,7 @@ visual mode as it was.
 
 - <kbd>y</kbd> copies the selection and leaves.
 - <kbd>Y</kbd> copies an [image](#copying-an-image) of the box round the selection and leaves.
+- <kbd>D</kbd> saves that image as a file and leaves.
 - <kbd>H</kbd>, <kbd>U</kbd> and <kbd>S</kbd> highlight, underline or strike
   through the selection in the current hotbar colour, and leave.
 - <kbd>C</kbd> writes a [comment](#comments) on the selection, and leaves.
@@ -150,6 +151,7 @@ page layout or reload.
   page's text isn't loaded yet, the status bar says so and the box stays.
 - <kbd>Y</kbd> copies an [image](#copying-an-image) of the box and leaves. It
   works on scanned pages too.
+- <kbd>D</kbd> saves that image as a file and leaves.
 - <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels at any step.
 
 You can't highlight a region; those keys just say so.
@@ -182,16 +184,34 @@ nearly always enough. If it needs longer, the status bar tells you when it's
 ready; press <kbd>Y</kbd> again to copy it. Changing the box, the selection, the
 page, the rotation or the form in the meantime means starting over.
 
+**Saving it.** <kbd>D</kbd> saves the same picture as a PNG file instead, in
+the folder `view.image_dir` (`~/Downloads` by default; it is made if it's
+missing). The file is named after the document, the page and a number, such as
+`2201.11903-p5-1.png`. The page is its place in the file. The number is the next
+free one, so no file is ever replaced. The status bar shows where it went.
+
+One press is enough, even if the image takes a while: it is saved when it's
+ready. Until then, these cancel it, and the status bar says so:
+
+- moving the box or changing the selection
+- rotating the page, or opening or reloading a document
+- leaving the mode, with <kbd>Esc</kbd> or any other way
+
+Pressing <kbd>Y</kbd> before it's ready copies the image instead of saving it.
+Once the file is being written, it can't be cancelled. If you quit, yavcpdf
+takes a few seconds at most to finish the save. If the save fails, the status
+bar says why and the box stays.
+
 A few limits:
 
-- If a form is still being updated, <kbd>Y</kbd> says so. Press it again.
+- If a form is still being updated, <kbd>Y</kbd> and <kbd>D</kbd> say so. Press the key again.
 - Fonts installed on your system aren't used. Text in a font the PDF doesn't
   embed, often Chinese or Korean, can be blank in the image even though you see
   it on screen.
-- On Wayland the window must be focused.
-- The status bar says the image was sent, but yavcpdf can't tell whether the
+- Only for <kbd>Y</kbd>: on Wayland the window must be focused.
+- Only for <kbd>Y</kbd>: the status bar says the image was sent, but yavcpdf can't tell whether the
   clipboard took it. Some clipboards drop images over 16 MiB, which is rare.
-- The image is gone when you quit, unless a clipboard manager keeps it.
+- Only for <kbd>Y</kbd>: the image is gone when you quit, unless a clipboard manager keeps it.
 
 ## Hints
 

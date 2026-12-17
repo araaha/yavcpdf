@@ -39,6 +39,7 @@ note_icon_size = 20.0     # side of the icon of sticky notes and comments, on sc
 jump_position = 50        # where a jump to a link, smart jump or contents entry puts its target, and the overview and Enter from it: percent of the window height from the bottom (0) to the top (100); 50 centres it
 copy_reflow = true        # copying joins a paragraph's lines and undoes hyphenation
 image_dpi = 600           # the resolution of the image `Y` copies of a region or a selection, 36 to 1200; lowered when the image would be over 8 million pixels or 4096 on a side
+image_dir = "~/Downloads"  # the folder `D` saves the image of a region or a selection in: a full path, or one starting with `~/`; made when missing
 two_page = false          # show pages side by side in pairs; `toggle_two_page` switches, kept per document
 cover_alone = true        # with two_page, the first page sits alone on the right, as in a printed book; `toggle_cover` switches
 
@@ -300,6 +301,7 @@ down = ["j", "<down>"]
 swap = ["o"]
 yank = ["y"]
 yank_image = ["Y"]    # an image of the box to the clipboard, in the PDF's own colours, at `view.image_dpi`
+save_image = ["D"]    # the same image as a PNG file in `view.image_dir`
 
 # Visual mode: `enter` starts it (with a selection already, from it); the rest work only there, moving the caret or acting on what it selects.
 [keys.visual]
@@ -319,6 +321,7 @@ underline = ["U"]
 strike = ["S"]
 comment = ["C"]       # write a comment on the selection, as `comment_selection`
 yank_image = ["Y"]    # an image of the box round the selection to the clipboard, in the PDF's own colours, at `view.image_dpi`
+save_image = ["D"]    # the same image as a PNG file in `view.image_dir`
 hint = ["f"]          # hints on the words in view: the caret goes to the one picked
 
 # These work only while an annotation is edited (edit_annotation). Digits recolour it from the hotbar,

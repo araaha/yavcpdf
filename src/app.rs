@@ -1569,6 +1569,11 @@ fn texture_image(size: [usize; 2], pixels: Pixels) -> egui::ColorImage {
 }
 
 impl eframe::App for App {
+    /// Runs while the window is hidden too, where `ui` does not: an image that is to be saved is saved there as well.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.pump_image(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_watcher(&ctx);
@@ -1596,6 +1601,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.leave_edit();
         self.save();
+        self.finish_image();
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
