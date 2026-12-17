@@ -289,8 +289,8 @@ up = ["k"]
 down = ["j"]
 
 # Marking a region of the page: `enter` shows the grid of the place keys; pick one label for a corner and another for the opposite one
-# (the first label gives its cell's top-left corner, the second the far corner of its cell, so that cell is inside the region). The rest work only while a region is marked: they move the corner that is
-# active, by `hints.region_step`, switch to the other corner, or copy the text inside.
+# (each corner goes at the centre of its label). The rest work only while a region is marked: they move the
+# corner that is active, by `hints.region_step`, switch to the other corner, or copy the text inside.
 [keys.region]
 enter = ["r"]
 left = ["h", "<left>"]

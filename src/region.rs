@@ -74,14 +74,6 @@ pub fn from_corners(a: [f32; 2], b: [f32; 2]) -> [f32; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
 }
 
-/// The corner of grid cell `cell` that is farthest from `first` along each axis (the near edge on the side of `first` the cell's
-/// centre lies on), so that a region from `first` to it always holds the whole cell: the last cell of a row or a column reaches the
-/// page's far edge.
-pub fn far_corner(first: [f32; 2], cell: [f32; 4]) -> [f32; 2] {
-    let pick = |from: f32, low: f32, high: f32| if (low + high) / 2.0 >= from { high } else { low };
-    [pick(first[0], cell[0], cell[2]), pick(first[1], cell[1], cell[3])]
-}
-
 /// The glyphs of `text` whose centre is inside `rect`, in the order of the page's layout.
 pub fn glyphs_inside(text: &PageText, layout: &Layout, rect: [f32; 4]) -> Vec<usize> {
     let inside = |i: &usize| {
@@ -302,16 +294,6 @@ mod tests {
         assert_ne!(region.first, before.first);
         region.swap();
         assert_eq!(region.active, before.active);
-    }
-
-    #[test]
-    fn the_far_corner_holds_the_cell_and_the_last_cell_reaches_the_edge() {
-        let first = [50.0, 50.0];
-        for cell in [[100.0, 100.0, 150.0, 150.0], [0.0, 0.0, 50.0, 50.0], [100.0, 0.0, 150.0, 50.0], [0.0, 100.0, 50.0, 150.0]] {
-            let region = from_corners(first, far_corner(first, cell));
-            assert!(region[0] <= cell[0] && region[1] <= cell[1] && region[2] >= cell[2] && region[3] >= cell[3], "{cell:?}");
-        }
-        assert_eq!(far_corner([0.0, 0.0], [90.0, 90.0, 100.0, 100.0]), [100.0, 100.0]);
     }
 
     #[test]

@@ -2062,17 +2062,17 @@ impl App {
         self.sync_visual();
     }
 
-    /// The cell `target` of the grid is a corner of the region: the first pick sets one corner at the cell's top left on screen, the
-    /// second the far corner of its cell (the one farthest from the first), so that the region holds the second cell whole.
-    fn pick_region_corner(&mut self, target: &Target) {
+    /// The cell `target` of the grid is a corner of the region: each of the two picks sets a corner at the centre of the cell's label.
+    fn pick_region_corner(&mut self, ctx: &egui::Context, target: &Target) {
+        let at = self.label_centre(ctx, target);
         let size = self.doc.layout.page_sizes.get(target.page).copied().unwrap_or_default();
         let Mode::Hint(state) = &mut self.mode else { return };
         state.typed.clear();
         if let Some((page, first)) = state.corner {
-            self.mode = Mode::Region(Region::new(page, size, first, region::far_corner(first, target.rect)));
+            self.mode = Mode::Region(Region::new(page, size, first, at));
             self.reveal_region_corner();
         } else {
-            state.corner = Some((target.page, hint::top_left_corner(self.doc.layout.rotation, size, target.rect)));
+            state.corner = Some((target.page, at));
         }
     }
 
@@ -2238,22 +2238,21 @@ impl App {
         let purpose = if let Mode::Hint(state) = &self.mode { state.purpose } else { Purpose::Select };
         let placing = purpose == Purpose::Place;
         if let (Purpose::Grid(item), TargetKind::Cell) = (purpose, target.kind) {
-            // The cell's corner where its label is drawn, moved in so the item is where it is shown.
+            // The centre of the cell's label, moved in so the item is where it is shown.
+            let at = self.label_centre(ctx, target);
             // Before the preview is shown, so that placing it does not change the size behind it.
             if item == PlaceItem::Fill(FillItem::Text) && self.fill_size != self.config.hotbar.fill_size {
                 self.fill_size = self.config.hotbar.fill_size;
                 self.say(format!("size {}", self.fill_size));
             }
             self.shrink_to_page(target.page, item);
-            let size = self.doc.layout.page_sizes.get(target.page).copied().unwrap_or_default();
-            let at = hint::top_left_corner(self.doc.layout.rotation, size, target.rect);
             let mut state = PlaceState { page: target.page, at, item, field: None };
             state.at = self.shown_place(&state);
             self.mode = Mode::Place(state);
             return;
         }
         if let (Purpose::Region, TargetKind::Cell) = (purpose, target.kind) {
-            self.pick_region_corner(target);
+            self.pick_region_corner(ctx, target);
             return;
         }
         if let (Purpose::Visual | Purpose::VisualLine, TargetKind::Word(first, last)) = (purpose, target.kind) {

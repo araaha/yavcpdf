@@ -818,6 +818,34 @@ impl App {
         }
     }
 
+    /// How the labels of `shown` are drawn, whose targets are at `rects` on screen.
+    fn label_style(&self, painter: &Painter, view: &View, purpose: Purpose, shown: &[&Target], rects: &[Rect]) -> LabelStyle {
+        // Every character that can be drawn: those of the alphabet, and of the labels shown, in case the alphabet changed since.
+        let mut chars = label_chars(purpose, &self.config.hints.alphabet);
+        chars.extend(shown.iter().flat_map(|t| t.label.chars()));
+        chars.sort_unstable();
+        chars.dedup();
+        let font = FontId::monospace(self.label_font_size(painter, view, shown, rects, &chars));
+        let m_size = painter.layout_no_wrap("m".to_owned(), font.clone(), Color32::WHITE).size();
+        // Measured at the drawn size, so that cells and boxes fit the ink of every key.
+        let inks = char_inks(painter, &font, &chars);
+        let measured_inks = inks.values().copied().collect();
+        LabelStyle { font, m_size, inks, measured_inks }
+    }
+
+    /// The point of the page under the centre of the label of a grid cell, as the whole label is drawn before any of it is typed.
+    pub fn label_centre(&self, ctx: &egui::Context, target: &Target) -> [f32; 2] {
+        let t = self.view.transform(&self.doc.layout, target.page);
+        let (purpose, shown): (Purpose, Vec<&Target>) = match &self.mode {
+            Mode::Hint(state) => (state.purpose, state.targets.iter().collect()),
+            _ => (Purpose::Region, vec![target]),
+        };
+        let rects: Vec<Rect> = shown.iter().map(|s| self.view.transform(&self.doc.layout, s.page).rect(s.rect)).collect();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let layout = self.label_style(&painter, &self.view, purpose, &shown, &rects).place(&target.label, 0);
+        crate::hint::label_centre(&t, target.rect, vec2(layout.cells.box_width, layout.height))
+    }
+
     /// The size of every label, fitted to how close together the targets are on screen.
     fn label_font_size(&self, painter: &Painter, view: &View, shown: &[&Target], rects: &[Rect], chars: &[char]) -> f32 {
         // Measured at the configured size, as the size of a character for each point of the font.
@@ -839,16 +867,7 @@ impl App {
         let left = |target: &&Target| target.label.starts_with(state.typed.as_str());
         let shown: Vec<&Target> = state.targets.iter().filter(left).collect();
         let rects: Vec<Rect> = shown.iter().map(|t| view.transform(&self.doc.layout, t.page).rect(t.rect)).collect();
-        // Every character that can be drawn: those of the alphabet, and of the labels shown, in case the alphabet changed since.
-        let mut chars = label_chars(state.purpose, &self.config.hints.alphabet);
-        chars.extend(shown.iter().flat_map(|t| t.label.chars()));
-        chars.sort_unstable();
-        chars.dedup();
-        let font = FontId::monospace(self.label_font_size(painter, view, &shown, &rects, &chars));
-        let m_galley = painter.layout_no_wrap("m".to_owned(), font.clone(), Color32::WHITE);
-        // Measured at the drawn size, so that cells and boxes fit the ink of every key.
-        let inks = char_inks(painter, &font, &chars);
-        let measured_inks: Vec<[f32; 4]> = inks.values().copied().collect();
+        let style = self.label_style(painter, view, state.purpose, &shown, &rects);
         if let Some((page, first, last)) = state.start
             && let Some(text) = self.doc.text.get(page).and_then(|t| t.as_ref())
         {
@@ -870,7 +889,7 @@ impl App {
             let (back1, text1) = (theme.hint_key1.background, theme.hint_key1.text);
             let (back2, text2) = (theme.hint_key2.background, theme.hint_key2.text);
             let keys: Vec<(char, Color)> = next.chars().map(|c| (c, text1)).chain(later.chars().map(|c| (c, text2))).collect();
-            let layout = place_label(&inks, &measured_inks, m_galley.size(), &target.label, state.typed.len());
+            let layout = style.place(&target.label, state.typed.len());
             let (cells, height) = (layout.cells, layout.height);
             // The label stays upright at the corner of the target that is top left on screen.
             // Cells never overlap, so they are not moved.
@@ -886,7 +905,7 @@ impl App {
             if let Some(drop) = layout.drop {
                 for ((key, color), x) in keys.iter().zip(&layout.xs) {
                     if let Some(x) = x {
-                        let galley = painter.layout_no_wrap(key.to_string(), font.clone(), color.egui());
+                        let galley = painter.layout_no_wrap(key.to_string(), style.font.clone(), color.egui());
                         painter.galley(box_rect.min + vec2(*x, drop), galley, color.egui());
                     }
                 }
@@ -990,6 +1009,22 @@ fn caret_segment(rect: [f32; 4], inset: f32) -> [[f32; 2]; 2] {
 fn ink_bounds(galley: &Galley) -> [f32; 4] {
     let b = galley.mesh_bounds;
     if b.is_positive() { [b.left(), b.top(), b.right(), b.bottom()] } else { [0.0; 4] }
+}
+
+/// The font of the labels on screen and the ink of its characters, which a label's box is made to fit.
+struct LabelStyle {
+    font: FontId,
+    /// The size of "m".
+    m_size: Vec2,
+    inks: HashMap<char, [f32; 4]>,
+    measured_inks: Vec<[f32; 4]>,
+}
+
+impl LabelStyle {
+    /// Where the keys of `label` after its first `typed` bytes are drawn in its box.
+    fn place(&self, label: &str, typed: usize) -> LabelLayout {
+        place_label(&self.inks, &self.measured_inks, self.m_size, label, typed)
+    }
 }
 
 /// Where the keys of `label` after its first `typed` bytes are drawn in its box, from the ink of each character in `inks` and every

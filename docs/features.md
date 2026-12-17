@@ -127,10 +127,12 @@ a selection would take in too much, such as a whole column.
 
 A grid of labelled cells appears over the page:
 
-1. Type a cell's label to put the first corner at the top left of that cell.
-2. Type another cell's label for the opposite corner. The box always takes in
-   the whole second cell, so the last cell of a row or column reaches the edge
-   of the page.
+1. Type a label to put the first corner at the centre of that label.
+2. Type another label to put the opposite corner at its centre. To reach the edge
+   of the page, move the corner there afterwards.
+
+Pick labels in different rows and columns. Two in the same one make a box with
+no height or width, until you move a corner.
 
 The grid covers only what's on screen. To reach further, zoom out first, or move
 a corner afterwards with the keys below. `hints.grid_size` sets the size of the
@@ -423,7 +425,8 @@ readable by you alone. `:sign` draws a new one.
 
 These cover the visible page with a grid of labelled cells
 (`hints.grid_size`, 50 page points by default). Type a label to drop a preview
-at the cell's labelled corner (it can extend beyond the cell), then:
+there. Text, dates and signatures start at the centre of the label; the other
+items are centred on it. Then:
 
 - <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> nudge it by
   `hints.place_step` (4 page points by default).

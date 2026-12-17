@@ -3,7 +3,8 @@ use crate::text::PageText;
 
 use crate::app::PlaceItem;
 use crate::config::HintConfig;
-use crate::view::unrotate_point;
+use crate::view::{PageTransform, clamp_to_page, unrotate_point};
+use egui::Vec2;
 
 /// The font size of every label at `zoom`: `font_size` scaled by the zoom, kept between
 /// `min_font_size` and `font_size`, whichever of the two is smaller being the minimum. Without
@@ -352,10 +353,10 @@ pub fn grid_targets(page: usize, area: [f32; 4], size: f32) -> Vec<Target> {
     out
 }
 
-/// The corner of `rect` that is top left on screen when the page of `size` is shown turned by `rotation`.
-pub fn top_left_corner(rotation: u16, size: [f32; 2], rect: [f32; 4]) -> [f32; 2] {
-    let dir = page_direction(rotation, size, [-1.0, -1.0]);
-    [if dir[0] < 0.0 { rect[0] } else { rect[2] }, if dir[1] < 0.0 { rect[1] } else { rect[3] }]
+/// The point of the page under the centre of a label whose box is `size` on screen, drawn from the corner of `rect` that is top left
+/// on screen; on the page's edge if the label hangs off the page that far.
+pub fn label_centre(t: &PageTransform, rect: [f32; 4], size: Vec2) -> [f32; 2] {
+    clamp_to_page(t.to_page(t.rect(rect).min + size / 2.0), t.size)
 }
 
 /// `at` moved by `step` points in each direction of `dir` (-1, 0 or 1), kept inside a page of `size`.
@@ -433,13 +434,16 @@ mod tests {
     use crate::text::TextGlyph;
 
     #[test]
-    fn the_top_left_corner_is_the_corner_of_the_rect_that_is_top_left_on_screen_at_every_rotation() {
-        use crate::view::PageTransform;
-        let (size, rect) = ([200.0, 300.0], [10.0, 20.0, 60.0, 70.0]);
+    fn the_centre_of_a_label_is_its_centre_on_screen_at_every_rotation_and_stays_on_the_page() {
+        let (size, rect, label) = ([200.0, 300.0], [10.0, 20.0, 60.0, 70.0], egui::vec2(24.0, 16.0));
         for rotation in [0u16, 90, 180, 270] {
             let t = PageTransform { origin: egui::pos2(5.0, 7.0), scale: 1.5, rotation, size };
-            let corner = top_left_corner(rotation, size, rect);
-            assert_eq!(t.point(corner), t.rect(rect).min, "rotation {rotation}");
+            let drawn = egui::Rect::from_min_size(t.rect(rect).min, label);
+            let centre = t.point(label_centre(&t, rect, label));
+            assert!(centre.distance(drawn.center()) < 0.01, "rotation {rotation}: {centre:?} in {drawn:?}");
+            // A sliver of a cell in the far corner, whose label hangs off the page.
+            let at = label_centre(&t, [199.0, 299.0, 200.0, 300.0], label * 10.0);
+            assert!((0.0..=size[0]).contains(&at[0]) && (0.0..=size[1]).contains(&at[1]), "rotation {rotation}: {at:?}");
         }
     }
 
