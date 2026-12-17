@@ -134,6 +134,10 @@ Packaging is in `packaging/` (AUR, macOS, Nix) and `flake.nix`; releases are bui
   update it in the same change, including when only a default binding or setting changes.
   `README.md` keeps installation, command-line usage, a short summary and demo of each feature,
   and "Not supported"; touch it when one of those changes.
+- Humanize and simplify the docs: write for someone using the viewer, in plain, everyday words and
+  short sentences. Say what they can do and what happens, not how the code does it, and leave out
+  detail they would not act on. Keep paragraphs to a few sentences; turn steps, keys and limits
+  into lists. Simplifying MUST NOT make a statement wrong or hide a limit that matters.
 - Never edit the pdfcraft revs in `Cargo.toml` by hand. They must all be the same commit:
   use `scripts/update-pdfcraft.sh [REV]`. The Nix package reads the rev from `Cargo.lock`.
 
