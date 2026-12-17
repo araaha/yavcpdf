@@ -49,43 +49,39 @@ Otherwise, hints appear on the words (one per line for <kbd>V</kbd>) and the one
 you pick becomes the selection.
 
 **Moving.** The motions work as in Vim and take a count, such as
-<kbd>3</kbd> <kbd>w</kbd>. They cross page boundaries, and the view scrolls to
-keep the caret in sight, centred vertically when
-`view.follow_centred` is on. The caret follows the order the page is read in:
-its text is laid out in lines and, where the page has columns, in lanes, one
-column after the other, and each lane is read from its top to its foot.
-<kbd>h</kbd> and <kbd>l</kbd> go along that order, so at the end of a line they
-go on to the next, at the foot of a column to the head of the next, and at the
-end of a page to the next page. <kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd>,
-<kbd>0</kbd> and <kbd>$</kbd> follow the same order. <kbd>j</kbd> and
-<kbd>k</kbd> go to the line below or above in the lane the caret is in, keeping
-the column the caret aimed at; at the foot of a lane <kbd>j</kbd> goes to the
-top line of the next one (the next page's first when it was the last), and
-<kbd>k</kbd> goes back the same way. <kbd>k</kbd> right after <kbd>j</kbd>
-returns to the glyph it started from. The full list is in
-[Keys](keys.md#keys).
+<kbd>3</kbd> <kbd>w</kbd>. The caret moves in reading order: down one column,
+then the next, then on to the next page.
 
-**What gets selected.** However you select, with the mouse, with
-<kbd>f</kbd> or in visual mode, you get the text between the two ends in that
-order: the rest of the first line, the lines in between, whole lanes and pages
-among them, and the last line up to the end. It does not matter which end the
-selection began at; <kbd>o</kbd> swaps them and changes nothing it covers.
-<kbd>V</kbd> widens it to the whole line at each end, and only to lines of the
-lane the end is in, so in one column it takes none of the other's text. A figure
-set into a paragraph is just another lane, read where it stands. A selection
-that is just running text copies with its lines joined (see `view.copy_reflow`),
-with a blank line between lanes when it is copied as laid out (reflowed, it has
-only the paragraph breaks it finds). A gap as wide as a cell between two pieces of
-text in a line, as in a table, copies as a tab and a table copies one row per
-line; text with a tab is never joined. A highlight is stored with its
-rectangles and found again from them when it is opened; one whose text no longer
-matches what it was made from stays as drawn and cannot be changed with the keys.
-A stacked fraction, a numerator over a horizontal rule over a denominator,
-copies inline as `numerator/denominator`, in parentheses when a part is more
-than one term, such as `λµr/(µ2r+µ2i)`. This needs the rule to be drawn in the
-PDF and some of both its numerator and its denominator to be selected. The
-selection is always what <kbd>l</kbd> goes over from one end to the other, and
-the count in the status bar is what <kbd>y</kbd> copies.
+- <kbd>h</kbd>, <kbd>l</kbd>, <kbd>w</kbd>, <kbd>b</kbd> and <kbd>e</kbd> carry
+  on past the end of a line, a column or a page.
+- <kbd>0</kbd> and <kbd>$</kbd> go to the start and end of the line.
+- <kbd>j</kbd> and <kbd>k</kbd> stay in their column until it runs out, then go
+  on to the next or previous one. <kbd>k</kbd> right after <kbd>j</kbd> takes
+  you back to the character you started from.
+
+The view scrolls to keep the caret in sight; `view.follow_centred` keeps it
+vertically centred. The full list of motions is in [Keys](keys.md#keys).
+
+**What gets selected.** Everything between the two ends, in reading order. This
+is the same with the mouse, <kbd>f</kbd> or visual mode, and it doesn't matter
+which end you started from. <kbd>o</kbd> moves the caret to the other end.
+
+With <kbd>V</kbd>, both ends stretch to whole lines. A line stops at the edge of
+its column, so you don't pick up text from the column beside it.
+
+**What gets copied.** The number of characters in the status bar is what
+<kbd>y</kbd> copies.
+
+- Running text is joined into paragraphs, unless you turn off
+  `view.copy_reflow`. The line breaks are then kept, with a blank line between
+  columns.
+- A table copies one row per line, with a tab between cells.
+- A stacked fraction copies on one line, such as `λµr/(µ2r+µ2i)`. This works
+  when the PDF draws the fraction's line and you've selected some of both the
+  top and the bottom.
+
+**Saved highlights.** If the PDF's text changes under a highlight, the highlight
+stays where it was drawn, but you can't adjust its ends with the keys any more.
 
 **Jumping by hint.** <kbd>f</kbd> puts hints on the words in view. Pick one and
 the caret moves there while the other end stays put, so the selection grows or
@@ -115,97 +111,85 @@ add the `{selection}` field to the status bar.
 
 A few limits:
 
-- Vertical and turned text is read one column at a time, from left to right on
-  the page, each along the way its glyphs are written; vertical Japanese, which
-  runs its columns from right to left, comes out with its columns in the
-  opposite order.
-- A figure set into a paragraph is read where it stands, as a lane of its own
-  beside the paragraph.
-- A caption or margin note that is only a few lines long, or closer to the text
-  beside it than about the height of a line, can be taken for part of that text:
-  its lines are then read and copied together with the lines beside them.
+- Vertical and turned text is read column by column from left to right, so
+  the columns of vertical Japanese come out in the opposite order.
+- A figure set into a paragraph is read as a column of its own.
+- A short caption or margin note, or one very close to the main text, can get
+  mixed in with the lines beside it.
 - Keys are read one at a time here, so a multi-key binding (such as `yy`) does
   nothing.
 - A web search whose keys start with a visual-mode key can't be used here.
 
 ## Marking a region
 
-<kbd>r</kbd> copies the text inside a box you mark on the page, which is
-handy where a selection would take a whole column or run into the next one. It
-is made in two steps, both from the keyboard.
+<kbd>r</kbd> copies the text inside a box you mark on the page. It's handy when
+a selection would take in too much, such as a whole column.
 
-1. The grid of the place keys (`hints.grid_size`) is drawn over the current
-   page. Type the label of the cell for the first corner: the corner is the top
-   left of that cell on screen. A filled square marks it, and the status bar asks for the opposite one.
-2. Type the label of a second cell. The box runs from the first corner to the
-   far corner of that cell, the one that lies away from the first, so the box always holds the whole
-   second cell: pick the last cell of a row or a column and the box reaches the
-   page's right or bottom edge. The grid only covers the part of the page in
-   view, so zoom out, or move the corner with the keys below, to reach a part
-   that is off screen.
+A grid of labelled cells appears over the page:
 
-The box is drawn in the theme's `selection` colour with a border. The active
-corner is the larger filled square and the other a small hollow one, and the
-status bar reads `region corner 1 of 2` or `region corner 2 of 2`. The box is
-kept in page points, so zooming and scrolling do not move it, and it stays on
-one page: it cannot cross pages, also in two-page view. Rotating the pages,
-changing the page layout and reloading the document cancel it.
+1. Type a cell's label to put the first corner at the top left of that cell.
+2. Type another cell's label for the opposite corner. The box always takes in
+   the whole second cell, so the last cell of a row or column reaches the edge
+   of the page.
+
+The grid covers only what's on screen. To reach further, zoom out first, or move
+a corner afterwards with the keys below. `hints.grid_size` sets the size of the
+cells.
+
+The active corner is the larger, filled square, and the status bar says which
+of the two it is. Zooming and scrolling don't move the box. It stays on one
+page, even in two-page view, and goes away if you rotate the pages, change the
+page layout or reload.
 
 - <kbd>h</kbd>, <kbd>j</kbd>, <kbd>k</kbd>, <kbd>l</kbd> and the arrows move the
-  active corner by `hints.region_step` page points (4 by default), and never off
-  the page. The directions are those on
-  screen, whatever the rotation.
-- <kbd>o</kbd> makes the other corner the active one.
-- <kbd>y</kbd> copies the text and leaves. The status bar says how many lines were
-  copied, or that there is no text in the box or that the page's text is not
-  read yet, in which case the box stays so you can move it.
-- <kbd>Y</kbd> copies an [image](#copying-an-image) of the box and leaves; it needs no text, so it works on a scanned page.
-- <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels, at every step.
-- The keys that highlight a selection do nothing on a region, and say so.
+  active corner by `hints.region_step` page points (4 by default).
+- <kbd>o</kbd> switches to the other corner.
+- <kbd>y</kbd> copies the text and leaves. If there's no text in the box, or the
+  page's text isn't loaded yet, the status bar says so and the box stays.
+- <kbd>Y</kbd> copies an [image](#copying-an-image) of the box and leaves. It
+  works on scanned pages too.
+- <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels at any step.
 
-**What is copied.** The glyphs whose centre is inside the box, in the order of
-the page's layout (see [visual mode](#visual-mode)), a line of the layout to a
-line of text with its line breaks kept. Nothing is joined into paragraphs and no
-hyphen is undone; `view.copy_reflow` does not apply. A gap between glyphs of a
-line is a space. Each line is indented by how far its left edge lies from the
-leftmost line's, in spaces of the median glyph width. Text that stands on
-one row of the page but that the layout puts in two columns comes out as two
-lines, in the layout's order. The
-keys are under `[keys.region]` ([Configuration](configuration.md)).
+You can't highlight a region; those keys just say so.
+
+**What is copied.** Every character whose centre is inside the box. Line breaks,
+indentation and hyphens stay as they are on the page, whatever
+`view.copy_reflow` says. If the box spans two columns, they're copied one after
+the other, not side by side.
+
+The keys are under `[keys.region]` ([Configuration](configuration.md)).
 
 ## Copying an image
 
-<kbd>Y</kbd> copies a picture of a marked [region](#marking-a-region), or in
-[visual mode](#visual-mode) of the box round the selection, to the clipboard:
-the way to take an equation, a figure or a table as it is. In visual mode the
-box is the one round the selected glyphs, with 2 points to spare so that no
-glyph is cut; a selection across pages has no image, and says so.
+<kbd>Y</kbd> copies a picture to the clipboard, which is the easiest way to take
+an equation, a figure or a table as it is. It works on a marked
+[region](#marking-a-region), and in [visual mode](#visual-mode) on the box round
+the selection. A selection across pages can't be copied as an image.
 
-- It is the page as the PDF draws it, in the PDF's own colours whatever the
-  theme, at `view.image_dpi` (600 by default). The PDF's own annotations and the
-  form values you have typed, once they are applied, are in it; your highlights,
-  underlines, drawings and notes, which yavcpdf keeps beside the PDF, are not.
-  If a form is still being updated, <kbd>Y</kbd> says so: press it again.
-- Fonts come only from the PDF and the renderer's built-in fallbacks, not from
-  the fonts installed on your system: text in a font that is neither embedded
-  nor covered by those (Chinese or Korean without an embedded font, say) can be
-  blank in the image though the screen shows it.
-- The image is turned as the page is shown, so a rotated page gives a rotated
-  image.
-- It has at most 8 million pixels and 4096 on a side. A box that would be larger
-  is rendered at a lower resolution, and the status bar says which.
-  A box under 2 points on a side has no image.
-- The clipboard takes the image only in the frame of the key press (on Wayland
-  the window must be focused), so <kbd>Y</kbd> waits up to a second for the
-  render and copies at once, which is nearly always enough. If it takes longer,
-  the status bar says `rendering the image...`, and then `image ready, press the key again to copy it`; press
-  <kbd>Y</kbd> again, without moving the box, to copy it. Moving the corner,
-  changing the selection, the page or the rotation, reloading, or filling in the
-  form drops it.
-- yavcpdf cannot see whether the clipboard took the image: the status bar says
-  it was sent. Some clipboards drop an image whose PNG is over 16 MiB, which
-  only a very large, noisy picture reaches. The image is gone when yavcpdf
-  exits, unless a clipboard manager keeps it.
+**What's in it.** The page in the PDF's own colours, whatever your theme, and
+turned the way you see it. The PDF's own annotations and the form values you've
+filled in are included. Your highlights, underlines, drawings and notes aren't.
+
+**Size.** `view.image_dpi` sets the resolution (600 by default). An image can
+have up to 8 million pixels and 4096 on a side. A larger box gets a lower
+resolution, and the status bar says which. A box under 2 points on a side is too
+small to copy.
+
+**If it's slow.** <kbd>Y</kbd> waits up to a second for the image, which is
+nearly always enough. If it needs longer, the status bar tells you when it's
+ready; press <kbd>Y</kbd> again to copy it. Changing the box, the selection, the
+page, the rotation or the form in the meantime means starting over.
+
+A few limits:
+
+- If a form is still being updated, <kbd>Y</kbd> says so. Press it again.
+- Fonts installed on your system aren't used. Text in a font the PDF doesn't
+  embed, often Chinese or Korean, can be blank in the image even though you see
+  it on screen.
+- On Wayland the window must be focused.
+- The status bar says the image was sent, but yavcpdf can't tell whether the
+  clipboard took it. Some clipboards drop images over 16 MiB, which is rare.
+- The image is gone when you quit, unless a clipboard manager keeps it.
 
 ## Hints
 
@@ -358,31 +342,28 @@ With text selected (in normal or [visual mode](#visual-mode)), <kbd>g</kbd>
 <kbd>c</kbd> or <kbd>C</kbd> opens the `Comment:` bar. <kbd>Enter</kbd> keeps
 the comment and <kbd>Esc</kbd> changes nothing.
 
-- Text with no mark under it gets a new highlight in the hotbar colour, with the
-  comment. An empty comment makes nothing. A selection over several pages gets
-  one highlight on each, the comment on the first, as one undo step.
-- Text that is marked already gets the comment on that mark, not a second one:
-  its colour, style and text stay. A mark counts as under the selection when it
-  covers a glyph of it; with several, the one over most of the selection is
-  used, and a mark that only covers part of the selection is not extended. A
-  selection over several pages with a mark on any of them comments that mark.
-- A mark that has a comment already opens the bar with it, to change.
-- The comment is also set by [editing](#editing-annotations) the mark: click
-  it, or <kbd>e</kbd> <kbd>a</kbd> and <kbd>Enter</kbd>. Clearing the text
-  removes the comment and keeps the mark.
+- **Unmarked text** gets a new highlight in the hotbar colour. If you leave the
+  comment empty, nothing is added. A selection over several pages gets a
+  highlight on each, with the comment on the first; one undo takes it all back.
+- **If any of it is already marked**, the comment goes on that mark instead. With
+  several marks, it goes on the one covering most of the selection. The mark
+  itself doesn't change, even if you selected more than it covers.
+- **To change a comment**, do the same again, or [edit](#editing-annotations) the
+  mark: click it, or press <kbd>e</kbd> <kbd>a</kbd>, then <kbd>Enter</kbd>.
+  Clearing the text removes the comment and keeps the mark.
 
-A mark with a comment shows the same icon as a sticky note, in the mark's
-colour and of the same size (`view.note_icon_size` sets both, 20 points by
-default), in the margin of the page nearer the middle
-of the mark, level with its first line and always on the page; icons that would
-overlap move down. The pointer on the icon or on the mark shows the comment in
-the same popup as a note, and on the icon also outlines the mark; it counts as
-on the icon a few points beyond its edge. Comments are among the <kbd>F</kbd>
-hints like notes: picking one keeps the comment shown until the next click or
-<kbd>Esc</kbd>. With the sticky note tool in hand every comment is shown.
-Clicking the icon edits the mark, as clicking the mark does (<kbd>Enter</kbd>
-then opens the comment). The eraser on an icon erases the mark. A drag that
-starts on an icon still selects text.
+A mark with a comment gets an icon in the nearer margin, in the mark's colour.
+The icon's bottom lines up with the bottom of the mark's first line; icons that
+would overlap move down. `view.note_icon_size` sets their size, and that of
+sticky notes.
+
+**Reading comments.** Point at the icon or the mark to see the comment. Pointing
+at the icon also outlines the mark. You can also pick a comment with
+<kbd>F</kbd>, which keeps it shown until you click or press <kbd>Esc</kbd>. With
+the sticky note tool in hand, every comment is shown.
+
+**Using the icon.** Clicking it edits the mark, and the eraser on it erases the
+mark. You can still start selecting text from on top of one.
 
 ### The list
 
@@ -454,18 +435,19 @@ at the cell's labelled corner (it can extend beyond the cell), then:
 
 These keys are the `[keys.place]` actions and work only while placing.
 
-**Staying on the page.** Items are always kept on their page. One near an edge
-is moved in; one bigger than the page is pinned to its top-left corner.
-Resizing an item while placing it keeps it where you put it: it only moves in
-from the edge while it would not fit. Text, marks and signatures keep growing while
-they fit the page (the smallest text is 4 points); at the largest that does, the
-status bar says so. A signature for a form field is kept on the page and stops growing
-at its field. An item placed on a page too small for the size you grew it to
-is placed at the largest size that fits, and the status bar says so.
+**Staying on the page.** Items always stay on their page. One near an edge is
+moved in just enough to fit, and goes back if you make it smaller again. One too
+big for the page is pinned to its top-left corner.
 
-Text grows to the right as you type, and moves left if it reaches the right
-edge, so it ends on it. Only text wider than the whole page wraps onto new lines. If a different
-interface font makes the text need more lines, it moves up to stay on the page.
+Text, marks and signatures can grow as long as they fit the page. A signature in
+a form field stops at the size of the field. The status bar says when an item
+can't grow further. The smallest text is 4 points. If you place an item on a page too small for its
+size, it shrinks to fit, and the status bar says so.
+
+**Long text.** Text grows to the right as you type. When it reaches the edge of
+the page it moves left, and it only wraps once it's wider than the whole page.
+If a different interface font makes it need more lines, it moves up to stay on
+the page.
 
 The exported PDF has the same line breaks, so other viewers show the text the
 same way.
@@ -601,22 +583,25 @@ file or your config changed.
 The previous document isn't remembered between sessions; until you open a
 second one, it says "no previous document".
 
-A document shows its pages as soon as their sizes are read. The rest (page
-labels, the outline, links and the PDF's own notes) is read meanwhile and
-appears a moment later; on a long book the status bar may show page numbers
-before their labels. What needs it waits for it: the table of contents,
-`:info`, `:label`, `:export-notes`, clicks, and the link, smart-jump and overview
-hints. If it can't be read, the status bar says so, the table of contents and
-link hints keep saying so, and the pages stay readable.
+**Large documents.** The pages show first. Page labels, the table of contents,
+links and the PDF's own notes follow a moment later, and anything that needs
+them waits. If they can't be read, the status bar says so and you can still read
+the pages.
 
-**Page labels.** `:label LABEL` jumps to the next page printed with that label
-(ignoring case and surrounding spaces), and `:N` or `NG` go to the N-th page of the file. A
-PDF without page labels shows the position as the label, so printed numbers are
-shifted from it when a book has front matter. `:offset N` says that N pages come
-before the page printed 1: those pages are labelled `i`, `ii`, `iii`... and the
-rest `1`, `2`, `3`..., so with `:offset 32`, position 67 is labelled 35. The
-offset is kept for the document and replaces the PDF's own labels until
-`:offset 0`. `:offset` alone shows it.
+**Page labels.** A label is the number printed on the page, which often differs
+from its position in the file: a book's page 1 may come after 32 pages of front
+matter.
+
+- `:label LABEL` goes to the next page with that label. Case and surrounding
+  spaces don't matter.
+- `:N` and `NG` go to the N-th page of the file.
+- `:offset N` adds labels when the PDF has none, or wrong ones. N is how many
+  pages come before the one printed 1. Those are labelled `i`, `ii`, `iii`...
+  and the rest `1`, `2`, `3`... With `:offset 32`, the 67th page is labelled 35.
+- `:offset` alone shows the offset, and `:offset 0` goes back to the PDF's own
+  labels. The offset is remembered for each document.
+
+Without labels of any kind, a page's label is its position in the file.
 
 ## Reading from standard input
 

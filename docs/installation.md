@@ -103,15 +103,18 @@ the file chooser, and `xdg-utils` (`xdg-open`) for links.
 
 ### Windows
 
-Download `yavcpdf-vX.Y.Z-x86_64-windows.zip` from the
-[releases page](https://github.com/araaha/yavcpdf/releases), together with its
-`.sha256` file. Unzip it anywhere and run `yavcpdf.exe`; with no file given it
-opens the last document, or a blank page if there is none, where `:open` or
-`:e` open a file. To make it your PDF
-viewer, right-click a PDF, choose **Open with → Choose another app**, pick
-`yavcpdf.exe` and tick "Always use this app". Links open in your default
-browser. Windows may show a SmartScreen warning for the unsigned program:
-choose "More info", then "Run anyway".
+Download `yavcpdf-vX.Y.Z-x86_64-windows.zip` and its `.sha256` file from the
+[releases page](https://github.com/araaha/yavcpdf/releases). Unzip it anywhere
+and run `yavcpdf.exe`.
+
+- **SmartScreen** may warn you, because the program isn't signed. Choose "More
+  info", then "Run anyway".
+- **With no file**, it opens the last document, or a blank page if there is
+  none. `:open` or `:e` opens a file from there.
+- **To make it your PDF viewer**, right-click a PDF, choose **Open with → Choose
+  another app**, pick `yavcpdf.exe` and tick "Always use this app".
+
+Links open in your default browser.
 
 ### macOS
 
@@ -152,12 +155,13 @@ opens the last document, or a blank page if there is none, where `:open` or `:e`
 
 On every system `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` win when set.
 
-The `font` setting is looked up with fontconfig's `fc-match`. Windows and macOS
-don't have it, so the built-in font is used there unless you install
-fontconfig (for example `brew install fontconfig`); a missing `fc-match` is not
-an error. `fc-match` installed by Homebrew lives in `/opt/homebrew/bin`, which
-is not on `PATH` for an app started from Finder or the Dock, so the `font`
-setting only takes effect when yavcpdf is started from a terminal.
+The `font` setting needs fontconfig's `fc-match`. Windows and macOS don't come
+with it, so they use the built-in font unless you install fontconfig, for
+example with `brew install fontconfig`.
+
+With Homebrew's fontconfig, the `font` setting only works when you start yavcpdf
+from a terminal. Apps started from Finder or the Dock don't look in
+`/opt/homebrew/bin`.
 
 ### From source
 

@@ -55,22 +55,20 @@ image <kbd>Y</kbd> copies of a [region or a selection](features.md#copying-an-im
 It is lowered for a box that would have over 8 million pixels or over 4096 on a
 side. The keys are `yank_image` under `[keys.region]` and `[keys.visual]`.
 
-**`view.note_icon_size`** (default 20, from 4 to 72) is the side, in page
-points, of the icon of sticky notes and of [comments](features.md#comments). It
-applies to the notes you already have, and to the sticky notes `:export` writes.
-A note that would stick out past the edge of the page is shown and exported moved
-in, and is back where you put it at a smaller size.
+**`view.note_icon_size`** (default 20, from 4 to 72) is the size, in page
+points, of the icons of sticky notes and [comments](features.md#comments). It
+applies to the notes you already have, and to the ones `:export` writes. A note
+near the edge of the page is moved in so that it shows whole.
 
 **`view.caret`** is the shape of the visual-mode caret: `"bar"` (default), a
 line at the edge of the character; `"block"`, which fills the character; or
 `"outline"`, its box.
 
-**`view.follow_centred`** (default false) when true keeps what you are moving, in edit mode,
-visual mode, search, the place preview and the active corner of a region, vertically centred in the window on
-every step. When false, the view scrolls only once it leaves the screen (the
-place preview scrolls just enough). Clicking or dragging an annotation with
-the mouse does not re-centre the view, and neither does resizing: the view
-scrolls only when the annotation is partly off screen.
+**`view.follow_centred`** (default false) keeps what you're moving vertically
+centred in the window. That covers visual mode, search, editing an annotation,
+the place preview and the active corner of a region. When it's off, the view
+scrolls only when what you're moving would leave the screen. Either way, moving
+or resizing an annotation with the mouse doesn't re-centre the view.
 
 **`view.two_page`** (default false) shows the pages side by side.
 **`view.cover_alone`** (default true) then keeps the first page alone on the
