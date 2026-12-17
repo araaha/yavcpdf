@@ -81,7 +81,9 @@ When you depart from a SHOULD, say so and why when you report the change.
 
 - Build: `cargo build` (the first build is slow: the dependencies are compiled at opt-level 2)
 - Test: `cargo test`, or `cargo test <module>::` for one module, e.g. `cargo test view::`.
-  CI runs `cargo test --locked`.
+  CI runs `cargo test --locked`. Pass `-q` (`cargo test -q`) so passing tests print as dots and
+  only failures and the summary are shown; when reporting, quote only the failures and the
+  `test result:` line.
 - Lint: `cargo clippy --all-targets -- -D warnings`
 - Format: `cargo fmt` (max width 150, see `rustfmt.toml`)
 - Nix: `nix build` when you touch `flake.nix`, `packaging/nix/` or the dependencies.
