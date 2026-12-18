@@ -606,6 +606,8 @@ window says which end it shows: "to p. 7" or "back: from p. 2".
   back to the start, and the window shows the start.
 - <kbd>d</kbd><kbd>p</kbd> deletes the portal from either end. <kbd>e</kbd><kbd>p</kbd>
   from either end moves its end to where you go next; the start stays.
+- In the portal window, the wheel and the scroll keys (with a count) scroll the
+  window, not the portal. Other keys work as in the main window.
 
 ## Opening files
 
