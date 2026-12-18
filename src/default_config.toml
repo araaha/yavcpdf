@@ -28,7 +28,7 @@ prefetch_text = true      # read every page's text in the background, for search
 texture_budget_mb = 128
 smartcase = true          # an upper-case letter makes a search case sensitive
 decorations = false       # window title bar
-follow_centred = false    # true keeps what edit, visual, search, place and the region corner follow vertically centred on every step
+follow_centred = false    # true keeps what edit, visual, search, place and the visual block corner follow vertically centred on every step
 restore_position = true   # reopen a document where you left it
 highlight_links = true    # tint links to places in the document; `toggle_links` turns it off
 highlight_fields = true   # tint the fields of a form; `toggle_fields` turns it off
@@ -38,8 +38,8 @@ border = 1.0              # width of the outline, 0 to 8, around the menu, hotba
 note_icon_size = 20.0     # side of the icon of sticky notes and comments, on screen and in the exported PDF, in page points, 4 to 72
 jump_position = 50        # where a jump to a link, smart jump or contents entry puts its target, and the overview and Enter from it: percent of the window height from the bottom (0) to the top (100); 50 centres it
 copy_reflow = true        # copying joins a paragraph's lines and undoes hyphenation
-image_dpi = 600           # the resolution of the image `Y` copies of a region or a selection, 36 to 1200; lowered when the image would be over 8 million pixels or 4096 on a side
-image_dir = "~/Downloads"  # the folder `D` saves the image of a region or a selection in: a full path, or one starting with `~/`; made when missing
+image_dpi = 600           # the resolution of the image `Y` copies of a visual block or a selection, 36 to 1200; lowered when the image would be over 8 million pixels or 4096 on a side
+image_dir = "~/Downloads"  # the folder `D` saves the image of a visual block or a selection in: a full path, or one starting with `~/`; made when missing
 two_page = false          # show pages side by side in pairs; `toggle_two_page` switches, kept per document
 cover_alone = true        # with two_page, the first page sits alone on the right, as in a printed book; `toggle_cover` switches
 
@@ -85,9 +85,10 @@ font_size = 18.0       # label size at 100% zoom, in points; the largest before 
 scale = true           # shrink labels as you zoom out; false gives font_size * scale_factor, at least min_font_size
 min_font_size = 4.0    # the smallest label size shown, a hard floor
 scale_factor = 1.0     # multiplies the size before the min_font_size floor
-grid_size = 50.0       # the side of a cell of the grid that the place keys and the region (`r`) cut the current page into, in page points; at least 5, so that the grid stays small
+grid_size = 50.0       # the side of a cell of the grid that the place keys and visual block (`<C-q>`) cut the current page into, in page points; at least 5, so that the grid stays small
 place_step = 4.0       # how far the place keys (left, right, up and down under [keys.place]) move the preview, in page points
-region_step = 4.0      # how far the region keys (left, right, up and down under [keys.region]) move the active corner, in page points
+block_step = 4.0      # how far the visual block keys (left, right, up and down under [keys.block]) move the active corner, in page points
+block_jump = 40.0     # how far `jump_right`, `jump_left`, `jump_down` and `jump_up` under [keys.block] move it, in page points; `half_right` moves half as far
 
 [hotbar]
 position = "bottom"       # top, bottom, left or right
@@ -289,15 +290,22 @@ right = ["l"]
 up = ["k"]
 down = ["j"]
 
-# Marking a region of the page: `enter` shows the grid of the place keys; pick one label for a corner and another for the opposite one
-# (each corner goes at the centre of its label). The rest work only while a region is marked: they move the
-# corner that is active, by `hints.region_step`, switch to the other corner, or copy the text inside.
-[keys.region]
-enter = ["r"]
+# Visual block, a box marked on the page: `enter` shows the grid of the place keys; pick one label, and the box starts at the centre of it.
+# The rest work only while a box is marked: they move the corner that is active (by `hints.block_step`, `hints.block_jump`,
+# half of it, or to the edge of the page; a count in front repeats a step), switch to the other corner, or copy the text inside.
+[keys.block]
+enter = ["<C-q>"]
 left = ["h", "<left>"]
 right = ["l", "<right>"]
 up = ["k", "<up>"]
 down = ["j", "<down>"]
+jump_right = ["w"]
+jump_left = ["b"]
+jump_down = ["<C-d>"]
+jump_up = ["<C-u>"]
+half_right = ["e"]
+edge_left = ["0", "^"]    # the left edge of the page as shown
+edge_right = ["$"]
 swap = ["o"]
 yank = ["y"]
 yank_image = ["Y"]    # an image of the box to the clipboard, in the PDF's own colours, at `view.image_dpi`

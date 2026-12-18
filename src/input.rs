@@ -2,6 +2,7 @@
 use egui::{CursorIcon, Event, MouseWheelUnit, PointerButton, Pos2, Response, Sense};
 
 use crate::app::{App, Bar, BarKind, ChoiceState, Landing, Mode, Selection, TocState, Tool, VisualState, markup_style};
+use crate::block::Reach;
 use crate::chrome::ListLayout;
 use crate::field::{Edit, Field};
 use crate::form::{Move, clamp_selected, keep_visible, wheel_step};
@@ -71,9 +72,20 @@ const VISUAL_ACTIONS: [Action; 20] = [
     Action::VisualLine,
 ];
 
-/// The keys that move the active corner of a region, and the way on screen (x right, y down).
-const REGION_MOVES: [(Action, [f32; 2]); 4] =
-    [(Action::RegionLeft, [-1.0, 0.0]), (Action::RegionRight, [1.0, 0.0]), (Action::RegionUp, [0.0, -1.0]), (Action::RegionDown, [0.0, 1.0])];
+/// The keys that move the active corner of a block, the way on screen (x right, y down) and how far.
+const BLOCK_MOVES: [(Action, [f32; 2], Reach); 11] = [
+    (Action::BlockLeft, [-1.0, 0.0], Reach::Step),
+    (Action::BlockRight, [1.0, 0.0], Reach::Step),
+    (Action::BlockUp, [0.0, -1.0], Reach::Step),
+    (Action::BlockDown, [0.0, 1.0], Reach::Step),
+    (Action::BlockJumpRight, [1.0, 0.0], Reach::Jump),
+    (Action::BlockJumpLeft, [-1.0, 0.0], Reach::Jump),
+    (Action::BlockJumpDown, [0.0, 1.0], Reach::Jump),
+    (Action::BlockJumpUp, [0.0, -1.0], Reach::Jump),
+    (Action::BlockHalfRight, [1.0, 0.0], Reach::Half),
+    (Action::BlockEdgeLeft, [-1.0, 0.0], Reach::Edge),
+    (Action::BlockEdgeRight, [1.0, 0.0], Reach::Edge),
+];
 
 /// How the menu's highlight moves for a key: Up and Ctrl-p back, Down and Ctrl-n forward.
 fn menu_move(stroke: &Stroke) -> Option<isize> {
@@ -170,7 +182,7 @@ impl App {
             Mode::Hint(_) => self.hint_key(ctx, &stroke),
             Mode::Place(_) => self.place_key(&stroke),
             Mode::Visual(_) => self.visual_key(ctx, &stroke),
-            Mode::Region(_) => self.region_key(ctx, &stroke),
+            Mode::Block(_) => self.block_key(ctx, &stroke),
             Mode::Edit(_) => self.edit_key(&stroke),
             Mode::Toc(_) => self.toc_key(&stroke),
             Mode::Bookmarks(_) => self.picker_key(Picker::Bookmarks, &stroke),
@@ -461,7 +473,7 @@ impl App {
     pub fn clear_selection(&mut self) {
         self.selection = None;
         self.copied.set(None);
-        if matches!(self.mode, Mode::Visual(_) | Mode::Region(_)) || matches!(&self.mode, Mode::Hint(h) if h.purpose == Purpose::Region) {
+        if matches!(self.mode, Mode::Visual(_) | Mode::Block(_)) || matches!(&self.mode, Mode::Hint(h) if h.purpose == Purpose::Block) {
             self.mode = Mode::Normal;
         }
     }
@@ -574,28 +586,35 @@ impl App {
         }
     }
 
-    // A region of a page.
+    // A block of a page.
 
-    fn region_key(&mut self, ctx: &egui::Context, stroke: &Stroke) {
-        let Mode::Region(region) = &mut self.mode else { return };
+    fn block_key(&mut self, ctx: &egui::Context, stroke: &Stroke) {
+        let Mode::Block(block) = &mut self.mode else { return };
         if self.keymap.cancels(stroke) {
             self.mode = Mode::Normal;
-        } else if self.keymap.is(stroke, Action::RegionYank) {
-            self.yank_region(ctx);
-        } else if self.keymap.is(stroke, Action::RegionYankImage) {
+            return;
+        }
+        if let Some(count) = counted(block.count, stroke) {
+            block.count = Some(count);
+            return;
+        }
+        let count = block.count.take();
+        if self.keymap.is(stroke, Action::BlockYank) {
+            self.yank_block(ctx);
+        } else if self.keymap.is(stroke, Action::BlockYankImage) {
             self.yank_image(ctx);
-        } else if self.keymap.is(stroke, Action::RegionSaveImage) {
+        } else if self.keymap.is(stroke, Action::BlockSaveImage) {
             self.save_image();
-        } else if self.keymap.is(stroke, Action::RegionSwap) {
-            region.swap();
-            self.reveal_region_corner();
-        } else if let Some((_, dir)) = REGION_MOVES.into_iter().find(|(action, _)| self.keymap.is(stroke, *action)) {
-            self.nudge_region(dir);
+        } else if self.keymap.is(stroke, Action::BlockSwap) {
+            block.swap();
+            self.reveal_block_corner();
+        } else if let Some((_, dir, reach)) = BLOCK_MOVES.into_iter().find(|(action, _, _)| self.keymap.is(stroke, *action)) {
+            self.nudge_block(dir, reach, count);
         } else if [Action::VisualHighlight, Action::VisualUnderline, Action::VisualStrike, Action::VisualComment]
             .into_iter()
             .any(|a| self.keymap.is(stroke, a))
         {
-            self.say("a region has no highlight");
+            self.say("a block has no highlight");
         }
     }
 
@@ -1007,7 +1026,7 @@ impl App {
             self.pointer_edit(&response);
             return;
         }
-        if matches!(self.mode, Mode::Place(_) | Mode::Visual(_) | Mode::Region(_)) {
+        if matches!(self.mode, Mode::Place(_) | Mode::Visual(_) | Mode::Block(_)) {
             // The keys place the item, or move the caret; the pointer does nothing meanwhile.
             self.hover = None;
             return;

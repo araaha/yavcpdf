@@ -14,6 +14,7 @@ use crate::app::{
     App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, MarkedText, Mode, NewMarks, PasswordState, PendingPortal,
     PlaceItem, PlaceState, Selection, SignPad, SignPlace, TocState, Tool, markup_style,
 };
+use crate::block::{self, Block, Reach};
 use crate::config::{Theme, expand_home};
 use crate::doc::{Spot, dest_spot};
 use crate::field::Field;
@@ -22,7 +23,6 @@ use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::image::{self, Goal, Source};
 use crate::keymap::{Action, Bound};
 use crate::protect::{Job, Security};
-use crate::region::{self, Region};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
@@ -607,9 +607,9 @@ impl App {
             Action::HintSelect => self.mode = Mode::Hint(HintState::new(Purpose::Select)),
             Action::Visual => self.start_visual(false),
             Action::VisualLine => self.start_visual(true),
-            Action::Region => {
+            Action::Block => {
                 self.selection = None;
-                self.mode = Mode::Hint(HintState::new(Purpose::Region));
+                self.mode = Mode::Hint(HintState::new(Purpose::Block));
             }
             Action::SmartJump => self.mode = Mode::Hint(HintState::new(Purpose::Smart)),
             Action::SmartReferences => self.mode = Mode::Hint(HintState::new(Purpose::References)),
@@ -1998,7 +1998,7 @@ impl App {
             Purpose::Select | Purpose::Visual | Purpose::VisualCaret => self.word_targets(&areas),
             Purpose::VisualLine => self.line_targets(&areas),
             Purpose::Place => self.place_targets(&areas),
-            Purpose::Grid(_) | Purpose::Region => self.grid_targets(&areas),
+            Purpose::Grid(_) | Purpose::Block => self.grid_targets(&areas),
             Purpose::Link => self.link_targets(&areas),
             Purpose::Form => self.form_targets(&areas),
             Purpose::DeleteAnnotation | Purpose::EditAnnotation => self.annotation_targets(&areas),
@@ -2025,7 +2025,7 @@ impl App {
                 Purpose::DeleteAnnotation | Purpose::EditAnnotation => "no annotations here",
                 Purpose::Smart | Purpose::Overview => "no references here",
                 Purpose::References => "nothing here that is referred to",
-                Purpose::Grid(_) | Purpose::Region => "nothing in view",
+                Purpose::Grid(_) | Purpose::Block => "nothing in view",
             });
             return;
         }
@@ -2061,45 +2061,41 @@ impl App {
         self.sync_visual();
     }
 
-    /// The cell `target` of the grid is a corner of the region: each of the two picks sets a corner at the centre of the cell's label.
-    fn pick_region_corner(&mut self, ctx: &egui::Context, target: &Target) {
+    /// The cell `target` of the grid is where the block starts: both corners go at the centre of the cell's label, and the second is
+    /// the active one.
+    fn pick_block_corner(&mut self, ctx: &egui::Context, target: &Target) {
         let at = self.label_centre(ctx, target);
         let size = self.doc.layout.page_sizes.get(target.page).copied().unwrap_or_default();
-        let Mode::Hint(state) = &mut self.mode else { return };
-        state.typed.clear();
-        if let Some((page, first)) = state.corner {
-            self.mode = Mode::Region(Region::new(page, size, first, at));
-            self.reveal_region_corner();
-        } else {
-            state.corner = Some((target.page, at));
-        }
+        self.mode = Mode::Block(Block::new(target.page, size, at, at));
+        self.reveal_block_corner();
     }
 
-    /// Scrolls to the active corner of the region.
-    pub fn reveal_region_corner(&mut self) {
-        let Mode::Region(region) = &self.mode else { return };
-        let [x, y] = region.corner(region.active);
-        self.view.reveal(&self.doc.layout, region.page, [x - 1.0, y - 1.0, x + 1.0, y + 1.0], self.config.view.follow_centred);
+    /// Scrolls to the active corner of the block.
+    pub fn reveal_block_corner(&mut self) {
+        let Mode::Block(block) = &self.mode else { return };
+        let [x, y] = block.corner(block.active);
+        self.view.reveal(&self.doc.layout, block.page, [x - 1.0, y - 1.0, x + 1.0, y + 1.0], self.config.view.follow_centred);
     }
 
-    /// Moves the active corner of the region one step on screen in `dir`.
-    pub fn nudge_region(&mut self, dir: [f32; 2]) {
-        let Mode::Region(region) = &mut self.mode else { return };
-        region.nudge(self.doc.layout.rotation, dir, self.config.hints.region_step);
-        self.reveal_region_corner();
+    /// Moves the active corner of the block `count` times (once if none) by `reach` on screen in `dir`.
+    pub fn nudge_block(&mut self, dir: [f32; 2], reach: Reach, count: Option<u32>) {
+        let Mode::Block(block) = &mut self.mode else { return };
+        let hints = &self.config.hints;
+        block.nudge(self.doc.layout.rotation, dir, reach.distance(hints.block_step, hints.block_jump, count, block.size));
+        self.reveal_block_corner();
     }
 
-    /// Copies the text inside the region and leaves it, or says why there is nothing to copy.
-    pub fn yank_region(&mut self, ctx: &egui::Context) {
-        let Mode::Region(region) = &self.mode else { return };
-        let Some(text) = self.doc.text.get(region.page).and_then(Option::as_ref).cloned() else {
+    /// Copies the text inside the block and leaves it, or says why there is nothing to copy.
+    pub fn yank_block(&mut self, ctx: &egui::Context) {
+        let Mode::Block(block) = &self.mode else { return };
+        let Some(text) = self.doc.text.get(block.page).and_then(Option::as_ref).cloned() else {
             self.say("the text of this page is not read yet");
             return;
         };
-        let layout = self.layouts.get_mut().get(region.page, &text);
-        let copied = region::region_text(&text, &layout, &region::glyphs_inside(&text, &layout, region.rect()));
+        let layout = self.layouts.get_mut().get(block.page, &text);
+        let copied = block::block_text(&text, &layout, &block::glyphs_inside(&text, &layout, block.rect()));
         if copied.is_empty() {
-            self.say("no text in the region");
+            self.say("no text in the block");
             return;
         }
         let lines = copied.lines().count();
@@ -2111,7 +2107,7 @@ impl App {
     /// What an image is of in the current mode, as its source with its page and box in points, or says why there is none.
     fn image_target(&mut self) -> Option<(Source, usize, [f32; 4])> {
         match &self.mode {
-            Mode::Region(region) => Some((Source::Region { page: region.page, rect: region.rect() }, region.page, region.rect())),
+            Mode::Block(block) => Some((Source::Block { page: block.page, rect: block.rect() }, block.page, block.rect())),
             Mode::Visual(_) => {
                 let selection = self.selection?;
                 let pages: Vec<(usize, Vec<[f32; 4]>)> = self
@@ -2131,7 +2127,7 @@ impl App {
         }
     }
 
-    /// Copies an image of the marked region or the box round the selection, in the frame of this key press, which the clipboard needs:
+    /// Copies an image of the marked block or the box round the selection, in the frame of this key press, which the clipboard needs:
     /// the render is waited for a moment, and when it takes longer it is kept for the next press.
     pub fn yank_image(&mut self, ctx: &egui::Context) {
         let Some((next, source, plan, wanted)) = self.image_request() else { return };
@@ -2153,7 +2149,7 @@ impl App {
     }
 
     /// What a press of a key for an image has to do: with the state of the images, the source, the plan and the key of the image of the
-    /// marked region or selection. It says why when there is none, or the document is not ready for it.
+    /// marked block or selection. It says why when there is none, or the document is not ready for it.
     fn image_request(&mut self) -> Option<(image::Next, Source, image::Plan, image::Key)> {
         if !self.doc.form.ready {
             self.say("the document is still being read, press the key again");
@@ -2200,7 +2196,7 @@ impl App {
         }
     }
 
-    /// Saves an image of the marked region or the box round the selection as a PNG file in `view.image_dir`, and leaves the mode. A
+    /// Saves an image of the marked block or the box round the selection as a PNG file in `view.image_dir`, and leaves the mode. A
     /// render that is not done is left to the frames, which save it when it is: a file does not need the frame of the key press.
     pub fn save_image(&mut self) {
         if self.image.saving.is_some() {
@@ -2253,7 +2249,7 @@ impl App {
     /// What is marked now, as the source of an image.
     fn marked_source(&self) -> Option<Source> {
         match &self.mode {
-            Mode::Region(region) => Some(Source::Region { page: region.page, rect: region.rect() }),
+            Mode::Block(block) => Some(Source::Block { page: block.page, rect: block.rect() }),
             Mode::Visual(_) => self.selection.map(Source::Selection),
             _ => None,
         }
@@ -2360,8 +2356,8 @@ impl App {
             self.mode = Mode::Place(state);
             return;
         }
-        if let (Purpose::Region, TargetKind::Cell) = (purpose, target.kind) {
-            self.pick_region_corner(ctx, target);
+        if let (Purpose::Block, TargetKind::Cell) = (purpose, target.kind) {
+            self.pick_block_corner(ctx, target);
             return;
         }
         if let (Purpose::Visual | Purpose::VisualLine, TargetKind::Word(first, last)) = (purpose, target.kind) {

@@ -111,7 +111,7 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
 - `layout.rs`: a page's text in lanes and lines by position (columns cut at their gutters, turned text apart), in reading order,
   and the per-page cache of it
 - `visual.rs`: visual mode's caret motions over the layout, without a window
-- `region.rs`: a box marked on a page with two corners, and the text inside it as plain lines
+- `block.rs`: a box marked on a page with two corners, and the text inside it as plain lines
 - `image.rs`: the image of a box of a page for the clipboard or a PNG file: the pixels to render, turned as the page is shown, which request a
   rendered image answers, and the file with its name
 - `fraction.rs`: stacked fractions, found from the rules the page draws and copied inline as `numerator/denominator`

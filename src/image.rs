@@ -21,7 +21,7 @@ pub const IMAGE_POLL: Duration = Duration::from_millis(3);
 /// The most pixels an image has: more is not taken by the clipboard.
 const MAX_PIXELS: u64 = 8_000_000;
 
-/// The most pixels on a side: the renderer's limit for the region it is asked for (the clipboard's own limit is 8192).
+/// The most pixels on a side: the renderer's limit for the area it is asked for (the clipboard's own limit is 8192).
 const MAX_SIDE: u32 = 4096;
 
 /// A box with a side under this many points is too thin for an image.
@@ -34,7 +34,7 @@ const MARGIN: f32 = 2.0;
 /// What a box is rendered as.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
-    /// The region to render, in device pixels of the unturned page at `scale`.
+    /// The area to render, in device pixels of the unturned page at `scale`.
     pub tile: [u32; 4],
     /// Device pixels per point.
     pub scale: f32,
@@ -49,7 +49,7 @@ impl Plan {
     }
 }
 
-/// The region of the page's raster that covers `rect` (in points, on a page of `size`) at `scale`: rounded outwards.
+/// The area of the page's raster that covers `rect` (in points, on a page of `size`) at `scale`: rounded outwards.
 fn tile_at(size: [f32; 2], rect: [f32; 4], scale: f32) -> [u32; 4] {
     let span = |lo: f32, hi: f32, page: f32| {
         let full = device_pixels(page, scale);
@@ -127,10 +127,10 @@ pub enum Goal {
     Save,
 }
 
-/// What an image is of: the box of a region, or what a selection covers.
+/// What an image is of: a marked block, or what a selection covers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
-    Region { page: usize, rect: [f32; 4] },
+    Block { page: usize, rect: [f32; 4] },
     Selection(Selection),
 }
 
@@ -435,8 +435,8 @@ mod tests {
     fn an_image_is_of_what_is_marked_only_in_its_own_document_as_it_was_shown() {
         let bytes = Arc::new(vec![1u8]);
         let key = Key { page: 2, tile: [1, 2, 30, 40], scale: 2.0, rotation: 0, bytes: bytes.clone() };
-        let source = Source::Region { page: 2, rect: [0.0, 0.0, 10.0, 10.0] };
-        let moved = Source::Region { page: 2, rect: [0.0, 0.0, 10.0, 14.0] };
+        let source = Source::Block { page: 2, rect: [0.0, 0.0, 10.0, 10.0] };
+        let moved = Source::Block { page: 2, rect: [0.0, 0.0, 10.0, 14.0] };
         assert!(still_marked(&key, source, Some(source), 0, &bytes));
         assert!(!still_marked(&key, source, Some(moved), 0, &bytes));
         assert!(!still_marked(&key, source, None, 0, &bytes));

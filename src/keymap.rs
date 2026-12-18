@@ -51,7 +51,7 @@ pub enum Action {
     HintSelect,
     Visual,
     VisualLine,
-    Region,
+    Block,
     HintLink,
     HintForm,
     Yank,
@@ -152,14 +152,21 @@ pub enum Action {
     VisualHint,
     VisualYankImage,
     VisualSaveImage,
-    RegionLeft,
-    RegionRight,
-    RegionUp,
-    RegionDown,
-    RegionSwap,
-    RegionYank,
-    RegionYankImage,
-    RegionSaveImage,
+    BlockLeft,
+    BlockRight,
+    BlockUp,
+    BlockDown,
+    BlockJumpRight,
+    BlockJumpLeft,
+    BlockJumpDown,
+    BlockJumpUp,
+    BlockHalfRight,
+    BlockEdgeLeft,
+    BlockEdgeRight,
+    BlockSwap,
+    BlockYank,
+    BlockYankImage,
+    BlockSaveImage,
     AnnotationLeft,
     AnnotationRight,
     AnnotationUp,
@@ -176,7 +183,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 159] = [
+    pub const ALL: [Self; 166] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -215,7 +222,7 @@ impl Action {
         Self::HintSelect,
         Self::Visual,
         Self::VisualLine,
-        Self::Region,
+        Self::Block,
         Self::HintLink,
         Self::HintForm,
         Self::Yank,
@@ -316,14 +323,21 @@ impl Action {
         Self::VisualHint,
         Self::VisualYankImage,
         Self::VisualSaveImage,
-        Self::RegionLeft,
-        Self::RegionRight,
-        Self::RegionUp,
-        Self::RegionDown,
-        Self::RegionSwap,
-        Self::RegionYank,
-        Self::RegionYankImage,
-        Self::RegionSaveImage,
+        Self::BlockLeft,
+        Self::BlockRight,
+        Self::BlockUp,
+        Self::BlockDown,
+        Self::BlockJumpRight,
+        Self::BlockJumpLeft,
+        Self::BlockJumpDown,
+        Self::BlockJumpUp,
+        Self::BlockHalfRight,
+        Self::BlockEdgeLeft,
+        Self::BlockEdgeRight,
+        Self::BlockSwap,
+        Self::BlockYank,
+        Self::BlockYankImage,
+        Self::BlockSaveImage,
         Self::AnnotationLeft,
         Self::AnnotationRight,
         Self::AnnotationUp,
@@ -380,7 +394,7 @@ impl Action {
             Self::HintSelect => "hint_select",
             Self::Visual => "visual",
             Self::VisualLine => "visual_line",
-            Self::Region => "region",
+            Self::Block => "block",
             Self::HintLink => "hint_link",
             Self::HintForm => "hint_form",
             Self::Yank => "yank",
@@ -481,14 +495,21 @@ impl Action {
             Self::VisualHint => "visual_hint",
             Self::VisualYankImage => "visual_yank_image",
             Self::VisualSaveImage => "visual_save_image",
-            Self::RegionLeft => "region_left",
-            Self::RegionRight => "region_right",
-            Self::RegionUp => "region_up",
-            Self::RegionDown => "region_down",
-            Self::RegionSwap => "region_swap",
-            Self::RegionYank => "region_yank",
-            Self::RegionYankImage => "region_yank_image",
-            Self::RegionSaveImage => "region_save_image",
+            Self::BlockLeft => "block_left",
+            Self::BlockRight => "block_right",
+            Self::BlockUp => "block_up",
+            Self::BlockDown => "block_down",
+            Self::BlockJumpRight => "block_jump_right",
+            Self::BlockJumpLeft => "block_jump_left",
+            Self::BlockJumpDown => "block_jump_down",
+            Self::BlockJumpUp => "block_jump_up",
+            Self::BlockHalfRight => "block_half_right",
+            Self::BlockEdgeLeft => "block_edge_left",
+            Self::BlockEdgeRight => "block_edge_right",
+            Self::BlockSwap => "block_swap",
+            Self::BlockYank => "block_yank",
+            Self::BlockYankImage => "block_yank_image",
+            Self::BlockSaveImage => "block_save_image",
             Self::AnnotationLeft => "annotation_left",
             Self::AnnotationRight => "annotation_right",
             Self::AnnotationUp => "annotation_up",
@@ -515,13 +536,13 @@ impl Action {
         !matches!(self, Self::Command | Self::Cancel) && !self.scoped()
     }
 
-    /// Whether this works in one mode alone, the text fields, the placing of an item, visual mode, a marked region or the editing of an
+    /// Whether this works in one mode alone, the text fields, the placing of an item, visual mode, a marked block or the editing of an
     /// annotation, so it can share keys with what the same keys do in normal mode.
     pub fn scoped(self) -> bool {
         self.edit().is_some()
             || matches!(self, Self::PlaceLeft | Self::PlaceRight | Self::PlaceUp | Self::PlaceDown)
             || self.visual_only()
-            || self.region_only()
+            || self.block_only()
             || self.annotation_only()
     }
 
@@ -544,18 +565,25 @@ impl Action {
         )
     }
 
-    /// Whether this works while a region is marked alone.
-    fn region_only(self) -> bool {
+    /// Whether this works while a block is marked alone.
+    fn block_only(self) -> bool {
         matches!(
             self,
-            Self::RegionLeft
-                | Self::RegionRight
-                | Self::RegionUp
-                | Self::RegionDown
-                | Self::RegionSwap
-                | Self::RegionYank
-                | Self::RegionYankImage
-                | Self::RegionSaveImage
+            Self::BlockLeft
+                | Self::BlockRight
+                | Self::BlockUp
+                | Self::BlockDown
+                | Self::BlockJumpRight
+                | Self::BlockJumpLeft
+                | Self::BlockJumpDown
+                | Self::BlockJumpUp
+                | Self::BlockHalfRight
+                | Self::BlockEdgeLeft
+                | Self::BlockEdgeRight
+                | Self::BlockSwap
+                | Self::BlockYank
+                | Self::BlockYankImage
+                | Self::BlockSaveImage
         )
     }
 
@@ -1310,7 +1338,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 17 + 4 + 16 + 8 + 12);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 17 + 4 + 16 + 15 + 12);
     }
 
     #[test]
@@ -1484,22 +1512,30 @@ mod tests {
     }
 
     #[test]
-    fn the_region_keys_are_scoped_and_r_starts_one() {
+    fn the_block_keys_are_scoped_and_ctrl_q_starts_one() {
         let map = default_keymap();
-        assert_eq!(map.exact(&[stroke("r")]), Some(Bound::Action(Action::Region)));
-        assert!(Action::Region.is_listed());
-        for (key, region) in [
-            ("h", Action::RegionLeft),
-            ("j", Action::RegionDown),
-            ("k", Action::RegionUp),
-            ("l", Action::RegionRight),
-            ("o", Action::RegionSwap),
-            ("y", Action::RegionYank),
-            ("Y", Action::RegionYankImage),
-            ("D", Action::RegionSaveImage),
+        assert_eq!(map.exact(&[stroke("<C-q>")]), Some(Bound::Action(Action::Block)));
+        assert!(Action::Block.is_listed());
+        for (key, block) in [
+            ("h", Action::BlockLeft),
+            ("j", Action::BlockDown),
+            ("k", Action::BlockUp),
+            ("l", Action::BlockRight),
+            ("w", Action::BlockJumpRight),
+            ("b", Action::BlockJumpLeft),
+            ("<C-d>", Action::BlockJumpDown),
+            ("<C-u>", Action::BlockJumpUp),
+            ("e", Action::BlockHalfRight),
+            ("0", Action::BlockEdgeLeft),
+            ("^", Action::BlockEdgeLeft),
+            ("$", Action::BlockEdgeRight),
+            ("o", Action::BlockSwap),
+            ("y", Action::BlockYank),
+            ("Y", Action::BlockYankImage),
+            ("D", Action::BlockSaveImage),
         ] {
-            assert!(map.is(&stroke(key), region) && region.scoped() && !region.is_listed(), "{key}");
-            assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == region), "{key} leaks into normal mode");
+            assert!(map.is(&stroke(key), block) && block.scoped() && !block.is_listed(), "{key}");
+            assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == block), "{key} leaks into normal mode");
         }
     }
 

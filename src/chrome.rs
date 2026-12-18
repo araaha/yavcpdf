@@ -178,7 +178,7 @@ impl App {
     fn mode_role(&self) -> Role {
         match &self.mode {
             Mode::Hint(_) => return Role::ModeHint,
-            Mode::Visual(_) | Mode::Region(_) => return Role::ModeVisual,
+            Mode::Visual(_) | Mode::Block(_) => return Role::ModeVisual,
             Mode::Place(_) => return Role::ModePlace,
             _ => {}
         }
@@ -209,8 +209,8 @@ impl App {
         if matches!(self.mode, Mode::Place(_)) {
             return "PLACE".to_owned();
         }
-        if matches!(self.mode, Mode::Region(_)) {
-            return "REGION".to_owned();
+        if matches!(self.mode, Mode::Block(_)) {
+            return "VISUAL BLOCK".to_owned();
         }
         if self.overview.is_some() {
             return "OVERVIEW".to_owned();
@@ -233,13 +233,14 @@ impl App {
         if let Mode::Visual(state) = &self.mode {
             return format!("{}{}", state.count.map(|c| c.to_string()).unwrap_or_default(), crate::keymap::notation_of(&state.pending));
         }
-        if let Mode::Region(region) = &self.mode {
-            return format!("region corner {} of 2, y copies", if region.active == crate::region::Corner::First { 1 } else { 2 });
+        if let Mode::Block(block) = &self.mode {
+            let count = block.count.map(|c| format!("{c} ")).unwrap_or_default();
+            return format!("{count}block corner {} of 2, y copies", if block.active == crate::block::Corner::First { 1 } else { 2 });
         }
         if let Mode::Hint(state) = &self.mode
-            && state.purpose == crate::hint::Purpose::Region
+            && state.purpose == crate::hint::Purpose::Block
         {
-            return format!("region: pick the {} corner", if state.corner.is_none() { "first" } else { "opposite" });
+            return "visual block: pick where it starts".to_owned();
         }
         let keys = self.pending.display();
         if keys.is_empty() && self.pending_portal.is_some() { "portal: go to the target, press p".to_owned() } else { keys }
@@ -831,7 +832,7 @@ impl App {
             at += if vertical { vec2(0.0, height) } else { vec2(width, 0.0) };
             let response = ui.interact(cell, ui.scope_id().with(("hotbar", index)), Sense::click());
             if response.clicked()
-                && !matches!(&self.mode, Mode::Visual(_) | Mode::Edit(_) | Mode::Region(_))
+                && !matches!(&self.mode, Mode::Visual(_) | Mode::Edit(_) | Mode::Block(_))
                 && !matches!(&self.mode, Mode::Hint(h) if h.resume.is_some())
             {
                 clicked = Some(*item);

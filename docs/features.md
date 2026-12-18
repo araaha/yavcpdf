@@ -121,22 +121,17 @@ A few limits:
   nothing.
 - A web search whose keys start with a visual-mode key can't be used here.
 
-## Marking a region
+## Visual block
 
-<kbd>r</kbd> copies the text inside a box you mark on the page. It's handy when
-a selection would take in too much, such as a whole column.
+<kbd>Ctrl</kbd>+<kbd>Q</kbd> copies the text inside a box you mark on the
+page. It's handy when a selection would take in too much, such as a whole column.
 
-A grid of labelled cells appears over the page:
-
-1. Type a label to put the first corner at the centre of that label.
-2. Type another label to put the opposite corner at its centre. To reach the edge
-   of the page, move the corner there afterwards.
-
-Pick labels in different rows and columns. Two in the same one make a box with
-no height or width, until you move a corner.
+A grid of labelled cells appears over the page. Type a label to start the box
+at the centre of that label. It has no size yet: move the active corner to
+stretch it.
 
 The grid covers only what's on screen. To reach further, zoom out first, or move
-a corner afterwards with the keys below. `hints.grid_size` sets the size of the
+the corner afterwards with the keys below. `hints.grid_size` sets the size of the
 cells.
 
 The active corner is the larger, filled square, and the status bar says which
@@ -145,29 +140,38 @@ page, even in two-page view, and goes away if you rotate the pages, change the
 page layout or reload.
 
 - <kbd>h</kbd>, <kbd>j</kbd>, <kbd>k</kbd>, <kbd>l</kbd> and the arrows move the
-  active corner by `hints.region_step` page points (4 by default).
+  active corner by `hints.block_step` page points (4 by default).
+- <kbd>w</kbd> and <kbd>b</kbd> move it right and left by `hints.block_jump`
+  page points (40 by default). <kbd>e</kbd> moves it right by half of that.
+- <kbd>Ctrl</kbd>+<kbd>D</kbd> and <kbd>Ctrl</kbd>+<kbd>U</kbd> move it down and
+  up by `hints.block_jump`.
+- <kbd>0</kbd> or <kbd>^</kbd> and <kbd>$</kbd> move it to the left and right
+  edge of the page as you see it, whatever the rotation. The height stays.
+- A count in front repeats a move: <kbd>3</kbd><kbd>w</kbd>,
+  <kbd>1</kbd><kbd>0</kbd><kbd>j</kbd>. A <kbd>0</kbd> after a digit is part of
+  the count.
 - <kbd>o</kbd> switches to the other corner.
 - <kbd>y</kbd> copies the text and leaves. If there's no text in the box, or the
   page's text isn't loaded yet, the status bar says so and the box stays.
 - <kbd>Y</kbd> copies an [image](#copying-an-image) of the box and leaves. It
-  works on scanned pages too.
+  works on scanned pages too, but the box needs some size first.
 - <kbd>D</kbd> saves that image as a file and leaves.
-- <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels at any step.
+- <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels.
 
-You can't highlight a region; those keys just say so.
+You can't highlight a block; those keys just say so.
 
 **What is copied.** Every character whose centre is inside the box. Line breaks,
 indentation and hyphens stay as they are on the page, whatever
 `view.copy_reflow` says. If the box spans two columns, they're copied one after
 the other, not side by side.
 
-The keys are under `[keys.region]` ([Configuration](configuration.md)).
+The keys are under `[keys.block]` ([Configuration](configuration.md)).
 
 ## Copying an image
 
 <kbd>Y</kbd> copies a picture to the clipboard, which is the easiest way to take
-an equation, a figure or a table as it is. It works on a marked
-[region](#marking-a-region), and in [visual mode](#visual-mode) on the box round
+an equation, a figure or a table as it is. It works in
+[visual block](#visual-block), and in [visual mode](#visual-mode) on the box round
 the selection. A selection across pages can't be copied as an image.
 
 **What's in it.** The page in the PDF's own colours, whatever your theme, and

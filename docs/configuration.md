@@ -51,14 +51,14 @@ upper half. Set 100 to put targets at the top of the window instead.
   place. The page is centred, and above 1 its sides are cut off.
 
 **`view.image_dpi`** (default 600, from 36 to 1200) is the resolution of the
-image <kbd>Y</kbd> copies of a [region or a selection](features.md#copying-an-image).
+image <kbd>Y</kbd> copies of a [visual block or a selection](features.md#copying-an-image).
 It is lowered for a box that would have over 8 million pixels or over 4096 on a
-side. The keys are `yank_image` under `[keys.region]` and `[keys.visual]`.
+side. The keys are `yank_image` under `[keys.block]` and `[keys.visual]`.
 
 **`view.image_dir`** (default `"~/Downloads"`) is the folder <kbd>D</kbd> saves
 that image in. Give a full path or one that starts with `~/`; anything else is
 an error. The folder is made when it's missing. The key is `save_image` under
-`[keys.region]` and `[keys.visual]`.
+`[keys.block]` and `[keys.visual]`.
 
 **`view.note_icon_size`** (default 20, from 4 to 72) is the size, in page
 points, of the icons of sticky notes and [comments](features.md#comments). It
@@ -71,7 +71,7 @@ line at the edge of the character; `"block"`, which fills the character; or
 
 **`view.follow_centred`** (default false) keeps what you're moving vertically
 centred in the window. That covers visual mode, search, editing an annotation,
-the place preview and the active corner of a region. When it's off, the view
+the place preview and the active corner of a visual block. When it's off, the view
 scrolls only when what you're moving would leave the screen. Either way, moving
 or resizing an annotation with the mouse doesn't re-centre the view.
 
@@ -129,7 +129,7 @@ The keys that only work in one mode have a table of their own:
 | Table | Works |
 | --- | --- |
 | `[keys.visual]` | In [visual mode](features.md#visual-mode); `enter` starts it |
-| `[keys.region]` | While a [region is marked](features.md#marking-a-region); `enter` starts it |
+| `[keys.block]` | In [visual block](features.md#visual-block); `enter` starts it |
 | `[keys.annotation]` | While [editing an annotation](features.md#editing-annotations) |
 | `[keys.place]` | While [placing an item](features.md#fill--sign) from the keyboard |
 | `[keys.edit]` | Where you [type text](keys.md#editing-text) |
@@ -141,13 +141,13 @@ something else in normal mode.
 
 In the `:` menu, an action from a table is called `table_name`: `highlight` under
 `[keys.tool]` is `:tool_highlight`. The exceptions are `[keys.visual] enter`,
-which is `:visual`, `[keys.region] enter`, which is `:region`, and `[keys.overview] open`, which is `:overview`.
+which is `:visual`, `[keys.block] enter`, which is `:block`, and `[keys.overview] open`, which is `:overview`.
 
 A few things to know:
 
 - <kbd>Esc</kbd> and <kbd>Ctrl</kbd>+<kbd>C</kbd> are the `cancel` action.
 - A key that types a character can't be used under `[keys.edit]`.
-- In visual mode, while editing an annotation and under `[keys.region]`, keys are
+- In visual mode, while editing an annotation and under `[keys.block]`, keys are
   read one at a time, so only single-key bindings work there.
 - In the [`:info`](keys.md#the-info-panel) panel, `yank` copies, and the
   closing keys always work first. With `yank = ["gy"]`, <kbd>g</kbd> waits for

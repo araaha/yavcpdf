@@ -1,4 +1,4 @@
-//! A region of a page marked with two corners, and the text inside it as lines.
+//! A block of a page marked with two corners, how its corners move, and the text inside it as lines.
 
 use crate::hint::{moved, page_direction};
 use crate::layout::Layout;
@@ -16,7 +16,38 @@ const MIN_WIDTH: f32 = 0.1;
 /// The most columns a line is indented.
 const MAX_INDENT: f32 = 200.0;
 
-/// One of the two corners of a region.
+/// The most steps a count asks for, so that a huge count stays a finite distance.
+const MAX_COUNT: u32 = 10_000;
+
+/// How far a key moves the active corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// `hints.block_step`.
+    Step,
+    /// `hints.block_jump`.
+    Jump,
+    /// Half of `hints.block_jump`.
+    Half,
+    /// To the edge of the page, whatever the count.
+    Edge,
+}
+
+impl Reach {
+    /// The distance in page points of `count` (1 if none) moves of this reach, for a page of `size`. Always finite.
+    pub fn distance(self, step: f32, jump: f32, count: Option<u32>, size: [f32; 2]) -> f32 {
+        let times = count.unwrap_or(1).clamp(1, MAX_COUNT) as f32;
+        // Far enough to cross the page whatever the settings, and small enough to stay finite.
+        let past = size[0] + size[1] + 1.0;
+        match self {
+            Self::Step => (step * times).min(past),
+            Self::Jump => (jump * times).min(past),
+            Self::Half => (jump / 2.0 * times).min(past),
+            Self::Edge => past,
+        }
+    }
+}
+
+/// One of the two corners of a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Corner {
     First,
@@ -24,25 +55,27 @@ pub enum Corner {
 }
 
 /// A box on one page, kept as its two corners in the page's points (the space of `TextGlyph::rect`), so that zoom and scroll leave
-/// it be. One of the corners is the active one, which the nudge keys move.
+/// it be. One of the corners is the active one, which the motion keys move.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Region {
+pub struct Block {
     pub page: usize,
     /// The page's size, which the corners stay inside.
     pub size: [f32; 2],
     pub first: [f32; 2],
     pub second: [f32; 2],
     pub active: Corner,
+    /// The count typed so far, for the next motion.
+    pub count: Option<u32>,
 }
 
-impl Region {
-    /// A region on `page` of `size` between two points, brought onto the page. The second corner is the active one.
+impl Block {
+    /// A block on `page` of `size` between two points, brought onto the page. The second corner is the active one.
     pub fn new(page: usize, size: [f32; 2], first: [f32; 2], second: [f32; 2]) -> Self {
         let on_page = |p: [f32; 2]| crate::view::clamp_to_page(p, size);
-        Self { page, size, first: on_page(first), second: on_page(second), active: Corner::Second }
+        Self { page, size, first: on_page(first), second: on_page(second), active: Corner::Second, count: None }
     }
 
-    /// The region as `[x0, y0, x1, y1]`, whichever way its corners lie.
+    /// The block as `[x0, y0, x1, y1]`, whichever way its corners lie.
     pub fn rect(&self) -> [f32; 4] {
         from_corners(self.first, self.second)
     }
@@ -99,7 +132,7 @@ fn median_width(text: &PageText, glyphs: &[usize]) -> f32 {
 /// The text of `glyphs` (in reading order, as `glyphs_inside` gives them) as the page's lines hold it: a line to each line of the
 /// layout, a space at each gap, and each line indented by how far its left edge is from the leftmost line's, in median glyph
 /// widths. Nothing is joined and no hyphen is undone. Lines without ink are left out.
-pub fn region_lines(text: &PageText, layout: &Layout, glyphs: &[usize]) -> Vec<String> {
+pub fn block_lines(text: &PageText, layout: &Layout, glyphs: &[usize]) -> Vec<String> {
     let width = median_width(text, glyphs);
     // Each line with whether it is written left to right along the page's rows, and the left edge of its ink.
     let mut lines: Vec<(Option<usize>, bool, f32, String)> = Vec::new();
@@ -141,9 +174,9 @@ pub fn region_lines(text: &PageText, layout: &Layout, glyphs: &[usize]) -> Vec<S
         .collect()
 }
 
-/// `region_lines` joined by line breaks.
-pub fn region_text(text: &PageText, layout: &Layout, glyphs: &[usize]) -> String {
-    region_lines(text, layout, glyphs).join("\n")
+/// `block_lines` joined by line breaks.
+pub fn block_text(text: &PageText, layout: &Layout, glyphs: &[usize]) -> String {
+    block_lines(text, layout, glyphs).join("\n")
 }
 
 #[cfg(test)]
@@ -185,7 +218,7 @@ mod tests {
         }
         assert!(inside_large.len() > inside_small.len());
         assert!(inside_large.len() < text.glyphs.len());
-        let copied = region_text(&text, &layout, &inside_small);
+        let copied = block_text(&text, &layout, &inside_small);
         assert!(!copied.contains('a') && !copied.contains('r'), "{copied}");
     }
 
@@ -196,24 +229,24 @@ mod tests {
         text.line_of.push(0);
         text.space_before.push(false);
         let layout = Layout::of(&text);
-        let lines = region_lines(&text, &layout, &glyphs_inside(&text, &layout, WHOLE));
+        let lines = block_lines(&text, &layout, &glyphs_inside(&text, &layout, WHOLE));
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines.iter().any(|l| l.contains(' ')), "{lines:?}");
     }
 
     #[test]
     fn a_line_set_further_right_is_indented_more() {
-        let near = region_lines_of(&[(0.0, "abc"), (6.0, "def"), (0.0, "ghi")]);
-        let far = region_lines_of(&[(0.0, "abc"), (30.0, "def"), (0.0, "ghi")]);
+        let near = block_lines_of(&[(0.0, "abc"), (6.0, "def"), (0.0, "ghi")]);
+        let far = block_lines_of(&[(0.0, "abc"), (30.0, "def"), (0.0, "ghi")]);
         let indent = |lines: &[String]| lines[1].len() - lines[1].trim_start().len();
         assert_eq!(near.len(), 3);
         assert!(indent(&far) > indent(&near));
         assert_eq!(far[0], "abc", "the leftmost line is not indented");
     }
 
-    fn region_lines_of(lines: &[(f32, &str)]) -> Vec<String> {
+    fn block_lines_of(lines: &[(f32, &str)]) -> Vec<String> {
         let (text, layout) = page(lines);
-        region_lines(&text, &layout, &glyphs_inside(&text, &layout, WHOLE))
+        block_lines(&text, &layout, &glyphs_inside(&text, &layout, WHOLE))
     }
 
     #[test]
@@ -230,7 +263,7 @@ mod tests {
             let n = glyphs.len();
             let text = PageText { glyphs, line_of: vec![0; n], space_before: vec![false; n] };
             let layout = Layout::of(&text);
-            let lines = region_lines(&text, &layout, &glyphs_inside(&text, &layout, WHOLE));
+            let lines = block_lines(&text, &layout, &glyphs_inside(&text, &layout, WHOLE));
             assert!(!lines.is_empty());
             assert!(lines.iter().all(|l| !l.starts_with(' ')), "{d:?} {lines:?}");
         }
@@ -239,14 +272,14 @@ mod tests {
         text.line_of.push(0);
         text.space_before.push(false);
         let layout = Layout::of(&text);
-        let lines = region_lines(&text, &layout, &glyphs_inside(&text, &layout, [-1.0e10, -1.0e10, 1.0e10, 1.0e10]));
+        let lines = block_lines(&text, &layout, &glyphs_inside(&text, &layout, [-1.0e10, -1.0e10, 1.0e10, 1.0e10]));
         assert!(lines.iter().all(|l| l.len() < 1000), "{lines:?}");
     }
 
     #[test]
     fn nothing_inside_gives_no_lines() {
         let (text, layout) = page(&[(0.0, "abc")]);
-        assert!(region_lines(&text, &layout, &glyphs_inside(&text, &layout, [500.0, 500.0, 600.0, 600.0])).is_empty());
+        assert!(block_lines(&text, &layout, &glyphs_inside(&text, &layout, [500.0, 500.0, 600.0, 600.0])).is_empty());
     }
 
     #[test]
@@ -255,11 +288,11 @@ mod tests {
         for rotation in [0, 90, 180, 270] {
             for dir in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
                 for active in [Corner::First, Corner::Second] {
-                    let mut region = Region::new(0, size, [10.0, 10.0], [90.0, 50.0]);
-                    region.active = active;
+                    let mut block = Block::new(0, size, [10.0, 10.0], [90.0, 50.0]);
+                    block.active = active;
                     for _ in 0..40 {
-                        region.nudge(rotation, dir, 7.0);
-                        for c in [region.first, region.second] {
+                        block.nudge(rotation, dir, 7.0);
+                        for c in [block.first, block.second] {
                             assert!((0.0..=size[0]).contains(&c[0]) && (0.0..=size[1]).contains(&c[1]), "{rotation} {dir:?} {c:?}");
                         }
                     }
@@ -274,31 +307,64 @@ mod tests {
         let size = [100.0, 60.0];
         for rotation in [0, 90, 180, 270] {
             for (dir, axis) in [([1.0, 0.0], 0), ([-1.0, 0.0], 0), ([0.0, 1.0], 1), ([0.0, -1.0], 1)] {
-                let mut region = Region::new(0, size, [10.0, 10.0], [50.0, 30.0]);
-                let before = rotate_point(rotation, size, region.second);
-                region.nudge(rotation, dir, 3.0);
-                let after = rotate_point(rotation, size, region.second);
+                let mut block = Block::new(0, size, [10.0, 10.0], [50.0, 30.0]);
+                let before = rotate_point(rotation, size, block.second);
+                block.nudge(rotation, dir, 3.0);
+                let after = rotate_point(rotation, size, block.second);
                 assert!((after[axis] - before[axis]) * dir[axis] > 0.0, "{rotation} {dir:?}");
             }
         }
     }
 
     #[test]
+    fn the_edge_keys_reach_the_shown_edges_and_leave_the_other_axis() {
+        use crate::view::rotate_point;
+        let size = [100.0, 60.0];
+        for rotation in [0, 90, 180, 270] {
+            for (dir, want) in [([-1.0, 0.0], 0.0), ([1.0, 0.0], 1.0)] {
+                let mut block = Block::new(0, size, [30.0, 20.0], [30.0, 20.0]);
+                let before = rotate_point(rotation, size, block.second);
+                block.nudge(rotation, dir, Reach::Edge.distance(4.0, 40.0, Some(3), size));
+                let after = rotate_point(rotation, size, block.second);
+                let (a, b) = (rotate_point(rotation, size, [0.0, 0.0]), rotate_point(rotation, size, size));
+                let edge = a[0].min(b[0]) + want * (a[0].max(b[0]) - a[0].min(b[0]));
+                assert!((after[0] - edge).abs() < 0.01, "{rotation} {dir:?}: {after:?}");
+                assert!((after[1] - before[1]).abs() < 0.01, "{rotation} {dir:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_jump_goes_further_than_half_a_jump_and_a_count_further_than_none_without_leaving_the_page() {
+        let size = [100.0, 60.0];
+        let far = |reach: Reach, count: Option<u32>| {
+            let mut block = Block::new(0, size, [10.0, 10.0], [10.0, 10.0]);
+            block.nudge(0, [1.0, 0.0], reach.distance(4.0, 20.0, count, size));
+            block.second[0]
+        };
+        assert!(far(Reach::Jump, None) > far(Reach::Half, None));
+        assert!(far(Reach::Half, None) > far(Reach::Step, None));
+        assert!(far(Reach::Step, Some(3)) > far(Reach::Step, None));
+        assert!(far(Reach::Jump, Some(u32::MAX)) <= size[0]);
+        assert!(Reach::Jump.distance(4.0, 20.0, Some(u32::MAX), size).is_finite());
+    }
+
+    #[test]
     fn swapping_twice_changes_nothing_and_once_picks_the_other_corner() {
-        let mut region = Region::new(0, [100.0, 100.0], [10.0, 10.0], [50.0, 50.0]);
-        let before = region;
-        region.swap();
-        assert_ne!(region.active, before.active);
-        region.nudge(0, [1.0, 0.0], 5.0);
-        assert_eq!(region.second, before.second, "the corner left alone stays");
-        assert_ne!(region.first, before.first);
-        region.swap();
-        assert_eq!(region.active, before.active);
+        let mut block = Block::new(0, [100.0, 100.0], [10.0, 10.0], [50.0, 50.0]);
+        let before = block;
+        block.swap();
+        assert_ne!(block.active, before.active);
+        block.nudge(0, [1.0, 0.0], 5.0);
+        assert_eq!(block.second, before.second, "the corner left alone stays");
+        assert_ne!(block.first, before.first);
+        block.swap();
+        assert_eq!(block.active, before.active);
     }
 
     #[test]
     fn corners_are_kept_on_the_page() {
-        let region = Region::new(0, [100.0, 60.0], [-5.0, 70.0], [120.0, 10.0]);
-        assert_eq!(region.rect(), [0.0, 10.0, 100.0, 60.0]);
+        let block = Block::new(0, [100.0, 60.0], [-5.0, 70.0], [120.0, 10.0]);
+        assert_eq!(block.rect(), [0.0, 10.0, 100.0, 60.0]);
     }
 }

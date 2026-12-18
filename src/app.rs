@@ -342,7 +342,7 @@ pub enum Mode {
     Place(PlaceState),
     Visual(VisualState),
     /// A box marked on a page, to copy the text inside.
-    Region(crate::region::Region),
+    Block(crate::block::Block),
     /// An annotation being edited, which only the edit keys act on.
     Edit(crate::edit::EditState),
     Toc(TocState),
@@ -898,7 +898,13 @@ impl App {
         }
         let (keymap, key_errors) = Keymap::new(&config.keys, &crate::websearch::bindings(&config.web_search));
         let watcher = Watcher::start(cc.egui_ctx.clone(), doc.path().unwrap_or(Path::new("")));
-        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        cc.egui_ctx.options_mut(|o| {
+            o.zoom_with_keyboard = false;
+            // egui closes the window on Ctrl+Q whatever the keymap says. On macOS that is Cmd+Q, which no binding needs.
+            if !cfg!(target_os = "macos") {
+                o.quit_shortcuts.clear();
+            }
+        });
         crate::chrome::apply_font_bytes(&cc.egui_ctx, font);
         let now = Instant::now();
         let (jumps, jump_index) = store::restored_jumps(&side.jumps, side.jump_index, doc.layout.len());

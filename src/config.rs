@@ -211,9 +211,9 @@ pub struct ViewConfig {
     pub jump_position: f32,
     /// Whether copying joins the lines of a paragraph and undoes hyphenation.
     pub copy_reflow: bool,
-    /// The resolution, in dots per inch, of the image of a region or a selection.
+    /// The resolution, in dots per inch, of the image of a block or a selection.
     pub image_dpi: f32,
-    /// The folder `D` saves the image of a region or a selection in: a full path, or one starting with `~/`.
+    /// The folder `D` saves the image of a block or a selection in: a full path, or one starting with `~/`.
     pub image_dir: String,
     /// Whether pages sit side by side in pairs.
     pub two_page: bool,
@@ -288,8 +288,10 @@ pub struct HintConfig {
     pub grid_size: f32,
     /// How far a press of a key under `[keys.place]` moves the preview, in page points.
     pub place_step: f32,
-    /// How far a press of a key under `[keys.region]` moves the active corner, in page points.
-    pub region_step: f32,
+    /// How far a press of a key under `[keys.block]` moves the active corner, in page points.
+    pub block_step: f32,
+    /// How far `jump_right`, `jump_left`, `jump_down` and `jump_up` under `[keys.block]` move the active corner, in page points; `half_right` moves half as far.
+    pub block_jump: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -391,15 +393,15 @@ pub struct Config {
 }
 
 /// The prefixes of the actions bound in a table of their own, `[keys.visual]` for `visual_left`.
-const KEY_TABLES: [&str; 8] = ["visual", "region", "annotation", "edit", "place", "fill", "tool", "overview"];
+const KEY_TABLES: [&str; 8] = ["visual", "block", "annotation", "edit", "place", "fill", "tool", "overview"];
 /// Actions that start with one of those prefixes and stay flat, as `visual_line = [...]`.
 const FLAT_PREFIXED: [&str; 4] = ["visual_line", "edit_annotation", "edit_portal", "goto_overview"];
 
-/// The action a `[keys.table]` entry binds: `visual.enter` is `visual`, `region.enter` is `region`, `overview.open` is `overview`, else `table_sub`.
+/// The action a `[keys.table]` entry binds: `visual.enter` is `visual`, `block.enter` is `block`, `overview.open` is `overview`, else `table_sub`.
 fn nested_action(table: &str, sub: &str) -> Option<Action> {
     let name = match (table, sub) {
         ("visual", "enter") => "visual".to_owned(),
-        ("region", "enter") => "region".to_owned(),
+        ("block", "enter") => "block".to_owned(),
         ("overview", "open") => "overview".to_owned(),
         _ => format!("{table}_{sub}"),
     };
@@ -415,7 +417,7 @@ fn is_flat(name: &str) -> bool {
 pub(crate) fn key_name(name: &str) -> String {
     match name {
         "visual" => "visual.enter".to_owned(),
-        "region" => "region.enter".to_owned(),
+        "block" => "block.enter".to_owned(),
         "overview" => "overview.open".to_owned(),
         _ if is_flat(name) => name.to_owned(),
         _ => KEY_TABLES.iter().find_map(|t| name.strip_prefix(&format!("{t}_")).map(|sub| format!("{t}.{sub}"))).unwrap_or_else(|| name.to_owned()),
@@ -536,7 +538,8 @@ impl Config {
             ("min_font_size", hints.min_font_size),
             ("scale_factor", hints.scale_factor),
             ("place_step", hints.place_step),
-            ("region_step", hints.region_step),
+            ("block_step", hints.block_step),
+            ("block_jump", hints.block_jump),
         ] {
             if !size.is_finite() || size <= 0.0 {
                 return Err(format!("hints.{name} = {size} is out of range: it must be above 0"));

@@ -92,21 +92,28 @@ character or by line. These keys work only inside it, and are set under
 | <kbd>v</kbd> / <kbd>V</kbd> | Switch to character-wise (stream) / line-wise (whole lines inside the lane), or leave if already in it |
 | <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave and clear the selection |
 
-### Marking a region
+### Visual block
 
-<kbd>r</kbd> marks a box on the current page and copies the text inside it. Two
-hint labels from the grid of the place keys pick its corners; these keys then
-work only while the box is marked, and are set under `[keys.region]`.
+<kbd>Ctrl</kbd>+<kbd>Q</kbd> marks a box on the current page and copies the
+text inside it. One hint label from the grid of the place keys picks where it
+starts; you then stretch it with the keys below. They work only while the box
+is marked, and are set under `[keys.block]`. A count in front repeats a move,
+as in visual mode (<kbd>3</kbd><kbd>w</kbd>,
+<kbd>1</kbd><kbd>0</kbd><kbd>j</kbd>).
 
 | Keys | Action |
 | --- | --- |
-| <kbd>r</kbd> | Show the grid, pick a label for one corner and another for the opposite one ([Marking a region](features.md#marking-a-region)) |
-| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Move the active corner left or right / down or up, by `hints.region_step` page points |
+| <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Show the grid and pick a label where the box starts ([Visual block](features.md#visual-block)) |
+| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Move the active corner left or right / down or up, by `hints.block_step` page points |
+| <kbd>w</kbd> / <kbd>b</kbd> | Move the active corner right / left by `hints.block_jump` page points |
+| <kbd>Ctrl</kbd>+<kbd>D</kbd> / <kbd>Ctrl</kbd>+<kbd>U</kbd> | Move the active corner down / up by `hints.block_jump` page points |
+| <kbd>e</kbd> | Move the active corner right by half of `hints.block_jump` |
+| <kbd>0</kbd> or <kbd>^</kbd> / <kbd>$</kbd> | Move the active corner to the left / right edge of the page as shown (a lone <kbd>0</kbd>; after a digit it is part of the count) |
 | <kbd>o</kbd> | Make the other corner the active one |
 | <kbd>y</kbd> | Copy the text inside the box, as lines, and leave |
 | <kbd>Y</kbd> | Copy an [image](features.md#copying-an-image) of the box, and leave |
 | <kbd>D</kbd> | Save that image as a PNG file in `view.image_dir`, and leave |
-| <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave, at any step, including while picking from the grid |
+| <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave, including while picking from the grid |
 
 ### Annotating
 

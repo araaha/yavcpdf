@@ -5,6 +5,7 @@
 mod actions;
 mod annotations;
 mod app;
+mod block;
 mod bookmarks;
 mod cache;
 mod chrome;
@@ -32,7 +33,6 @@ mod present;
 mod protect;
 mod recent;
 mod reflow;
-mod region;
 mod search;
 mod select;
 mod smart;

@@ -6,17 +6,17 @@ use egui::{Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, St
 use pdfcraft_render::{RenderRequest, Tile, device_pixels, effective_scale};
 
 use crate::app::{App, Bar, BarKind, Entry, EntryKind, FieldSign, FillItem, Mode, PlaceItem, PlaceState, Tool, ZOOM_SETTLE};
+use crate::block::{Block, Corner};
 use crate::cache::TileKey;
 use crate::config::{CaretType, Color};
 use crate::hint::{
     HintState, LabelLayout, Metrics, PAD, Purpose, Target, TargetKind, fitted_size, ink_extent, label_chars, label_layout, next_and_later,
 };
 use crate::present::{PREFETCH_AHEAD, PREFETCH_BEHIND};
-use crate::region::{Corner, Region};
 use crate::store::{Annotation, HighlightStyle, MarkKind, NOTE_SIDE, Portal, mark_rect};
 use crate::view::{View, rotate_point, tile_side, tile_uv, tiles_crossing, visible_pixels};
 
-/// The sides in screen points of the square on the active corner of a region, and of the hollow one on the other.
+/// The sides in screen points of the square on the active corner of a block, and of the hollow one on the other.
 const CORNER_ACTIVE: f32 = 14.0;
 const CORNER_IDLE: f32 = 8.0;
 
@@ -393,8 +393,7 @@ impl App {
         }
         match &self.mode {
             Mode::Place(state) => self.draw_place_preview(&painter, &view, state),
-            Mode::Region(region) => self.draw_region(&painter, &view, region),
-            Mode::Hint(HintState { corner: Some((page, at)), .. }) => self.draw_corner(&painter, &view, *page, *at, CORNER_ACTIVE),
+            Mode::Block(block) => self.draw_marked_block(&painter, &view, block),
             _ => {}
         }
         if let Mode::Bar(Bar { kind: BarKind::Entry(entry), field, .. }) = &self.mode
@@ -481,18 +480,18 @@ impl App {
         }
     }
 
-    /// The marked region: filled and bordered, the active corner a larger filled square and the other a small hollow one.
-    fn draw_region(&self, painter: &Painter, view: &View, region: &Region) {
-        if !view.visible_pages(&self.doc.layout).contains(&region.page) {
+    /// The marked block: filled and bordered, the active corner a larger filled square and the other a small hollow one.
+    fn draw_marked_block(&self, painter: &Painter, view: &View, block: &Block) {
+        if !view.visible_pages(&self.doc.layout).contains(&block.page) {
             return;
         }
         let theme = self.config.active_theme();
-        let rect = view.transform(&self.doc.layout, region.page).rect(region.rect());
+        let rect = view.transform(&self.doc.layout, block.page).rect(block.rect());
         painter.rect_filled(rect, 0.0, theme.selection.egui());
         painter.rect_stroke(rect, 0.0, Stroke::new(1.5, theme.ui_accent.egui()), egui::StrokeKind::Inside);
         for corner in [Corner::First, Corner::Second] {
-            let side = if corner == region.active { CORNER_ACTIVE } else { CORNER_IDLE };
-            self.draw_corner(painter, view, region.page, region.corner(corner), side);
+            let side = if corner == block.active { CORNER_ACTIVE } else { CORNER_IDLE };
+            self.draw_corner(painter, view, block.page, block.corner(corner), side);
         }
     }
 
@@ -838,7 +837,7 @@ impl App {
         let t = self.view.transform(&self.doc.layout, target.page);
         let (purpose, shown): (Purpose, Vec<&Target>) = match &self.mode {
             Mode::Hint(state) => (state.purpose, state.targets.iter().collect()),
-            _ => (Purpose::Region, vec![target]),
+            _ => (Purpose::Block, vec![target]),
         };
         let rects: Vec<Rect> = shown.iter().map(|s| self.view.transform(&self.doc.layout, s.page).rect(s.rect)).collect();
         let painter = ctx.layer_painter(egui::LayerId::background());
