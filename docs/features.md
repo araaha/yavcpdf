@@ -322,6 +322,9 @@ While it's open:
   <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>PageUp</kbd> step through other possible
   targets.
 - <kbd>Enter</kbd> or a click on it goes there.
+- <kbd>p</kbd> keeps it as a [portal](#portals) from where you are to the place
+  Enter would go to, and closes it. If you started a portal with <kbd>p</kbd>,
+  it ends there instead.
 - <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> or a click beside it closes it.
 - Any other key closes it and then does what it usually does, so <kbd>h</kbd>
   and <kbd>l</kbd> close it and scroll the page.
@@ -599,6 +602,8 @@ portal window (<kbd>F12</kbd>) shows the other end of the nearest portal. A dot 
 the margin marks where a portal starts, and a ring marks where it ends (with the
 box outlined, if it ends in one). The window says which end it shows: "to p. 7"
 or "back: from p. 2".
+You can also press <kbd>p</kbd> in the [overview](#overview) to keep what it
+shows.
 
 The other end can be a box. Mark one with [Visual block](#visual-block), then
 press <kbd>p</kbd> in place of the second <kbd>p</kbd>. The portal window then

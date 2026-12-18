@@ -1684,7 +1684,7 @@ impl App {
     }
 
     /// The middle of the view: where a portal starts, and where it ends.
-    fn portal_anchor(&self) -> Anchor {
+    pub(crate) fn portal_anchor(&self) -> Anchor {
         let layout = &self.doc.layout;
         let middle = self.view.y + self.view.rect.height() / self.view.zoom / 2.0;
         let page = layout.page_near(middle.max(0.0), self.view.x, self.view.rect.width() / self.view.zoom);
@@ -1722,7 +1722,7 @@ impl App {
 
     /// Ends the portal being made at `target`, a point or the middle of the box `target_rect`, and goes back to its source with
     /// the target showing beside it.
-    fn end_portal(&mut self, pending: PendingPortal, target: Anchor, target_rect: Option<[f32; 4]>) {
+    pub(crate) fn end_portal(&mut self, pending: PendingPortal, target: Anchor, target_rect: Option<[f32; 4]>) {
         match pending.replacing.and_then(|id| self.side.portals.iter_mut().find(|p| p.id == id)) {
             Some(portal) => (portal.target, portal.target_rect) = (target, target_rect),
             None => {

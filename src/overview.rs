@@ -2,7 +2,7 @@
 use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 use crate::actions::view_top;
-use crate::app::App;
+use crate::app::{App, PendingPortal};
 use crate::config::{OverviewConfig, OverviewZoom};
 use crate::keymap::Action;
 use crate::view::{Anchor, Layout, View};
@@ -76,10 +76,14 @@ fn focus_of(top: f32, share: f32, span: f32) -> f32 {
 /// The anchor that puts document y `focus` at `percent` of a window `span` points tall.
 /// The x is the one that shows `place`, which may be on the other page of the row.
 fn landing(layout: &Layout, focus: f32, percent: f32, span: f32, place: Option<usize>, x: f32, width: f32) -> Anchor {
-    let top = view_top(focus, percent, span);
-    let page = layout.page_near(top.max(0.0), x, width);
-    let y = top - layout.tops.get(page).copied().unwrap_or(0.0);
-    Anchor { page, y, x: layout.x_for(place.unwrap_or(page), x, width) }
+    point(layout, view_top(focus, percent, span), place, x, width)
+}
+
+/// The anchor of document y `y`, whose x is the one that shows `place`.
+fn point(layout: &Layout, y: f32, place: Option<usize>, x: f32, width: f32) -> Anchor {
+    let page = layout.page_near(y.max(0.0), x, width);
+    let at = y - layout.tops.get(page).copied().unwrap_or(0.0);
+    Anchor { page, y: at, x: layout.x_for(place.unwrap_or(page), x, width) }
 }
 
 /// The top of `view` scrolled by `pixels`: at the edge of the document it stays.
@@ -181,6 +185,27 @@ impl App {
         self.jump_to_exact(anchor);
     }
 
+    /// Makes what the overview shows the end of a portal, and closes it. The portal starts at the one being made, or
+    /// else here; its end is the point Enter would go to.
+    fn overview_portal(&mut self) {
+        let Some(overview) = self.overview.take() else { return };
+        let Some(shown) = self.overview_view(&overview) else { return };
+        let layout = &self.doc.layout;
+        let focus = focus_of(shown.y, overview.share, shown.rect.height() / shown.zoom);
+        if layout.len() == 0 {
+            return;
+        }
+        let place = overview.places.get(overview.index).map(|p| p.0);
+        let width = self.view.rect.width() / self.view.zoom;
+        // A portal's end is the place itself, as its start is the middle of the view, not the top of a view.
+        let mut target = point(layout, focus, place, self.view.x, width);
+        if self.config.overview.zoom == OverviewZoom::View {
+            target.x = shown.x;
+        }
+        let pending = self.pending_portal.take().unwrap_or_else(|| PendingPortal { source: self.portal_anchor(), replacing: None });
+        self.end_portal(pending, target, None);
+    }
+
     /// What keys do while the overview is open: those that scroll scroll it, and any other closes
     /// it and goes on to do what it does. Returns whether that was all of it.
     pub fn overview_action(&mut self, action: Action, count: Option<u32>) -> bool {
@@ -197,6 +222,7 @@ impl App {
             Action::ScreenDown => self.scroll_overview(height * times),
             Action::ScreenUp => self.scroll_overview(-height * times),
             Action::GotoOverview => self.goto_overview(),
+            Action::Portal => self.overview_portal(),
             Action::OverviewNext | Action::OverviewPrev => {
                 let by = if action == Action::OverviewNext { 1 } else { -1 };
                 let percent = self.config.view.jump_position;
