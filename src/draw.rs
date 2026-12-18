@@ -976,7 +976,7 @@ impl App {
         }
     }
 
-    /// The end of the portal opposite `near`, the end of it that is near the view, in the middle of the window, scrolled from
+    /// The end of the portal opposite `near`, the end of it that is near the view, at `view.jump_position` of the window (a box in its middle), scrolled from
     /// there by what it was scrolled before and `down` interface points more. Scrolling is the window's own: the portal keeps its end.
     fn draw_portal(&mut self, painter: &Painter, ctx: &egui::Context, area: Rect, portal: &Portal, near: End, down: f32) {
         let layout = &self.doc.layout;
@@ -1002,7 +1002,9 @@ impl App {
             }
             None => area.width() / layout.sizes[page][0],
         };
-        let home = view_top(layout.tops[page] + centre.y, 50.0, area.height() / zoom);
+        // A box in the middle; a point at `view.jump_position`, as the overview shows its place.
+        let percent = if shown_box.is_some() { 50.0 } else { self.config.view.jump_position };
+        let home = view_top(layout.tops[page] + centre.y, percent, area.height() / zoom);
         let scrolled = match &self.portal_scroll {
             Some((was, was_end, by)) if was == portal && *was_end == end => *by,
             _ => 0.0,

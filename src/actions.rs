@@ -1739,11 +1739,15 @@ impl App {
     fn run_portal(&mut self, action: Action) {
         match action {
             Action::Portal => self.portal_key(),
-            // From a source, go to the target; from a target, back to the source, in the middle of the view.
-            Action::GotoPortal => match self.closest_portal().map(|(p, end)| if end == End::Source { p.target } else { p.source }) {
-                Some(there) => self.jump_to(top_of_view(self, there)),
-                None => self.no_portal(),
-            },
+            // From a source, go to the target; from a target, back to the source. A point lands at `view.jump_position`, as a
+            // link's target does; a box in the middle, so it shows whole.
+            Action::GotoPortal => {
+                match self.closest_portal().map(|(p, end)| if end == End::Source { (p.target, p.target_rect.is_some()) } else { (p.source, false) }) {
+                    Some((there, true)) => self.jump_to(top_of_view(self, there)),
+                    Some((there, false)) => self.jump_to_point(there),
+                    None => self.no_portal(),
+                }
+            }
             Action::DeletePortal => match self.closest_portal().map(|(p, _)| p.id) {
                 Some(id) => {
                     self.side.portals.retain(|p| p.id != id);

@@ -36,7 +36,8 @@ limit. With 0, the history is forgotten when you close the document.
 
 **`view.jump_position`** (default 50) is where a jump puts its target: a
 percentage of the window's height, from the bottom (0) to the top (100). At 50
-the target is in the middle. The overview uses the same setting.
+the target is in the middle. The overview, portal jumps and the portal window
+use the same setting.
 
 Links to the top of a page, common for chapters in LaTeX documents, show that
 page's top at this height, so at 50 the end of the previous page fills the

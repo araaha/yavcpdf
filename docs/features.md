@@ -619,6 +619,9 @@ of the box.
   <kbd>e</kbd><kbd>p</kbd> say "no portal here", or "no portals" if you have made none.
 - Near the start, <kbd>g</kbd><kbd>p</kbd> goes to the end. Near the end, it goes
   back to the start, and the window shows the start.
+- <kbd>g</kbd><kbd>p</kbd> and the window put the other end where
+  `view.jump_position` says, the middle by default. A box always goes in the
+  middle, so it shows whole.
 - <kbd>d</kbd><kbd>p</kbd> deletes the portal from either end. <kbd>e</kbd><kbd>p</kbd>
   from either end moves its end to where you go next; the start stays.
 - In the portal window, the wheel and the scroll keys (with a count) scroll the
