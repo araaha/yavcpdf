@@ -783,9 +783,6 @@ pub struct App {
     pub jump_index: usize,
     pub pending_portal: Option<PendingPortal>,
     pub portal_window: bool,
-    /// How far the portal window is scrolled from the end it shows, in page points, with the portal and end as they were: a change
-    /// to either, or another portal, starts again at the end.
-    pub portal_scroll: Option<(crate::store::Portal, crate::actions::End, f32)>,
 
     pub statusbar_visible: bool,
     pub fullscreen: bool,
@@ -978,7 +975,6 @@ impl App {
             jump_index,
             pending_portal: None,
             portal_window: false,
-            portal_scroll: None,
             fullscreen: config.view.fullscreen,
             presentation: None,
             return_to: None,

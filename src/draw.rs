@@ -929,7 +929,6 @@ impl App {
     /// Shows the target of the portal nearest the view in a window of its own.
     pub fn portal_viewport(&mut self, ctx: &egui::Context) {
         if !self.portal_window || self.blank {
-            self.portal_scroll = None;
             return;
         }
         let portal = self.closest_portal().map(|(p, end)| (p.clone(), end));
@@ -955,30 +954,24 @@ impl App {
         ui.painter().rect_filled(area, 0.0, background);
         let painter = ui.painter().with_clip_rect(area);
         let events = ctx.input(|i| i.events.clone());
-        // Keys typed here work as in the main window, but for the scroll keys, which scroll this window, as the wheel does.
-        let (rest, keys_down) = if portal.is_some() { self.portal_window_keys(&events, area.height()) } else { (events.clone(), 0.0) };
         match portal {
-            Some((portal, near)) => {
-                let down = keys_down - wheel_points(&events, self.config.view.scroll_step);
-                self.draw_portal(&painter, &ctx, area, portal, near, down);
-            }
+            Some((portal, near)) => self.draw_portal(&painter, &ctx, area, portal, near),
             None => {
-                self.portal_scroll = None;
                 let message = if self.side.portals.is_empty() { "no portals yet" } else { "no portal here" };
                 painter.text(area.center(), Align2::CENTER_CENTER, message, FontId::proportional(14.0), text);
             }
         }
         // It often has no title bar and the same colours as the window behind it.
         painter.rect_stroke(area, 0.0, Stroke::new(self.config.view.border, accent), egui::StrokeKind::Inside);
-        self.keys(&ctx, &rest);
+        // Keys typed here work as in the main window.
+        self.keys(&ctx, &events);
         if !events.is_empty() {
             ctx.request_repaint_of(ViewportId::ROOT);
         }
     }
 
-    /// The end of the portal opposite `near`, the end of it that is near the view, at `view.jump_position` of the window (a box in its middle), scrolled from
-    /// there by what it was scrolled before and `down` interface points more. Scrolling is the window's own: the portal keeps its end.
-    fn draw_portal(&mut self, painter: &Painter, ctx: &egui::Context, area: Rect, portal: &Portal, near: End, down: f32) {
+    /// The end of the portal opposite `near`, the end of it that is near the view, at `view.jump_position` of the window (a box in its middle).
+    fn draw_portal(&mut self, painter: &Painter, ctx: &egui::Context, area: Rect, portal: &Portal, near: End) {
         let layout = &self.doc.layout;
         let (end, at, rect) = match near {
             End::Source => (End::Target, portal.target, portal.target_rect),
@@ -1005,15 +998,9 @@ impl App {
         // A box in the middle; a point at `view.jump_position`, as the overview shows its place.
         let percent = if shown_box.is_some() { 50.0 } else { self.config.view.jump_position };
         let home = view_top(layout.tops[page] + centre.y, percent, area.height() / zoom);
-        let scrolled = match &self.portal_scroll {
-            Some((was, was_end, by)) if was == portal && *was_end == end => *by,
-            _ => 0.0,
-        };
-        let mut view = View { x: 0.0, y: home + scrolled + down / zoom, zoom, rect: area, zoom_hold: None };
+        let mut view = View { x: 0.0, y: home, zoom, rect: area, zoom_hold: None };
         view.clamp(layout);
         view.x = if shown_box.is_some() { centre.x } else { layout.lefts[page] + layout.sizes[page][0] / 2.0 };
-        // What the clamp kept, so scrolling back from past an end starts at once.
-        self.portal_scroll = Some((portal.clone(), end, view.y - home));
         let shown = layout.page_near(view.y.max(0.0) + area.height() / zoom / 2.0, view.x, area.width() / zoom);
         let ppp = ctx.pixels_per_point();
         for visible in view.visible_pages(&self.doc.layout) {
@@ -1047,18 +1034,6 @@ impl App {
 
 /// Room left around a box that the portal window shows, in interface points.
 const PORTAL_BOX_MARGIN: f32 = 24.0;
-
-/// How far the wheel turned up in `events`, in interface points; a notch counts `step`.
-fn wheel_points(events: &[egui::Event], step: f32) -> f32 {
-    events
-        .iter()
-        .filter_map(|e| match e {
-            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => Some(delta.y),
-            egui::Event::MouseWheel { delta, .. } => Some(delta.y * step),
-            _ => None,
-        })
-        .sum()
-}
 
 /// The box of a text item with its top left at `top` and its size in page points.
 fn text_preview_rect(top: [f32; 2], size: [f32; 2]) -> [f32; 4] {

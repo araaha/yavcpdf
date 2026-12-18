@@ -962,11 +962,6 @@ impl Pending {
         format!("{count}{keys}")
     }
 
-    /// The count typed so far, when no key has followed it yet; `None` too while keys of a sequence wait.
-    pub fn bare_count(&self) -> Option<Option<u32>> {
-        self.strokes.is_empty().then_some(self.count)
-    }
-
     /// Feeds one stroke, returning what it completes with its count.
     pub fn feed(&mut self, map: &Keymap, stroke: Stroke) -> Option<(Bound, Option<u32>)> {
         if self.strokes.is_empty() && self.feed_count(&stroke) {

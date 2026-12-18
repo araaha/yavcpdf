@@ -7,7 +7,7 @@ use crate::chrome::ListLayout;
 use crate::field::{Edit, Field};
 use crate::form::{Move, clamp_selected, keep_visible, wheel_step};
 use crate::hint::{HintState, Purpose};
-use crate::keymap::{Action, Keymap, Sequence, Stroke};
+use crate::keymap::{Action, Sequence, Stroke};
 use crate::menu::{Menu, Outcome};
 use crate::panel::Picker;
 use crate::search::Search;
@@ -132,50 +132,6 @@ fn clipboard_stroke(event: &Event) -> Option<Stroke> {
     Some(Stroke { ctrl: true, ..Stroke::plain(key) })
 }
 
-/// Splits typed `events` into the keys `scroll` takes, by how far each scrolls, and the rest. A key and the text it also
-/// types count once, as `App::keys` reads them: the text after a key taken is dropped with it.
-fn split_portal_keys(events: &[Event], mut scroll: impl FnMut(&Stroke) -> Option<f32>) -> (Vec<Event>, f32) {
-    let mut rest = Vec::with_capacity(events.len());
-    let mut down = 0.0;
-    let mut skip_text = false;
-    let mut taken = false;
-    for event in events {
-        let by = match event {
-            Event::Key { key, pressed: true, modifiers, .. } => {
-                let stroke = Stroke::from_key(*key, *modifiers);
-                skip_text = modifiers.alt || stroke.as_ref().is_some_and(|s| s.key == "space");
-                let by = stroke.and_then(|s| scroll(&s));
-                taken = by.is_some();
-                by
-            }
-            // `App::keys` would skip this text: drop it with its key, or leave it to be skipped.
-            Event::Text(_) if skip_text && taken => Some(0.0),
-            Event::Text(text) if !skip_text && text.chars().count() == 1 => text.chars().next().and_then(|c| scroll(&Stroke::from_char(c))),
-            _ => None,
-        };
-        match by {
-            Some(by) => down += by,
-            None => rest.push(event.clone()),
-        }
-    }
-    (rest, down)
-}
-
-/// How far `stroke` scrolls a window `height` tall down, in interface points, if it is bound to a scroll.
-fn portal_scroll_step(keymap: &Keymap, stroke: &Stroke, step: f32, height: f32) -> Option<f32> {
-    [
-        (Action::ScrollDown, step),
-        (Action::ScrollUp, -step),
-        (Action::HalfDown, height / 2.0),
-        (Action::HalfUp, -height / 2.0),
-        (Action::ScreenDown, height),
-        (Action::ScreenUp, -height),
-    ]
-    .into_iter()
-    .find(|(action, _)| keymap.is(stroke, *action))
-    .map(|(_, by)| by)
-}
-
 /// What a key does to the choice panel as a whole.
 enum ChoiceKey {
     Stay,
@@ -213,25 +169,6 @@ impl App {
                 }
             }
         }
-    }
-
-    /// Takes the scroll keys out of what was typed in the portal window: they scroll it instead of the view, a count typed
-    /// before them included. Gives back the other events, and how far the keys scroll it down in interface points, the
-    /// window being `height` tall.
-    pub fn portal_window_keys(&mut self, events: &[Event], height: f32) -> (Vec<Event>, f32) {
-        let step = self.config.view.scroll_step;
-        // The overview and a presentation take the scroll keys themselves.
-        let modal = self.overview.is_some() || self.presentation.is_some();
-        let (keymap, mode, pending) = (&self.keymap, &self.mode, &mut self.pending);
-        split_portal_keys(events, |stroke| {
-            if !matches!(mode, Mode::Normal) || modal {
-                return None;
-            }
-            let count = pending.bare_count()?;
-            let by = portal_scroll_step(keymap, stroke, step, height)?;
-            pending.clear();
-            Some(by * count.unwrap_or(1) as f32)
-        })
     }
 
     fn on_stroke(&mut self, ctx: &egui::Context, stroke: Stroke) {
@@ -1385,28 +1322,11 @@ fn click_target(widget: Option<(usize, usize)>, link: Option<usize>, note: Optio
 
 #[cfg(test)]
 mod tests {
-    use super::{ClickTarget, click_target, clipboard_stroke, counted, edit_applies, menu_page, menu_page_wins, split_portal_keys};
+    use super::{ClickTarget, click_target, clipboard_stroke, counted, edit_applies, menu_page, menu_page_wins};
     use crate::app::BarKind;
     use crate::field::Edit;
     use crate::keymap::parse_sequence;
     use egui::Event;
-
-    #[test]
-    fn a_scroll_key_taken_by_the_portal_window_leaves_none_of_its_events_behind() {
-        let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
-        let text = |t: &str| Event::Text(t.to_owned());
-        // Shift+Space arrives as a key and as a space typed: taken, neither may reach the main window, where a space scrolls.
-        let events = [key(egui::Key::Space, egui::Modifiers::SHIFT), text(" ")];
-        let (rest, down) = split_portal_keys(&events, |s| s.shift.then_some(-1.0));
-        assert!(rest.is_empty() && down < 0.0);
-        // A letter scrolls from its text; its key event means nothing to the main window and may stay.
-        let events = [key(egui::Key::J, egui::Modifiers::NONE), text("j")];
-        let (rest, down) = split_portal_keys(&events, |s| (s.key == "j").then_some(1.0));
-        assert!(down > 0.0 && !rest.iter().any(|e| matches!(e, Event::Text(_))));
-        // Keys not taken all go on.
-        let (rest, _) = split_portal_keys(&events, |_| None);
-        assert_eq!(rest.len(), events.len());
-    }
 
     #[test]
     fn zero_is_a_key_until_a_count_has_started() {
