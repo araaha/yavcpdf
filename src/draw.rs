@@ -5,6 +5,7 @@ use egui::epaint::{TextShape, Vertex};
 use egui::{Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, ViewportBuilder, ViewportId, pos2, vec2};
 use pdfcraft_render::{RenderRequest, Tile, device_pixels, effective_scale};
 
+use crate::actions::{End, view_top};
 use crate::app::{App, Bar, BarKind, Entry, EntryKind, FieldSign, FillItem, Mode, PlaceItem, PlaceState, Tool, ZOOM_SETTLE};
 use crate::block::{Block, Corner};
 use crate::cache::TileKey;
@@ -806,14 +807,20 @@ impl App {
         painter.add(Shape::line(points.iter().map(|p| t.point(*p)).collect(), Stroke::new(line_width, paint)));
     }
 
-    /// A small dot in the page margin at each portal's source.
+    /// A small dot in the page margin at each portal's source, and a ring at its target.
     fn draw_portal_markers(&self, painter: &Painter, view: &View) {
         let shown = view.visible_pages(&self.doc.layout);
         let accent = self.config.active_theme().ui_accent.egui();
-        for portal in self.side.portals.iter().filter(|p| shown.contains(&p.source.page)) {
-            let t = view.transform(&self.doc.layout, portal.source.page);
+        for portal in &self.side.portals {
             // A portal's `y` is how far down the page as shown, as an anchor's is.
-            painter.circle_filled(t.origin + vec2(6.0, portal.source.y) * t.scale, 3.0, accent);
+            if shown.contains(&portal.source.page) {
+                let t = view.transform(&self.doc.layout, portal.source.page);
+                painter.circle_filled(t.origin + vec2(6.0, portal.source.y) * t.scale, 3.0, accent);
+            }
+            if shown.contains(&portal.target.page) {
+                let t = view.transform(&self.doc.layout, portal.target.page);
+                painter.circle_stroke(t.origin + vec2(6.0, portal.target.y) * t.scale, 3.5, Stroke::new(1.5, accent));
+            }
         }
     }
 
@@ -917,51 +924,49 @@ impl App {
 
     /// Shows the target of the portal nearest the view in a window of its own.
     pub fn portal_viewport(&mut self, ctx: &egui::Context) {
-        if !self.portal_window {
+        if !self.portal_window || self.blank {
             return;
         }
-        let Some(portal) = self.closest_portal().cloned() else { return };
+        let portal = self.closest_portal().map(|(p, end)| (p.clone(), end));
         let builder = ViewportBuilder::default()
             .with_title("yavcpdf portal")
             .with_app_id("yavcpdf-portal")
             .with_inner_size([self.config.portal.width, self.config.portal.height])
             .with_decorations(self.config.view.decorations);
-        ctx.show_viewport_immediate(ViewportId::from_hash_of("portal"), builder, |ui, _| self.portal_ui(ui, &portal));
+        ctx.show_viewport_immediate(ViewportId::from_hash_of("portal"), builder, |ui, _| {
+            self.portal_ui(ui, portal.as_ref().map(|(p, end)| (p, *end)))
+        });
     }
 
-    fn portal_ui(&mut self, ui: &mut egui::Ui, portal: &Portal) {
+    fn portal_ui(&mut self, ui: &mut egui::Ui, portal: Option<(&Portal, End)>) {
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested()) {
             self.portal_window = false;
             return;
         }
         let area = ctx.content_rect();
-        ui.painter().rect_filled(area, 0.0, self.config.active_theme().background.egui());
-        let layout = &self.doc.layout;
-        let page = portal.target.page.min(layout.len() - 1);
-        let zoom = area.width() / layout.sizes[page][0];
-        let mut view = View { x: 0.0, y: layout.tops[page] + portal.target.y, zoom, rect: area, zoom_hold: None };
-        view.clamp(layout);
-        view.x = layout.lefts[page] + layout.sizes[page][0] / 2.0;
+        let theme = self.config.active_theme();
+        let (background, accent, text) = (theme.background.egui(), theme.ui_accent.egui(), theme.ui_text.egui());
+        ui.painter().rect_filled(area, 0.0, background);
         let painter = ui.painter().with_clip_rect(area);
-        let ppp = ctx.pixels_per_point();
-        for shown in view.visible_pages(&self.doc.layout) {
-            self.draw_page(&painter, &view, shown, ppp, zoom);
-        }
-        self.draw_marks(&painter, &view);
-        painter.text(
-            area.right_bottom() - vec2(6.0, 4.0),
-            Align2::RIGHT_BOTTOM,
-            format!("{}", page + 1),
-            FontId::monospace(11.0),
-            self.config.active_theme().ui_accent.egui(),
-        );
-        // It often has no title bar and the same colours as the window behind it.
-        painter.rect_stroke(area, 0.0, Stroke::new(self.config.view.border, self.config.active_theme().ui_accent.egui()), egui::StrokeKind::Inside);
-        // Keys typed here work as in the main window; the wheel moves this portal's target.
         let events = ctx.input(|i| i.events.clone());
+        match portal {
+            Some((portal, near)) => {
+                let zoom = self.draw_portal(&painter, &ctx, area, portal, near);
+                // The wheel moves the target, when the window shows it.
+                if near == End::Source {
+                    self.portal_wheel(&events, portal.id, zoom);
+                }
+            }
+            None => {
+                let message = if self.side.portals.is_empty() { "no portals yet" } else { "no portal here" };
+                painter.text(area.center(), Align2::CENTER_CENTER, message, FontId::proportional(14.0), text);
+            }
+        }
+        // It often has no title bar and the same colours as the window behind it.
+        painter.rect_stroke(area, 0.0, Stroke::new(self.config.view.border, accent), egui::StrokeKind::Inside);
+        // Keys typed here work as in the main window.
         self.keys(&ctx, &events);
-        self.portal_wheel(&events, portal.id, zoom);
         if !events.is_empty() {
             ctx.request_repaint_of(ViewportId::ROOT);
         }
@@ -984,6 +989,46 @@ impl App {
             portal.target.y -= delta / zoom;
             self.mark_dirty();
         }
+    }
+
+    /// Draws the end of the portal opposite `near`, the end of it that is near the view, in the middle of the window, and gives
+    /// the zoom it is drawn at.
+    fn draw_portal(&mut self, painter: &Painter, ctx: &egui::Context, area: Rect, portal: &Portal, near: End) -> f32 {
+        let layout = &self.doc.layout;
+        let (end, at) = match near {
+            End::Source => (End::Target, portal.target),
+            End::Target => (End::Source, portal.source),
+        };
+        if layout.len() == 0 {
+            return 1.0;
+        }
+        let page = at.page.min(layout.len().saturating_sub(1));
+        // The page across the window.
+        let zoom = area.width() / layout.sizes[page][0];
+        let home = view_top(layout.tops[page] + at.y, 50.0, area.height() / zoom);
+        let mut view = View { x: 0.0, y: home, zoom, rect: area, zoom_hold: None };
+        view.clamp(layout);
+        view.x = layout.lefts[page] + layout.sizes[page][0] / 2.0;
+        let shown = layout.page_near(view.y.max(0.0) + area.height() / zoom / 2.0, view.x, area.width() / zoom);
+        let ppp = ctx.pixels_per_point();
+        for visible in view.visible_pages(&self.doc.layout) {
+            self.draw_page(painter, &view, visible, ppp, zoom);
+        }
+        self.draw_marks(painter, &view);
+        // Which end the window shows, with its page.
+        let label = match end {
+            End::Target => format!("to p. {}", at.page + 1),
+            End::Source => format!("back: from p. {}", at.page + 1),
+        };
+        painter.text(area.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, label, FontId::monospace(11.0), self.config.active_theme().ui_accent.egui());
+        painter.text(
+            area.right_bottom() - vec2(6.0, 4.0),
+            Align2::RIGHT_BOTTOM,
+            format!("{}", shown + 1),
+            FontId::monospace(11.0),
+            self.config.active_theme().ui_accent.egui(),
+        );
+        zoom
     }
 }
 

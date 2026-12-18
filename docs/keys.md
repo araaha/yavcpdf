@@ -51,7 +51,7 @@ lists them all.
 | <kbd>'</kbd> <kbd>'</kbd> | Jump back |
 | <kbd>M</kbd> | Name a bookmark here |
 | <kbd>g</kbd> <kbd>b</kbd> | List the bookmarks (see below) |
-| <kbd>p</kbd> / <kbd>g</kbd> <kbd>p</kbd> / <kbd>d</kbd> <kbd>p</kbd> / <kbd>e</kbd> <kbd>p</kbd> | Make, go to, delete or edit a [portal](features.md#portals) |
+| <kbd>p</kbd> / <kbd>g</kbd> <kbd>p</kbd> / <kbd>d</kbd> <kbd>p</kbd> / <kbd>e</kbd> <kbd>p</kbd> | Make, go to (or back from), delete or edit a [portal](features.md#portals), from either end |
 | <kbd>F12</kbd> | Show or hide the portal window |
 
 In the bookmark list, <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd>,

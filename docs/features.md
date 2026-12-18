@@ -591,9 +591,21 @@ cryptographic signature.
 ## Portals
 
 A portal links where you're reading to somewhere else. Press <kbd>p</kbd> where
-you are, go to the other place, and press <kbd>p</kbd> again. The view returns,
-and the portal window (<kbd>F12</kbd>) shows the other end of the nearest
-portal.
+you are, go to the other place, and press <kbd>p</kbd> again. Both ends are the
+middle of the screen when you press <kbd>p</kbd>. The view returns, and the
+portal window (<kbd>F12</kbd>) shows the other end of the nearest portal. A dot in
+the margin marks where a portal starts, and a ring marks where it ends. The
+window says which end it shows: "to p. 7" or "back: from p. 2".
+
+- A portal counts when either end is within a screen of the middle of your view.
+  If both a start and an end are that near, the start counts, unless they're
+  the two ends of one portal: then the nearer one counts. Further away, the
+  window and <kbd>g</kbd><kbd>p</kbd>, <kbd>d</kbd><kbd>p</kbd> and
+  <kbd>e</kbd><kbd>p</kbd> say "no portal here", or "no portals" if you have made none.
+- Near the start, <kbd>g</kbd><kbd>p</kbd> goes to the end. Near the end, it goes
+  back to the start, and the window shows the start.
+- <kbd>d</kbd><kbd>p</kbd> deletes the portal from either end. <kbd>e</kbd><kbd>p</kbd>
+  from either end moves its end to where you go next; the start stays.
 
 ## Opening files
 

@@ -1672,15 +1672,18 @@ impl App {
 
     // Portals.
 
-    /// The portal whose source is nearest the middle of the view.
-    pub fn closest_portal(&self) -> Option<&Portal> {
-        let layout = &self.doc.layout;
-        let centre = self.view.y + self.view.rect.height() / self.view.zoom / 2.0;
-        let distance = |p: &&Portal| (layout.tops.get(p.source.page).copied().unwrap_or(0.0) + p.source.y - centre).abs();
-        self.side.portals.iter().min_by(|a, b| distance(a).total_cmp(&distance(b)))
+    /// The portal nearest the middle of the view, and which of its ends is near, if one is within a screen of it.
+    pub fn closest_portal(&self) -> Option<(&Portal, End)> {
+        let span = self.view.rect.height() / self.view.zoom;
+        nearest_portal(&self.side.portals, &self.doc.layout.tops, self.view.y + span / 2.0, span)
     }
 
-    /// The middle of the view: where a portal starts, and what it points at.
+    /// Why no portal is at hand: none made yet, or none near.
+    fn no_portal(&mut self) {
+        self.say(if self.side.portals.is_empty() { "no portals" } else { "no portal here" });
+    }
+
+    /// The middle of the view: where a portal starts, and where it ends.
     fn portal_anchor(&self) -> Anchor {
         let layout = &self.doc.layout;
         let middle = self.view.y + self.view.rect.height() / self.view.zoom / 2.0;
@@ -1696,7 +1699,7 @@ impl App {
             self.pending_portal = Some(PendingPortal { source, replacing: None });
             return;
         };
-        let target = self.view.anchor(&self.doc.layout);
+        let target = self.portal_anchor();
         match pending.replacing.and_then(|id| self.side.portals.iter_mut().find(|p| p.id == id)) {
             Some(portal) => portal.target = target,
             None => {
@@ -1713,25 +1716,27 @@ impl App {
     fn run_portal(&mut self, action: Action) {
         match action {
             Action::Portal => self.portal_key(),
-            Action::GotoPortal => match self.closest_portal().map(|p| p.target) {
-                Some(target) => self.jump_to(target),
-                None => self.say("no portals"),
+            // From a source, go to the target; from a target, back to the source, in the middle of the view.
+            Action::GotoPortal => match self.closest_portal().map(|(p, end)| if end == End::Source { p.target } else { p.source }) {
+                Some(there) => self.jump_to(top_of_view(self, there)),
+                None => self.no_portal(),
             },
-            Action::DeletePortal => match self.closest_portal().map(|p| p.id) {
+            Action::DeletePortal => match self.closest_portal().map(|(p, _)| p.id) {
                 Some(id) => {
                     self.side.portals.retain(|p| p.id != id);
                     self.mark_dirty();
                     self.say("portal deleted");
                 }
-                None => self.say("no portals"),
+                None => self.no_portal(),
             },
-            Action::EditPortal => match self.closest_portal().cloned() {
+            // From either end the target is re-aimed from the current view; the source stays.
+            Action::EditPortal => match self.closest_portal().map(|(p, _)| p.clone()) {
                 Some(portal) => {
-                    let source = self.portal_anchor();
-                    self.pending_portal = Some(PendingPortal { source, replacing: Some(portal.id) });
-                    self.view.go_to(&self.doc.layout, portal.target);
+                    self.pending_portal = Some(PendingPortal { source: portal.source, replacing: Some(portal.id) });
+                    let top = top_of_view(self, portal.target);
+                    self.view.go_to(&self.doc.layout, top);
                 }
-                None => self.say("no portals"),
+                None => self.no_portal(),
             },
             Action::TogglePortalWindow => {
                 if self.blank {
@@ -2695,10 +2700,36 @@ fn exported_message(annotations: usize, report: Report, path: &Path) -> String {
     format!("exported {annotations} annotations{filled} to {}{skipped}{recalc}", path.display())
 }
 
-/// A source anchor marks the middle of the view: the top of the view that puts it there.
-fn top_of_view(app: &App, source: Anchor) -> Anchor {
+/// Which end of a portal is meant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    Source,
+    Target,
+}
+
+/// The portal nearest `centre`, a height down the document, and the end that is, among those ends no further from it than `reach`.
+/// A source within reach wins over any target, even a nearer one.
+pub(crate) fn nearest_portal<'a>(portals: &'a [Portal], tops: &[f32], centre: f32, reach: f32) -> Option<(&'a Portal, End)> {
+    let distance = |anchor: &Anchor| (tops.get(anchor.page).copied().unwrap_or(0.0) + anchor.y - centre).abs();
+    let nearest = |end: End| {
+        let at = |p: &Portal| distance(if end == End::Source { &p.source } else { &p.target });
+        portals.iter().filter(|p| at(p) <= reach).min_by(|a, b| at(a).total_cmp(&at(b))).map(|p| (p, end))
+    };
+    let source = nearest(End::Source);
+    // A short portal has both ends in reach: the nearer is where you are, so it counts as that end.
+    if let Some((portal, _)) = source
+        && distance(&portal.target) <= reach
+        && distance(&portal.target) < distance(&portal.source)
+    {
+        return Some((portal, End::Target));
+    }
+    source.or_else(|| nearest(End::Target))
+}
+
+/// A portal's ends mark the middle of the view: the top of the view that puts one there.
+fn top_of_view(app: &App, anchor: Anchor) -> Anchor {
     let span = app.view.rect.height() / app.view.zoom;
-    Anchor { y: view_top(source.y, 50.0, span), ..source }
+    Anchor { y: view_top(anchor.y, 50.0, span), ..anchor }
 }
 
 /// The top of a view `span` points tall that puts `y` at `percent` of its height: 0 is the bottom edge, 100 the top.
@@ -2796,7 +2827,10 @@ mod tests {
         assert_eq!(page_with_label(&labels, "a", 0), Some(0));
     }
 
-    use super::{PendingPortal, Portal, count_argument, edits_document, effective_recolor, page_with_label, parse_flag, turn_anchors, view_top};
+    use super::{
+        End, PendingPortal, Portal, count_argument, edits_document, effective_recolor, nearest_portal, page_with_label, parse_flag, turn_anchors,
+        view_top,
+    };
     use crate::keymap::Action;
     use crate::view::{Anchor, Layout, View};
     use egui::{Rect, pos2, vec2};
@@ -2965,6 +2999,40 @@ mod tests {
         for theme in [true, false] {
             assert!(effective_recolor(Some(true), theme) && !effective_recolor(Some(false), theme));
         }
+    }
+
+    #[test]
+    fn only_a_portal_within_reach_is_at_hand_and_the_nearest_of_those() {
+        let at = |page, y| Anchor { page, y, x: 0.0 };
+        let portal = |id, source| Portal { id, source, target: at(0, 0.0) };
+        let tops = [0.0, 1000.0, 2000.0];
+        let far = [portal(1, at(2, 900.0))];
+        assert!(nearest_portal(&far, &tops, 1500.0, 400.0).is_none());
+        let both = [portal(1, at(0, 100.0)), portal(2, at(1, 50.0)), portal(3, at(2, 900.0))];
+        assert_eq!(nearest_portal(&both, &tops, 900.0, 800.0).map(|(p, end)| (p.id, end)), Some((2, End::Source)));
+    }
+
+    #[test]
+    fn a_source_in_reach_beats_a_nearer_target_and_a_target_is_used_without_one() {
+        let at = |page, y| Anchor { page, y, x: 0.0 };
+        let tops = [0.0, 1000.0, 2000.0];
+        let portals = [Portal { id: 1, source: at(0, 100.0), target: at(1, 400.0) }, Portal { id: 2, source: at(0, 900.0), target: at(2, 900.0) }];
+        // The target of 1 is nearer, but the source of 2 is in reach too, and wins.
+        assert_eq!(nearest_portal(&portals, &tops, 1380.0, 500.0).map(|(p, end)| (p.id, end)), Some((2, End::Source)));
+        // Only a target in reach.
+        assert_eq!(nearest_portal(&portals, &tops, 2800.0, 300.0).map(|(p, end)| (p.id, end)), Some((2, End::Target)));
+        assert!(nearest_portal(&portals, &tops, 2800.0, 50.0).is_none());
+    }
+
+    #[test]
+    fn a_short_portal_with_both_ends_in_reach_counts_as_the_nearer_end() {
+        let at = |page, y| Anchor { page, y, x: 0.0 };
+        let tops = [0.0, 1000.0];
+        let portals = [Portal { id: 1, source: at(1, 0.0), target: at(1, 500.0) }];
+        let end = |centre| nearest_portal(&portals, &tops, centre, 800.0).map(|(_, end)| end);
+        // Gone from the start to the end: the start is still in reach, and the way on is back.
+        assert_eq!(end(1500.0), Some(End::Target));
+        assert_eq!(end(1000.0), Some(End::Source));
     }
 
     #[test]
