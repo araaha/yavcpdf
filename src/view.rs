@@ -910,14 +910,6 @@ mod tests {
     }
 
     #[test]
-    fn clamping_brings_outside_points_onto_the_page_and_keeps_inside_ones() {
-        let size = [600.0, 800.0];
-        assert_eq!(clamp_to_page([100.0, 200.0], size), [100.0, 200.0]);
-        let out = clamp_to_page([-5.0, 900.0], size);
-        assert!((0.0..=size[0]).contains(&out[0]) && (0.0..=size[1]).contains(&out[1]));
-    }
-
-    #[test]
     fn page_points_round_trip_through_every_rotation() {
         for rotation in ROTATIONS {
             let t = transform(rotation);

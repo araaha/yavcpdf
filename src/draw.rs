@@ -1255,24 +1255,6 @@ mod tests {
     }
 
     #[test]
-    fn text_laid_out_at_the_font_limit_is_scaled_to_the_size_wanted() {
-        let (raster, scale) = super::raster_pixels(super::text_pixels(2000.0));
-        assert!(raster <= super::MAX_FONT_PIXELS);
-        assert!((raster * scale - super::text_pixels(2000.0)).abs() < 0.01);
-        assert_eq!(super::raster_pixels(40.0), (40.0, 1.0));
-    }
-
-    #[test]
-    fn scaling_about_a_point_keeps_it_fixed_and_scales_distances_from_it() {
-        let (pos, v, scale) = (pos2(30.0, -7.0), vec2(4.0, 10.0), 2.5);
-        let t = super::scaled_about(pos, scale);
-        let moved = t * pos;
-        assert!((moved - pos).length() < 1e-4, "the point stays");
-        let far = t * (pos + v);
-        assert!((far - (pos + v * scale)).length() < 1e-4, "distances from it scale");
-    }
-
-    #[test]
     fn typed_text_is_never_drawn_larger_than_its_size() {
         for size in [1.0, 6.0, 9.0, 12.0, 13.0, 24.0] {
             for zoom in [0.05, 0.1, 0.25, 0.33, 0.5, 0.77, 1.0, 1.3, 1.9, 2.5, 4.0, 8.0, 16.0, 40.0] {

@@ -3221,19 +3221,6 @@ mod sign_tests {
     }
 
     #[test]
-    fn a_field_signature_moved_to_a_page_edge_is_shown_inside_the_page() {
-        let (rect, page) = ([10.0, 10.0, 200.0, 60.0], [300.0, 400.0]);
-        let extent = field_sign_extent(&saved(), rect, 12.0);
-        for chosen in [[290.0, 395.0], [0.0, 0.0], [rect[0], rect[3]]] {
-            let at = crate::hint::shown_place(chosen, extent, page);
-            let (_, strokes, width) = sign_strokes(&saved(), SignPlace::Field(0, rect), 12.0, [at[0] - rect[0], at[1] - rect[3]]);
-            let [l, t, r, b] = crate::store::signature_extent(&strokes).expect("strokes");
-            let pen = width / 2.0;
-            assert!(l - pen >= -1e-3 && t - pen >= -1e-3 && r + pen <= page[0] + 1e-3 && b + pen <= page[1] + 1e-3, "{chosen:?}");
-        }
-    }
-
-    #[test]
     fn a_tall_free_signature_kept_on_the_page_by_its_own_extent_lies_inside_it() {
         // Twice as tall as wide, so its height, not its width, decides where the page's edge is.
         let tall = vec![vec![[0.0, 0.0], [0.5, 1.0]], vec![[0.25, 0.5]]];
@@ -3253,20 +3240,25 @@ mod sign_tests {
     fn placing_a_field_signature_chosen_at_a_page_edge_signs_it_where_it_is_shown_on_the_page() {
         let (rect, page, size) = ([10.0, 10.0, 200.0, 60.0], [300.0, 400.0], 12.0);
         let extent = field_sign_extent(&saved(), rect, size);
-        let on_page = |strokes: &crate::store::Strokes| {
+        // Whether the strokes, `pen` wide, lie on the page.
+        let on_page = |strokes: &crate::store::Strokes, pen: f32| {
             let [l, t, r, b] = crate::store::signature_extent(strokes).expect("strokes");
-            l >= -1e-3 && t >= -1e-3 && r <= page[0] + 1e-3 && b <= page[1] + 1e-3
+            let half = pen / 2.0;
+            l - half >= -1e-3 && t - half >= -1e-3 && r + half <= page[0] + 1e-3 && b + half <= page[1] + 1e-3
         };
-        for chosen in [[299.0, 399.0], [0.0, 0.0]] {
+        // Two places at the page's corners, which the chosen place itself would leave, and the field's own corner.
+        for (chosen, at_edge) in [([299.0, 399.0], true), ([0.0, 0.0], true), ([rect[0], rect[3]], false)] {
             let field = Some(FieldSign { rect, old: Some(7) });
             let state = PlaceState { page: 0, at: chosen, item: PlaceItem::Fill(FillItem::Sign), field };
             let Placing::Sign { place, offset, old } = placing(state, extent, Some(page)) else { panic!("a signature") };
             assert_eq!(old, Some(7));
-            let (_, strokes, _) = sign_strokes(&saved(), place, size, offset);
-            assert!(on_page(&strokes), "{chosen:?}: Enter's strokes lie on the page");
-            let (place, offset) = sign_target(0, chosen, field);
-            let (_, unshown, _) = sign_strokes(&saved(), place, size, offset);
-            assert!(!on_page(&unshown), "{chosen:?}: the chosen place itself would leave it");
+            let (_, strokes, width) = sign_strokes(&saved(), place, size, offset);
+            assert!(on_page(&strokes, width), "{chosen:?}: Enter's strokes, pen included, lie on the page");
+            if at_edge {
+                let (place, offset) = sign_target(0, chosen, field);
+                let (_, unshown, _) = sign_strokes(&saved(), place, size, offset);
+                assert!(!on_page(&unshown, 0.0), "{chosen:?}: the chosen place itself would leave it");
+            }
         }
     }
 

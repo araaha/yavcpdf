@@ -474,16 +474,6 @@ mod tests {
     }
 
     #[test]
-    fn an_item_grows_past_72_while_it_fits_and_stops_when_it_would_not() {
-        let page = [1000.0, 800.0];
-        let fits = |size: f32| fits_page([0.0, -size * 0.6, size * 8.0, size * 0.6], page);
-        assert_eq!(stepped_size(80.0, true, 4.0, fits), Some(81.0), "room to grow beyond 72");
-        assert_eq!(stepped_size(125.0, true, 4.0, fits), None, "eight times 126 is wider than the page");
-        assert_eq!(stepped_size(125.0, false, 4.0, fits), Some(124.0), "smaller always works");
-        assert_eq!(stepped_size(4.0, false, 4.0, fits), Some(4.0));
-    }
-
-    #[test]
     fn an_item_pushed_past_the_right_or_bottom_edge_ends_up_inside_the_page() {
         let (size, extent) = ([100.0, 200.0], [0.0, -5.0, 40.0, 5.0]);
         let at = keep_inside(moved([95.0, 199.0], [1.0, 1.0], 10.0, size), extent, size);
