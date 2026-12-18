@@ -16,6 +16,10 @@ pub struct Portal {
     pub id: u64,
     pub source: Anchor,
     pub target: Anchor,
+    /// The box the target is, as `[x0, y0, x1, y1]` in the page's own points, unturned; `target` is its centre. A portal made at a
+    /// point has none.
+    #[serde(default)]
+    pub target_rect: Option<[f32; 4]>,
 }
 
 /// Side of the icon of sticky notes and comments unless `view.note_icon_size` says otherwise, in page points: PdfCraft's own.
@@ -1509,7 +1513,7 @@ mod tests {
         let anchor = Anchor { page: 1, y: 2.0, x: 3.0 };
         let mut sidecar = Sidecar { anchor: Some(anchor), zoom: Some(1.5), label_offset: 32, ..Default::default() };
         sidecar.marks.insert('a', anchor);
-        sidecar.portals.push(Portal { id: 1, source: anchor, target: anchor });
+        sidecar.portals.push(Portal { id: 1, source: anchor, target: anchor, target_rect: Some([1.0, 2.0, 30.0, 40.0]) });
         sidecar.annotations.push(highlight(2));
         sidecar.annotations.push(Annotation::Stroke { id: 3, page: 0, points: vec![[1.0, 1.0]], color: [0, 0, 0], width: 2.0 });
         store.save(&sidecar).unwrap();
@@ -1698,6 +1702,14 @@ mod tests {
         assert_eq!(side.next_id, 3);
         let minimal: Sidecar = serde_json::from_str("{}").unwrap();
         assert!(minimal.form.is_empty());
+    }
+
+    #[test]
+    fn an_old_portal_without_a_box_loads_as_a_point() {
+        let old = r#"{"id":4,"source":{"page":0,"y":1.0,"x":0.0},"target":{"page":2,"y":5.0,"x":0.0}}"#;
+        let portal: Portal = serde_json::from_str(old).unwrap();
+        assert_eq!(portal.target_rect, None);
+        assert_eq!(portal.target.page, 2);
     }
 
     fn spot(page: usize) -> Anchor {

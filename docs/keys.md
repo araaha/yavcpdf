@@ -113,6 +113,7 @@ as in visual mode (<kbd>3</kbd><kbd>w</kbd>,
 | <kbd>y</kbd> | Copy the text inside the box, as lines, and leave |
 | <kbd>Y</kbd> | Copy an [image](features.md#copying-an-image) of the box, and leave |
 | <kbd>D</kbd> | Save that image as a PNG file in `view.image_dir`, and leave |
+| <kbd>p</kbd> | Make the box the end of the [portal](features.md#portals) being made, and leave; with none started, start one at the box |
 | <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave, including while picking from the grid |
 
 ### Annotating

@@ -15,7 +15,7 @@ use crate::hint::{
 };
 use crate::present::{PREFETCH_AHEAD, PREFETCH_BEHIND};
 use crate::store::{Annotation, HighlightStyle, MarkKind, NOTE_SIDE, Portal, mark_rect};
-use crate::view::{View, rotate_point, tile_side, tile_uv, tiles_crossing, visible_pixels};
+use crate::view::{View, fit_rect_zoom, rotate_point, tile_side, tile_uv, tiles_crossing, visible_pixels};
 
 /// The sides in screen points of the square on the active corner of a block, and of the hollow one on the other.
 const CORNER_ACTIVE: f32 = 14.0;
@@ -807,7 +807,7 @@ impl App {
         painter.add(Shape::line(points.iter().map(|p| t.point(*p)).collect(), Stroke::new(line_width, paint)));
     }
 
-    /// A small dot in the page margin at each portal's source, and a ring at its target.
+    /// A small dot in the page margin at each portal's source, a ring at its target, and the outline of a boxed target.
     fn draw_portal_markers(&self, painter: &Painter, view: &View) {
         let shown = view.visible_pages(&self.doc.layout);
         let accent = self.config.active_theme().ui_accent.egui();
@@ -820,6 +820,10 @@ impl App {
             if shown.contains(&portal.target.page) {
                 let t = view.transform(&self.doc.layout, portal.target.page);
                 painter.circle_stroke(t.origin + vec2(6.0, portal.target.y) * t.scale, 3.5, Stroke::new(1.5, accent));
+                if let Some(rect) = portal.target_rect {
+                    let outline = t.rect(rect);
+                    painter.rect_stroke(outline, 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Outside);
+                }
             }
         }
     }
@@ -976,24 +980,36 @@ impl App {
     /// there by what it was scrolled before and `down` interface points more. Scrolling is the window's own: the portal keeps its end.
     fn draw_portal(&mut self, painter: &Painter, ctx: &egui::Context, area: Rect, portal: &Portal, near: End, down: f32) {
         let layout = &self.doc.layout;
-        let (end, at) = match near {
-            End::Source => (End::Target, portal.target),
-            End::Target => (End::Source, portal.source),
+        let (end, at, rect) = match near {
+            End::Source => (End::Target, portal.target, portal.target_rect),
+            End::Target => (End::Source, portal.source, None),
         };
         if layout.len() == 0 {
             return;
         }
         let page = at.page.min(layout.len().saturating_sub(1));
-        // The page across the window.
-        let zoom = area.width() / layout.sizes[page][0];
-        let home = view_top(layout.tops[page] + at.y, 50.0, area.height() / zoom);
+        // A box shows whole in the middle; a point shows the page across the window.
+        let shown_box = rect.filter(|_| at.page == page).map(|r| layout.shown_rect(page, r));
+        // The middle of the window: that of the box as shown now, or else the point.
+        let centre = match rect.filter(|_| shown_box.is_some()) {
+            Some(r) => layout.rect_anchor(page, r),
+            None => at,
+        };
+        let zoom = match shown_box {
+            Some([x0, y0, x1, y1]) => {
+                let (min, max) = (self.config.view.min_zoom, self.config.view.max_zoom);
+                fit_rect_zoom([x1 - x0, y1 - y0], [area.width(), area.height()], PORTAL_BOX_MARGIN).clamp(min, max)
+            }
+            None => area.width() / layout.sizes[page][0],
+        };
+        let home = view_top(layout.tops[page] + centre.y, 50.0, area.height() / zoom);
         let scrolled = match &self.portal_scroll {
             Some((was, was_end, by)) if was == portal && *was_end == end => *by,
             _ => 0.0,
         };
         let mut view = View { x: 0.0, y: home + scrolled + down / zoom, zoom, rect: area, zoom_hold: None };
         view.clamp(layout);
-        view.x = layout.lefts[page] + layout.sizes[page][0] / 2.0;
+        view.x = if shown_box.is_some() { centre.x } else { layout.lefts[page] + layout.sizes[page][0] / 2.0 };
         // What the clamp kept, so scrolling back from past an end starts at once.
         self.portal_scroll = Some((portal.clone(), end, view.y - home));
         let shown = layout.page_near(view.y.max(0.0) + area.height() / zoom / 2.0, view.x, area.width() / zoom);
@@ -1002,6 +1018,15 @@ impl App {
             self.draw_page(painter, &view, visible, ppp, zoom);
         }
         self.draw_marks(painter, &view);
+        if let Some(rect) = shown_box.and(rect) {
+            let outline = view.transform(&self.doc.layout, page).rect(rect);
+            painter.rect_stroke(
+                outline,
+                0.0,
+                Stroke::new(self.config.view.border, self.config.active_theme().ui_accent.egui()),
+                egui::StrokeKind::Outside,
+            );
+        }
         // Which end the window shows, with its page.
         let label = match end {
             End::Target => format!("to p. {}", at.page + 1),
@@ -1017,6 +1042,9 @@ impl App {
         );
     }
 }
+
+/// Room left around a box that the portal window shows, in interface points.
+const PORTAL_BOX_MARGIN: f32 = 24.0;
 
 /// How far the wheel turned up in `events`, in interface points; a notch counts `step`.
 fn wheel_points(events: &[egui::Event], step: f32) -> f32 {

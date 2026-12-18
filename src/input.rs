@@ -668,6 +668,8 @@ impl App {
             self.yank_image(ctx);
         } else if self.keymap.is(stroke, Action::BlockSaveImage) {
             self.save_image();
+        } else if self.keymap.is(stroke, Action::BlockPortal) {
+            self.portal_from_block();
         } else if self.keymap.is(stroke, Action::BlockSwap) {
             block.swap();
             self.reveal_block_corner();

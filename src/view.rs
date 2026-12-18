@@ -249,6 +249,12 @@ impl Layout {
         [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
     }
 
+    /// Where the middle of the page rectangle `r` is as shown, as an anchor.
+    pub fn rect_anchor(&self, page: usize, r: [f32; 4]) -> Anchor {
+        let [x0, y0, x1, y1] = self.shown_rect(page, r);
+        Anchor { page, y: (y0 + y1) / 2.0, x: (x0 + x1) / 2.0 + self.lefts[page] }
+    }
+
     /// A point `p` of an unrotated page, in the space of the page as shown.
     #[cfg(test)]
     pub fn shown_point(&self, page: usize, p: [f32; 2]) -> [f32; 2] {
@@ -349,6 +355,14 @@ impl PageTransform {
         let d = (p - self.origin) / self.scale;
         unrotate_point(self.rotation, self.size, [d.x, d.y])
     }
+}
+
+/// The zoom at which a box `size` points across, as shown, fits whole inside a window with `margin` interface points
+/// left around it. Always finite and positive, whatever the box or the window.
+pub fn fit_rect_zoom(size: [f32; 2], window: [f32; 2], margin: f32) -> f32 {
+    let room = |side: f32| (side - 2.0 * margin).max(1.0);
+    let zoom = (room(window[0]) / size[0].max(1.0)).min(room(window[1]) / size[1].max(1.0));
+    if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 }
 }
 
 /// A point in page coordinates brought onto the page of the given size.
@@ -1436,6 +1450,35 @@ mod turn_fuzz_tests {
 #[cfg(test)]
 mod rotation_round_two_tests {
     use super::*;
+
+    #[test]
+    fn a_boxes_anchor_is_the_same_place_however_the_pages_are_turned() {
+        let rect = [40.0, 60.0, 120.0, 200.0];
+        let upright = layout(0).rect_anchor(0, rect);
+        for to in [0u16, 90, 180, 270] {
+            let turned = layout(i64::from(to)).rect_anchor(0, rect);
+            let expected = layout(0).turn_anchor(upright, 0, to);
+            assert!((turned.y - expected.y).abs() < 1e-3 && (turned.x - expected.x).abs() < 1e-3, "{to}: {turned:?} {expected:?}");
+        }
+    }
+
+    #[test]
+    fn a_box_fits_whole_at_its_zoom_and_a_smaller_window_zooms_less() {
+        let size = [200.0, 50.0];
+        for window in [[400.0, 300.0], [300.0, 800.0], [90.0, 90.0]] {
+            let zoom = fit_rect_zoom(size, window, 10.0);
+            assert!(size[0] * zoom <= window[0] - 20.0 + 1e-3 && size[1] * zoom <= window[1] - 20.0 + 1e-3, "{window:?}");
+        }
+        assert!(fit_rect_zoom(size, [200.0, 150.0], 10.0) < fit_rect_zoom(size, [400.0, 300.0], 10.0));
+    }
+
+    #[test]
+    fn a_degenerate_box_or_window_still_gives_a_usable_zoom() {
+        for (size, window) in [([0.0, 0.0], [300.0, 300.0]), ([100.0, 0.0], [5.0, 5.0]), ([f32::NAN, 1.0], [0.0, 0.0])] {
+            let zoom = fit_rect_zoom(size, window, 10.0);
+            assert!(zoom.is_finite() && zoom > 0.0, "{size:?} {window:?}");
+        }
+    }
 
     const ROTATIONS: [i64; 4] = [0, 90, 180, 270];
     const W: f32 = 300.0;

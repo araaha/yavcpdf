@@ -1700,11 +1700,34 @@ impl App {
             return;
         };
         let target = self.portal_anchor();
+        self.end_portal(pending, target, None);
+    }
+
+    /// `p` in block mode: the block is the end of the portal being made, or, with none, the portal starts at the middle of the block.
+    pub(crate) fn portal_from_block(&mut self) {
+        let Mode::Block(block) = &self.mode else { return };
+        let (page, rect) = (block.page, block.rect());
+        self.mode = Mode::Normal;
+        let middle = self.doc.layout.rect_anchor(page, rect);
+        // A box with no size, two corners at one point, is that point.
+        let sized = (rect[2] - rect[0]).min(rect[3] - rect[1]) >= MIN_PORTAL_BOX;
+        let Some(pending) = self.pending_portal.take() else {
+            // It starts at the middle of the box.
+            self.pending_portal = Some(PendingPortal { source: middle, replacing: None });
+            self.say("portal started at the box: go to the target, press p");
+            return;
+        };
+        self.end_portal(pending, middle, sized.then_some(rect));
+    }
+
+    /// Ends the portal being made at `target`, a point or the middle of the box `target_rect`, and goes back to its source with
+    /// the target showing beside it.
+    fn end_portal(&mut self, pending: PendingPortal, target: Anchor, target_rect: Option<[f32; 4]>) {
         match pending.replacing.and_then(|id| self.side.portals.iter_mut().find(|p| p.id == id)) {
-            Some(portal) => portal.target = target,
+            Some(portal) => (portal.target, portal.target_rect) = (target, target_rect),
             None => {
                 let id = self.side.take_id();
-                self.side.portals.push(Portal { id, source: pending.source, target });
+                self.side.portals.push(Portal { id, source: pending.source, target, target_rect });
             }
         }
         self.view.go_to(&self.doc.layout, top_of_view(self, pending.source));
@@ -2726,6 +2749,9 @@ pub(crate) fn nearest_portal<'a>(portals: &'a [Portal], tops: &[f32], centre: f3
     source.or_else(|| nearest(End::Target))
 }
 
+/// The least width and height, in page points, of a box kept as a portal's end: a smaller one is kept as its middle.
+const MIN_PORTAL_BOX: f32 = 2.0;
+
 /// A portal's ends mark the middle of the view: the top of the view that puts one there.
 fn top_of_view(app: &App, anchor: Anchor) -> Anchor {
     let span = app.view.rect.height() / app.view.zoom;
@@ -3004,7 +3030,7 @@ mod tests {
     #[test]
     fn only_a_portal_within_reach_is_at_hand_and_the_nearest_of_those() {
         let at = |page, y| Anchor { page, y, x: 0.0 };
-        let portal = |id, source| Portal { id, source, target: at(0, 0.0) };
+        let portal = |id, source| Portal { id, source, target: at(0, 0.0), target_rect: None };
         let tops = [0.0, 1000.0, 2000.0];
         let far = [portal(1, at(2, 900.0))];
         assert!(nearest_portal(&far, &tops, 1500.0, 400.0).is_none());
@@ -3016,7 +3042,10 @@ mod tests {
     fn a_source_in_reach_beats_a_nearer_target_and_a_target_is_used_without_one() {
         let at = |page, y| Anchor { page, y, x: 0.0 };
         let tops = [0.0, 1000.0, 2000.0];
-        let portals = [Portal { id: 1, source: at(0, 100.0), target: at(1, 400.0) }, Portal { id: 2, source: at(0, 900.0), target: at(2, 900.0) }];
+        let portals = [
+            Portal { id: 1, source: at(0, 100.0), target: at(1, 400.0), target_rect: None },
+            Portal { id: 2, source: at(0, 900.0), target: at(2, 900.0), target_rect: None },
+        ];
         // The target of 1 is nearer, but the source of 2 is in reach too, and wins.
         assert_eq!(nearest_portal(&portals, &tops, 1380.0, 500.0).map(|(p, end)| (p.id, end)), Some((2, End::Source)));
         // Only a target in reach.
@@ -3028,7 +3057,7 @@ mod tests {
     fn a_short_portal_with_both_ends_in_reach_counts_as_the_nearer_end() {
         let at = |page, y| Anchor { page, y, x: 0.0 };
         let tops = [0.0, 1000.0];
-        let portals = [Portal { id: 1, source: at(1, 0.0), target: at(1, 500.0) }];
+        let portals = [Portal { id: 1, source: at(1, 0.0), target: at(1, 500.0), target_rect: None }];
         let end = |centre| nearest_portal(&portals, &tops, centre, 800.0).map(|(_, end)| end);
         // Gone from the start to the end: the start is still in reach, and the way on is back.
         assert_eq!(end(1500.0), Some(End::Target));
@@ -3043,7 +3072,7 @@ mod tests {
         let mut side = Sidecar::default();
         side.marks.insert('a', at(1, 100.0, 0.0));
         side.bookmarks = vec![Bookmark { name: "a".into(), anchor: at(0, 700.0, 0.0) }, Bookmark { name: "b".into(), anchor: at(0, 50.0, 0.0) }];
-        side.portals = vec![Portal { id: 1, source: at(0, 100.0, 0.0), target: at(1, 100.0, 0.0) }];
+        side.portals = vec![Portal { id: 1, source: at(0, 100.0, 0.0), target: at(1, 100.0, 0.0), target_rect: None }];
         let mut pending = PendingPortal { source: at(0, 100.0, 0.0), replacing: None };
         turn_anchors(&layout, 0, 90, &mut jumps, &mut side, Some(&mut pending));
         // A quarter turn: the point [300, 100] of the page is at [700, 300] on the turned one, whose width is 800.
@@ -3108,7 +3137,7 @@ mod turn_anchor_tests {
         let mut side = Sidecar::default();
         side.marks.insert('a', stray);
         side.bookmarks.push(Bookmark { name: "b".into(), anchor: stray });
-        side.portals.push(Portal { id: 1, source: stray, target: stray });
+        side.portals.push(Portal { id: 1, source: stray, target: stray, target_rect: None });
         let mut pending = PendingPortal { source: stray, replacing: None };
         turn_anchors(&layout, 0, 90, &mut jumps, &mut side, Some(&mut pending));
         assert_eq!(jumps, [stray]);

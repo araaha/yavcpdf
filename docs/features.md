@@ -156,6 +156,8 @@ page layout or reload.
 - <kbd>Y</kbd> copies an [image](#copying-an-image) of the box and leaves. It
   works on scanned pages too, but the box needs some size first.
 - <kbd>D</kbd> saves that image as a file and leaves.
+- <kbd>p</kbd> ends the [portal](#portals) being made on the box, or starts
+  one there, and leaves.
 - <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels.
 
 You can't highlight a block; those keys just say so.
@@ -594,8 +596,16 @@ A portal links where you're reading to somewhere else. Press <kbd>p</kbd> where
 you are, go to the other place, and press <kbd>p</kbd> again. Both ends are the
 middle of the screen when you press <kbd>p</kbd>. The view returns, and the
 portal window (<kbd>F12</kbd>) shows the other end of the nearest portal. A dot in
-the margin marks where a portal starts, and a ring marks where it ends. The
-window says which end it shows: "to p. 7" or "back: from p. 2".
+the margin marks where a portal starts, and a ring marks where it ends (with the
+box outlined, if it ends in one). The window says which end it shows: "to p. 7"
+or "back: from p. 2".
+
+The other end can be a box. Mark one with [Visual block](#visual-block), then
+press <kbd>p</kbd> in place of the second <kbd>p</kbd>. The portal window then
+shows the whole box in the middle, outlined, and <kbd>g</kbd><kbd>p</kbd> puts
+its centre in the middle of your view. A box with no size is kept as a point.
+Press <kbd>p</kbd> in a box with no portal started and one starts at the middle
+of the box.
 
 - A portal counts when either end is within a screen of the middle of your view.
   If both a start and an end are that near, the start counts, unless they're
