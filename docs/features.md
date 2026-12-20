@@ -237,6 +237,14 @@ A link to a spot in the document lands on the top of that spot's line of text,
 here and in the overview. If the page's text isn't loaded yet, it uses the exact
 spot the link gives.
 
+Some PDFs have links that point to the wrong page. When a link's text names
+a section, figure or table, like `[9.3]` or `Table 4`, and the page it points to
+doesn't have it but another page does, the viewer goes to that page and says so
+in the status bar. Equations, citations and other references are not checked.
+Until the text of the whole document has been read, a link is followed as it is.
+With `view.prefetch_text = false`, the whole text is read only on <kbd>g</kbd>
+<kbd>r</kbd> or a smart jump, so links are followed as they are until then.
+
 **How labels look.** Each label has two parts: the key to press next, in the
 theme's `hint_key1` colours, and the keys after it, in `hint_key2`. As you type,
 the next key takes the first colours.

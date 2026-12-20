@@ -576,6 +576,57 @@ pub fn is_unlabelled_number(line: &str, found: &Found, labelled: &HashSet<String
     text.trim_end_matches([',', '.', ';', ':']) == format!("({number})") && !labelled.contains(number)
 }
 
+/// What to do with an internal link whose text names a reference.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkCheck {
+    /// Follow the link as it is.
+    Keep,
+    /// The destination does not hold what the link names, but another page does: `places` are the definitions, the first is the target.
+    Redirect { reference: Reference, places: Vec<(usize, [f32; 2])> },
+}
+
+/// The reference written under a link: the one with the most of its glyphs in `under` (the first of equals), if any.
+pub fn reference_under(lines: &[Line], under: &HashSet<usize>) -> Option<Reference> {
+    let mut best: Option<(usize, Reference)> = None;
+    for line in lines {
+        for found in references_in(&line.text) {
+            let count = found.range.clone().filter(|&i| line.glyphs.get(i).is_some_and(|g| under.contains(g))).count();
+            if count > best.as_ref().map_or(0, |b| b.0) {
+                best = Some((count, found.reference));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Checks a link against the text under it. `pages` are the lines of each page, `None` for a page whose text is not in; `under`
+/// holds the glyphs of page `from` whose centres lie inside the link's rectangle, and `to` is the page it points at.
+///
+/// The link is kept when the text of any page is missing, when no section, figure or table is written under it (other references,
+/// such as equations and citations, are not found reliably enough to override a link), when the destination page is one of the
+/// places `find_definitions` lists for that reference (not only the first: a caption, heading or entry on the page counts as the
+/// link being right, so a link to a second candidate is never second-guessed), when the first place is on the link's own page, or
+/// when nothing defines the reference anywhere. Only when the reference is defined elsewhere and not on `to` does the link go to
+/// the first definition instead.
+pub fn check_link(pages: Vec<Option<Vec<Line>>>, from: usize, under: &HashSet<usize>, to: usize) -> LinkCheck {
+    let Some(pages) = pages.into_iter().collect::<Option<Vec<_>>>() else { return LinkCheck::Keep };
+    let Some(lines) = pages.get(from) else { return LinkCheck::Keep };
+    let Some(reference) = reference_under(lines, under) else { return LinkCheck::Keep };
+    if !is_redirectable(&reference) {
+        return LinkCheck::Keep;
+    }
+    let places = find_definitions(&reference, &pages);
+    match places.first() {
+        Some(&(page, _)) if page != from && !places.iter().any(|p| p.0 == to) => LinkCheck::Redirect { reference, places },
+        _ => LinkCheck::Keep,
+    }
+}
+
+/// Whether a link naming `reference` may be redirected: only sections, figures and tables, whose definitions are found reliably.
+pub fn is_redirectable(reference: &Reference) -> bool {
+    matches!(reference, Reference::Labelled { kind: Kind::Section | Kind::Figure | Kind::Table, .. })
+}
+
 /// Everywhere a reference may point, most likely first: a page and the point `[x, y]` on it.
 pub fn find_definitions(reference: &Reference, pages: &[Vec<Line>]) -> Vec<(usize, [f32; 2])> {
     /// A common name can match a whole bibliography, and nobody steps through more than this.
@@ -830,6 +881,106 @@ mod tests {
             Line { text: (*text).to_owned(), y: i as f32 * 10.0, x: 0.0, glyphs: Vec::new(), spacing }
         };
         pages.iter().map(|lines| lines.iter().enumerate().map(line).collect()).collect()
+    }
+
+    /// The pages of `doc` with glyphs numbered through each page, and the glyphs of the first line of page 0, where a link sits.
+    fn linked(pages: &[&[&str]]) -> (Vec<Option<Vec<Line>>>, HashSet<usize>) {
+        let mut pages = doc(pages);
+        for lines in &mut pages {
+            let mut next = 0;
+            for line in lines {
+                line.glyphs = (next..next + line.text.chars().count()).collect();
+                next += line.glyphs.len();
+            }
+        }
+        let under = pages[0][0].glyphs.iter().copied().collect();
+        (pages.into_iter().map(Some).collect(), under)
+    }
+
+    const SECTION: [&[&str]; 3] = [&["see [9.3] for the details"], &["9.4 Other topics", "text of it"], &["9.3 Genetic ancestry", "text of it"]];
+
+    #[test]
+    fn a_link_to_a_page_without_what_it_names_goes_where_it_is_defined() {
+        let (pages, under) = linked(&SECTION);
+        let LinkCheck::Redirect { reference, places } = check_link(pages, 0, &under, 1) else { panic!("kept") };
+        assert_eq!(reference, label(Kind::Section, "9.3"));
+        assert_eq!(places[0].0, 2);
+        assert!(places.iter().all(|p| p.0 != 1));
+    }
+
+    #[test]
+    fn a_link_to_a_page_with_what_it_names_is_kept() {
+        let (pages, under) = linked(&SECTION);
+        assert_eq!(check_link(pages, 0, &under, 2), LinkCheck::Keep);
+    }
+
+    #[test]
+    fn a_link_whose_text_names_nothing_is_kept() {
+        let (pages, under) = linked(&[&["see the details"], &["9.4 Other topics", "text of it"], &["9.3 Genetic ancestry", "text of it"]]);
+        assert_eq!(check_link(pages, 0, &under, 1), LinkCheck::Keep);
+    }
+
+    #[test]
+    fn a_link_is_kept_while_any_text_is_missing() {
+        let (mut pages, under) = linked(&SECTION);
+        pages[1] = None;
+        assert_eq!(check_link(pages, 0, &under, 1), LinkCheck::Keep);
+    }
+
+    #[test]
+    fn a_link_to_what_nothing_defines_is_kept() {
+        let (pages, under) = linked(&[&["see [9.3] for the details"], &["9.4 Other topics", "text of it"]]);
+        assert_eq!(check_link(pages, 0, &under, 1), LinkCheck::Keep);
+    }
+
+    #[test]
+    fn only_the_reference_under_the_link_counts() {
+        let (pages, _) = linked(&[&["see [9.3] and [9.4] here"], &["9.4 Other topics", "text of it"], &["9.3 Genetic ancestry", "text of it"]]);
+        let line = &pages[0].as_ref().unwrap()[0];
+        let start = line.text.find("[9.4]").unwrap();
+        let under: HashSet<usize> = line.glyphs[start..start + 5].iter().copied().collect();
+        let LinkCheck::Redirect { reference, places } = check_link(pages, 0, &under, 2) else { panic!("kept") };
+        assert_eq!(reference, label(Kind::Section, "9.4"));
+        assert_eq!(places[0].0, 1);
+    }
+
+    #[test]
+    fn the_reference_mostly_under_the_link_is_chosen() {
+        let (pages, _) =
+            linked(&[&["see [9.3] and [9.4] here"], &["9.4 Other topics", "text of it"], &["9.3 Genetic ancestry", "text of it"], &["x"]]);
+        let line = &pages[0].as_ref().unwrap()[0];
+        let start = line.text.find("[9.3]").unwrap();
+        let end = line.text.find("[9.4]").unwrap() + 2;
+        // The link covers all of [9.3] and the first two glyphs of [9.4].
+        let under: HashSet<usize> = line.glyphs[start..end].iter().copied().collect();
+        let LinkCheck::Redirect { reference, .. } = check_link(pages, 0, &under, 3) else { panic!("kept") };
+        assert_eq!(reference, label(Kind::Section, "9.3"));
+    }
+
+    #[test]
+    fn only_sections_figures_and_tables_are_redirected() {
+        for (written, defined) in [("see (2) here", "(2)"), ("see [12] here", "[12] Knuth, The Art, 1984"), ("see Theorem 2", "Theorem 2. Let x")] {
+            let (pages, under) = linked(&[&[written][..], &["other topics", "text of it"], &[defined, "text of it"]]);
+            assert_eq!(check_link(pages, 0, &under, 1), LinkCheck::Keep, "{written}");
+        }
+        let (pages, under) = linked(&[&["see Figure 2 here"], &["other topics"], &["Figure 2: a plot", "text"]]);
+        assert!(matches!(check_link(pages, 0, &under, 1), LinkCheck::Redirect { .. }));
+    }
+
+    #[test]
+    fn a_link_to_what_is_defined_on_its_own_page_is_kept() {
+        let (pages, under) =
+            linked(&[&["see [9.3] for the details", "9.3 Genetic ancestry"], &["9.4 Other topics"], &["9.3 Genetic ancestry", "text"]]);
+        assert_eq!(check_link(pages, 0, &under, 1), LinkCheck::Keep);
+    }
+
+    #[test]
+    fn a_link_to_any_of_several_definitions_is_kept() {
+        let pages = [&["see [9.3] for the details"][..], &["9.3 Genetic ancestry", "text"], &["9.3 Genetic ancestry again", "text"]];
+        for to in [1, 2] {
+            let (pages, under) = linked(&pages);
+            assert_eq!(check_link(pages, 0, &under, to), LinkCheck::Keep);
+        }
     }
 
     #[test]

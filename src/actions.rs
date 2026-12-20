@@ -1,4 +1,5 @@
 //! What bound keys and commands do.
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::ops::Range;
 use std::path::Path;
@@ -26,8 +27,8 @@ use crate::protect::{Job, Security};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Line, Reference, definitions_on, find_definitions, is_unlabelled_number, line_spans, lines_of, mentioned, places_of, references_in, snap_to_line,
-    touches,
+    Line, LinkCheck, Reference, check_link, definitions_on, find_definitions, is_redirectable, is_unlabelled_number, line_spans, lines_of, mentioned,
+    places_of, reference_under, references_in, snap_to_line, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::view::{Anchor, Layout, normalize_rotation};
@@ -1591,11 +1592,17 @@ impl App {
         let Some((reference, landing)) = self.smart.take() else { return };
         let pages: Vec<Vec<Line>> = self.doc.text.iter().map(|t| t.as_ref().map(|t| lines_of(t)).unwrap_or_default()).collect();
         let places = find_definitions(&reference, &pages);
-        let Some((page, point)) = places.first().copied() else {
+        if places.is_empty() {
             self.say(format!("nothing found for {}", reference.describe()));
             return;
-        };
+        }
         self.say(reference.describe());
+        self.land_on(&reference, &places, landing);
+    }
+
+    /// Goes to the first of `places` (a jump), or lists them (the overview).
+    fn land_on(&mut self, reference: &Reference, places: &[(usize, [f32; 2])], landing: Landing) {
+        let Some(&(page, point)) = places.first() else { return };
         match landing {
             // At `view.jump_position`, with a jump back to here.
             Landing::Jump => {
@@ -1608,6 +1615,45 @@ impl App {
                 self.open_overview(reference.describe(), shown)
             }
         }
+    }
+
+    /// Where a link really points when the text under it names something that its destination page lacks but another page has.
+    /// Never waits: with any page's text still missing, `None`, and the link is followed as it is.
+    fn corrected_link(&self, index: usize) -> Option<(usize, LinkCheck)> {
+        let link = self.doc.info.links.get(index)?;
+        let LinkTarget::Page(to, _) = &link.target else { return None };
+        let (a, b) = {
+            let page = self.doc.info.pages.get(link.page)?;
+            (page.user_to_view(link.rect[0], link.rect[1]), page.user_to_view(link.rect[2], link.rect[3]))
+        };
+        let rect = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
+        let text = self.doc.text.get(link.page)?.as_ref()?;
+        let inside = |g: &[f32; 4]| {
+            let (x, y) = ((g[0] + g[2]) / 2.0, (g[1] + g[3]) / 2.0);
+            rect[0] <= x && x < rect[2] && rect[1] <= y && y < rect[3]
+        };
+        let under: HashSet<usize> = text.glyphs.iter().enumerate().filter(|(_, g)| inside(&g.rect)).map(|(i, _)| i).collect();
+        // Cheap checks first: the whole text is read, and every page's lines built, only for a link that names a reference.
+        if under.is_empty() || self.doc.text.iter().any(Option::is_none) {
+            return None;
+        }
+        let reference = reference_under(&lines_of(text), &under)?;
+        if !is_redirectable(&reference) {
+            return None;
+        }
+        let pages = self.doc.text.iter().map(|t| t.as_ref().map(|t| lines_of(t))).collect();
+        match check_link(pages, link.page, &under, *to) {
+            LinkCheck::Keep => None,
+            fix => Some((*to, fix)),
+        }
+    }
+
+    /// Follows or lists a link that points at the wrong page, and says so. False when the link is fine.
+    fn follow_corrected(&mut self, index: usize, landing: Landing) -> bool {
+        let Some((to, LinkCheck::Redirect { reference, places })) = self.corrected_link(index) else { return false };
+        self.say(format!("link points to p. {}; going to {} on p. {}", to + 1, reference.describe(), places[0].0 + 1));
+        self.land_on(&reference, &places, landing);
+        true
     }
 
     /// Where a link points, if that is a place in the document.
@@ -1636,6 +1682,9 @@ impl App {
 
     /// Shows where a link points in the overview.
     fn overview_link(&mut self, index: usize) {
+        if self.follow_corrected(index, Landing::Overview) {
+            return;
+        }
         match self.link_place(index) {
             Some(place) => self.open_overview("link".to_owned(), vec![place]),
             None => self.say("this link doesn't lead to a place in the document"),
@@ -2488,6 +2537,9 @@ impl App {
     }
 
     pub fn follow_link(&mut self, _ctx: &egui::Context, index: usize) {
+        if self.follow_corrected(index, Landing::Jump) {
+            return;
+        }
         let Some(link) = self.doc.info.links.get(index) else { return };
         match &link.target {
             LinkTarget::Page(page, dest) => {
