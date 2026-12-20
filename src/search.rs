@@ -216,7 +216,7 @@ impl Search {
         if let Some(label) = &self.label {
             return match self.matches.len() {
                 0 => format!("no references to {label}"),
-                n => format!("{label}: {}/{n} references", self.rank(place)),
+                n => format!("{label}: {}/{n} places", self.rank(place)),
             };
         }
         let more = if self.is_complete() { "" } else { "+" };
@@ -620,7 +620,7 @@ mod tests {
         let hit = |page, y: f32| Match { page, start: 0, end: 1, rects: vec![[0.0, y, 5.0, y + 10.0]] };
         let mut s = Search::references("Figure 3".to_owned(), vec![hit(0, 0.0), hit(1, 0.0), hit(1, 40.0)], 2, (1, 10.0));
         assert_eq!(at(s.resolve_jump(None)), Some((1, 40.0)));
-        assert_eq!(s.status(None), "Figure 3: 3/3 references");
+        assert_eq!(s.status(None), "Figure 3: 3/3 places");
         assert_eq!(at(s.advance(false, None)), Some((0, 0.0)));
         let none = Search::references("Figure 3".to_owned(), Vec::new(), 2, (0, 0.0));
         assert_eq!(none.status(None), "no references to Figure 3");

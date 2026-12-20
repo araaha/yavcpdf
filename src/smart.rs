@@ -412,27 +412,26 @@ fn opens_entry(line: &str, key: &str) -> bool {
         .any(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
-fn find_citations(key: &str, lines: &[(usize, &Line)]) -> Vec<(usize, [f32; 2])> {
-    let place = |(page, line): &(usize, &Line)| (*page, [line.x, line.y]);
-    let entry = |(_, line): &&(usize, &Line)| opens_entry(&line.text, key);
-    let tail = lines.get(bibliography(lines)..).unwrap_or(&[]);
-    let listed: Vec<(usize, [f32; 2])> = tail.iter().filter(entry).map(place).collect();
-    if listed.is_empty() { lines.iter().rev().filter(entry).map(place).collect() } else { listed }
+fn find_citations(key: &str, lines: &[(usize, &Line)]) -> Vec<usize> {
+    let entry = |i: &usize| opens_entry(&lines[*i].1.text, key);
+    let listed: Vec<usize> = (bibliography(lines)..lines.len()).filter(entry).collect();
+    if listed.is_empty() { (0..lines.len()).rev().filter(entry).collect() } else { listed }
 }
 
-fn find_authors(name: &str, year: &str, lines: &[(usize, &Line)]) -> Vec<(usize, [f32; 2])> {
+fn find_authors(name: &str, year: &str, lines: &[(usize, &Line)]) -> Vec<usize> {
     /// An entry's first author comes this early in its line, and its year in the next few.
     const AUTHOR_WITHIN: usize = 40;
     const ENTRY_LINES: usize = 4;
     let name = name.to_lowercase();
-    let tail = lines.get(bibliography(lines)..).unwrap_or(&[]);
+    let start = bibliography(lines);
+    let tail = lines.get(start..).unwrap_or(&[]);
     let names = |line: &Line| line.text.chars().take(AUTHOR_WITHIN).collect::<String>().to_lowercase().contains(&name);
     let found = (0..tail.len()).filter_map(|i| {
-        let (page, line) = tail.get(i)?;
+        let (_, line) = tail.get(i)?;
         // The first year after the name is the entry's: one further on belongs to the next entry.
         let has_year = |(_, l): &&(usize, &Line)| words_of(&l.text).iter().any(|w| year_of(&w.text).is_some());
         let dated = tail.iter().skip(i).take(ENTRY_LINES).find(has_year).is_some_and(|(_, l)| l.text.contains(year));
-        (names(line) && dated).then_some((*page, [line.x, line.y]))
+        (names(line) && dated).then_some(start + i)
     });
     found.collect()
 }
@@ -516,14 +515,13 @@ fn label_score(line: &Line, kind: Kind, number: &str) -> u8 {
     }
 }
 
-fn find_labels(kind: Kind, number: &str, lines: &[(usize, &Line)]) -> Vec<(usize, [f32; 2])> {
+fn find_labels(kind: Kind, number: &str, lines: &[(usize, &Line)]) -> Vec<usize> {
     let apart = |line: &Line| if kind == Kind::Equation { set_apart(line, number) } else { 0.0 };
-    let mut found: Vec<(u8, f32, usize, [f32; 2])> =
-        lines.iter().map(|(page, line)| (label_score(line, kind, number), apart(line), *page, [line.x, line.y])).collect();
+    let mut found: Vec<(u8, f32, usize)> = lines.iter().enumerate().map(|(i, (_, line))| (label_score(line, kind, number), apart(line), i)).collect();
     found.retain(|(score, ..)| *score > 0);
     // Stable: among equals, the first in the document comes first.
     found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
-    found.into_iter().map(|(_, _, page, y)| (page, y)).collect()
+    found.into_iter().map(|(_, _, i)| i).collect()
 }
 
 /// The numbers of the equations labelled in `lines`: the lines that end in their own `(N)`.
@@ -552,13 +550,37 @@ pub fn find_definitions(reference: &Reference, pages: &[Vec<Line>]) -> Vec<(usiz
     /// A common name can match a whole bibliography, and nobody steps through more than this.
     const MOST: usize = 32;
     let lines = all_lines(pages);
-    let mut found = match reference {
-        Reference::Citation(key) => find_citations(key, &lines),
-        Reference::AuthorYear { name, year } => find_authors(name, year, &lines),
-        Reference::Labelled { kind, number } => find_labels(*kind, number, &lines),
+    let place = |i: usize| (lines[i].0, [lines[i].1.x, lines[i].1.y]);
+    definition_lines(reference, &lines).into_iter().take(MOST).map(place).collect()
+}
+
+/// The lines a reference may point to, as indices into `lines`, most likely first.
+fn definition_lines(reference: &Reference, lines: &[(usize, &Line)]) -> Vec<usize> {
+    match reference {
+        Reference::Citation(key) => find_citations(key, lines),
+        Reference::AuthorYear { name, year } => find_authors(name, year, lines),
+        Reference::Labelled { kind, number } => find_labels(*kind, number, lines),
+    }
+}
+
+/// The characters of a line that name `reference`, for a line `find_definitions` picked but that `definitions_on` does not
+/// count, such as a `(12) Smith` entry or a heading ending in a digit: the label up to its number, the equation number, the
+/// author's name, or else the first word.
+fn naming_range(line: &Line, reference: &Reference) -> Option<Range<usize>> {
+    let words = words_of(&line.text);
+    let names = |w: &&Word| match reference {
+        Reference::Labelled { number, .. } => bare(&w.text) == number,
+        Reference::AuthorYear { name, .. } => bare(&w.text).to_lowercase() == name.to_lowercase(),
+        Reference::Citation(_) => true,
     };
-    found.truncate(MOST);
-    found
+    let word = match reference {
+        Reference::Labelled { kind: Kind::Equation, .. } => words.iter().rev().find(names),
+        _ => words.iter().find(names),
+    };
+    let word = word.or(words.first())?;
+    let labelled = matches!(reference, Reference::Labelled { kind, .. } if *kind != Kind::Equation);
+    let start = if labelled { words.first().map_or(word.start, |w| w.start) } else { word.start };
+    Some(start..word.end)
 }
 
 /// Something on a page that other places refer to: a caption, heading, equation or bibliography entry.
@@ -695,6 +717,31 @@ pub fn mentions_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
                 }
             }
         }
+    }
+    out
+}
+
+/// The places to step through for `reference`: its mentions and, among them in reading order, the
+/// definition that smart jump would pick. Nothing at all when nothing mentions it.
+pub fn places_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
+    let mut out = mentions_of(pages, reference);
+    if out.is_empty() {
+        return out;
+    }
+    let lines = all_lines(pages);
+    let best = definition_lines(reference, &lines).first().and_then(|&at| {
+        let (page, line) = lines[at];
+        let index = at - lines.iter().position(|(p, _)| *p == page)?;
+        let defined = definitions_on(pages, page).into_iter().find(|d| d.line == index && d.reference == *reference);
+        let range = defined.map(|d| d.range).or_else(|| naming_range(line, reference))?;
+        Some(Mention { page, line: index, range })
+    });
+    let already = |own: &Mention| {
+        out.iter().any(|m| m.page == own.page && m.line == own.line && m.range.start < own.range.end && own.range.start < m.range.end)
+    };
+    if let Some(own) = best.filter(|own| !already(own)) {
+        let at = out.partition_point(|m| (m.page, m.line, m.range.start) < (own.page, own.line, own.range.start));
+        out.insert(at, own);
     }
     out
 }
@@ -975,7 +1022,7 @@ mod tests {
         let mut lines = [equation_line("prose that holds (7)", Some(2.0)), equation_line("(7)", None), equation_line("x = y (7)", Some(9.0))];
         lines.iter_mut().enumerate().for_each(|(i, l)| l.x = i as f32);
         let all: Vec<(usize, &Line)> = lines.iter().map(|l| (0, l)).collect();
-        let order: Vec<f32> = find_labels(Kind::Equation, "7", &all).iter().map(|p| p.1[0]).collect();
+        let order: Vec<f32> = find_labels(Kind::Equation, "7", &all).iter().map(|&i| all[i].1.x).collect();
         assert_eq!(order, [1.0, 2.0, 0.0]);
     }
 
@@ -1038,6 +1085,37 @@ mod tests {
         let target = definitions_on(&pages, 0).remove(0);
         let found: Vec<(usize, usize)> = mentions_of(&pages, &target.reference).into_iter().map(|m| (m.page, m.line)).collect();
         assert_eq!(found, [(1, 0), (1, 1)]);
+    }
+
+    #[test]
+    fn the_caption_is_one_of_the_places_among_its_mentions() {
+        let pages = doc(&[&["as Figure 3 shows", "text"], &["Figure 3: A plot", "and Figure 3 again"]]);
+        let target = definitions_on(&pages, 1).remove(0);
+        let found: Vec<(usize, usize)> = places_of(&pages, &target.reference).into_iter().map(|m| (m.page, m.line)).collect();
+        assert_eq!(found, [(0, 0), (1, 0), (1, 1)]);
+        let lonely = doc(&[&["Figure 3: A plot"]]);
+        assert!(places_of(&lonely, &target.reference).is_empty());
+    }
+
+    #[test]
+    fn the_place_of_the_definition_is_the_line_smart_jump_lands_on() {
+        // A line that only looks a bit like the caption comes before the caption on the same page.
+        let pages = doc(&[&["as Figure 3 shows"], &["Figure 3 Shows the plot", "Figure 3: A plot"]]);
+        let reference = label(Kind::Figure, "3");
+        let (page, point) = find_definitions(&reference, &pages)[0];
+        let lands = pages[page].iter().position(|l| [l.x, l.y] == point);
+        let marked: Vec<(usize, usize)> = places_of(&pages, &reference).into_iter().map(|m| (m.page, m.line)).filter(|&(p, _)| p == page).collect();
+        assert_eq!(marked, [(page, lands.unwrap())]);
+    }
+
+    #[test]
+    fn a_definition_that_defines_nothing_on_its_page_is_still_a_place() {
+        // A heading whose title ends in a digit is where smart jump lands, though `g r` does not label it.
+        let pages = doc(&[&["3 Results on CIFAR-10", "text"], &["see Section 3"]]);
+        let reference = label(Kind::Section, "3");
+        assert!(definitions_on(&pages, 0).is_empty());
+        let found: Vec<(usize, usize)> = places_of(&pages, &reference).into_iter().map(|m| (m.page, m.line)).collect();
+        assert_eq!(found, [(0, 0), (1, 0)]);
     }
 
     #[test]

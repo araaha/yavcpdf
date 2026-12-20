@@ -26,8 +26,8 @@ use crate::protect::{Job, Security};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Line, Reference, definitions_on, find_definitions, is_unlabelled_number, line_spans, lines_of, mentioned, mentions_of, references_in,
-    snap_to_line, touches,
+    Line, Reference, definitions_on, find_definitions, is_unlabelled_number, line_spans, lines_of, mentioned, places_of, references_in, snap_to_line,
+    touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::view::{Anchor, Layout, normalize_rotation};
@@ -1991,7 +1991,7 @@ impl App {
     /// goes to the first one after here.
     fn list_references(&mut self, reference: &Reference) {
         let pages = self.line_pages();
-        let matches: Vec<Match> = mentions_of(&pages, reference)
+        let matches: Vec<Match> = places_of(&pages, reference)
             .into_iter()
             .filter_map(|m| {
                 let line = pages.get(m.page)?.get(m.line)?;

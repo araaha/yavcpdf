@@ -295,17 +295,19 @@ as `see [3.5]`, are labelled too, so you can find the other places that cite the
 same thing without going there first.
 
 Pick one and every reference to it in the document is highlighted like a search
-match. The view goes to the first one after where you are.
+match, along with the thing itself: its caption, heading, equation number or
+bibliography entry. The view goes to the first one after where you are.
 
 - <kbd>n</kbd> and <kbd>N</kbd> step through them.
-- The status line says `Figure 3: 2/5 references`, or
+- The status line says `Figure 3: 2/5 places`, or
   `no references to Figure 3`.
 - <kbd>Esc</kbd> or `:noh` clears them, as for a search.
 - <kbd>Alt</kbd>+<kbd>O</kbd> takes you back.
 
-The caption or entry itself isn't counted. It needs the text of every page, so
-on a large document it may say `reading the text of the pages…` first;
-<kbd>Esc</kbd> stops the wait. Reloading the document clears the highlights.
+The thing itself counts as one place, so you can step between it and the
+references. It is the same place smart jump takes you to. This needs the text of
+every page, so on a large document it may say `reading the text of the pages…`
+first; <kbd>Esc</kbd> stops the wait. Reloading the document clears the highlights.
 
 ## Messages
 
