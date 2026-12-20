@@ -112,6 +112,9 @@ pub struct Line {
     pub x: f32,
     /// The glyph each character of `text` came from.
     pub glyphs: Vec<usize>,
+    /// How far the last word is set apart: the gap before it as a multiple of the median of the line's other word spaces.
+    /// `None` when the line has no other space to compare it with.
+    pub spacing: Option<f32>,
 }
 
 /// The `(top, bottom)` of the line a destination at `y` points at, given each line's `(top, bottom)`. Destinations
@@ -143,24 +146,58 @@ pub fn touches(rect: [f32; 4], at: [f32; 2]) -> bool {
 /// The lines of a page, in reading order.
 pub fn lines_of(text: &PageText) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
+    let mut gaps: Vec<Vec<f32>> = Vec::new();
     let mut current = None;
+    // The last glyph of the line that is not blank, and whether a word break has come since: some PDFs draw their spaces as
+    // glyphs, and a word gap is measured between the words on either side of them.
+    let (mut inked, mut broken): (Option<[f32; 4]>, bool) = (None, false);
     for (index, glyph) in text.glyphs.iter().enumerate() {
         let number = text.line_of.get(index).copied();
         if current != Some(number) || lines.is_empty() {
             current = Some(number);
-            lines.push(Line { text: String::new(), y: glyph.rect[1], x: glyph.rect[0], glyphs: Vec::new() });
+            lines.push(Line { text: String::new(), y: glyph.rect[1], x: glyph.rect[0], glyphs: Vec::new(), spacing: None });
+            gaps.push(Vec::new());
+            (inked, broken) = (None, false);
         }
         let Some(line) = lines.last_mut() else { continue };
-        if !line.text.is_empty() && text.space_before.get(index).copied().unwrap_or(false) {
+        let spaced = text.space_before.get(index).copied().unwrap_or(false);
+        if !line.text.is_empty() && spaced {
             line.text.push(' ');
             line.glyphs.push(index);
+        }
+        if glyph.text.trim().is_empty() {
+            broken = true;
+        } else {
+            if let Some(before) = inked.filter(|_| spaced || broken)
+                && let Some(gaps) = gaps.last_mut()
+            {
+                gaps.push(gap_between(before, glyph.rect));
+            }
+            (inked, broken) = (Some(glyph.rect), false);
         }
         for c in glyph.text.chars() {
             line.text.push(c);
             line.glyphs.push(index);
         }
     }
+    for (line, gaps) in lines.iter_mut().zip(&gaps) {
+        line.spacing = last_gap_ratio(gaps);
+    }
     lines
+}
+
+/// The space between two boxes side by side, whichever comes first, as right-to-left text puts the later one on the left.
+fn gap_between(a: [f32; 4], b: [f32; 4]) -> f32 {
+    (b[0] - a[2]).max(a[0] - b[2])
+}
+
+/// The last of a line's word gaps as a multiple of the median of the others, or `None` without others to compare it with.
+fn last_gap_ratio(gaps: &[f32]) -> Option<f32> {
+    let (last, others) = gaps.split_last()?;
+    let mut others = others.to_vec();
+    others.sort_by(f32::total_cmp);
+    let median = *others.get(others.len() / 2)?;
+    (median > 0.0).then(|| last / median)
 }
 
 struct Word {
@@ -262,16 +299,24 @@ fn author_year(words: &[Word], i: usize) -> Option<(Found, usize)> {
     Some((Found { range: first.start..last.end, reference }, at + 1 - i))
 }
 
-/// A bare `(3)`, as equations are referred to. Years are left to `author_year`.
+/// A bare `(3)` in running text, as equations are referred to. After a colon or semicolon it numbers a list item instead,
+/// as in "were: (1) White people; (2) Yoruba people".
 fn equation(words: &[Word], i: usize) -> Option<(Found, usize)> {
-    let word = words.get(i)?;
+    if i.checked_sub(1).and_then(|p| words.get(p)).is_some_and(|w| w.text.ends_with([':', ';'])) {
+        return None;
+    }
+    bare_number(words.get(i)?).map(|found| (found, 1))
+}
+
+/// A word that is a bare `(3)`. Years are left to `author_year`.
+fn bare_number(word: &Word) -> Option<Found> {
     let inner = word.text.trim_end_matches([',', '.', ';', ':']).strip_prefix('(')?.strip_suffix(')')?;
     let numeric = inner.starts_with(|c: char| c.is_ascii_digit()) && inner.len() <= 6 && is_number(inner);
     // A value such as `(0.09)` or `(0.5)`: equations are numbered from 1, and never with a leading zero.
     let valued = inner.split('.').any(|part| part.starts_with('0'));
     (numeric && !valued && year_of(inner).is_none()).then(|| {
         let reference = Reference::Labelled { kind: Kind::Equation, number: inner.to_owned() };
-        (Found { range: word.start..word.end, reference }, 1)
+        Found { range: word.start..word.end, reference }
     })
 }
 
@@ -427,21 +472,41 @@ fn heading_score(text: &str, kind: Kind, number: &str) -> u8 {
     }
 }
 
-/// Whether a line ends in its own equation number `(N)`: not in a mention of one, such as "see (4)" or "by Eq. (4)".
-fn is_equation_label(text: &str, number: &str) -> bool {
+/// How much more than a word space a label is set apart from what comes before it, as a multiple of the line's other word spaces.
+/// Justified prose stretches every space of a line alike, so a mention's gap matches them and a label's does not.
+const SET_APART: f32 = 1.5;
+
+/// Whether the line is only `(N)`: most equation numbers come out of the text as a line of their own.
+fn is_lone(text: &str, number: &str) -> bool {
+    text.trim() == format!("({number})")
+}
+
+/// Whether a line ends in its own equation number `(N)`: alone on its line or set well apart from its equation, and not in
+/// a mention of one, such as "see (4)" or "by Eq. (4)". A line with no other word space to compare its gap with is taken as
+/// a label unless the number follows a colon or semicolon, as a list number does.
+fn is_equation_label(line: &Line, number: &str) -> bool {
     /// Words that lead into a mention of an equation.
     const LEAD_INS: [&str; 14] = ["eq", "eqs", "equation", "equations", "see", "in", "by", "from", "using", "to", "of", "and", "with", "at"];
-    let Some(before) = text.trim().strip_suffix(&format!("({number})")) else { return false };
+    let Some(before) = line.text.trim().strip_suffix(&format!("({number})")) else { return false };
+    if before.trim().is_empty() {
+        return true;
+    }
     let previous = before.split_whitespace().next_back().unwrap_or("");
+    let listed = previous.ends_with([':', ';']);
     let previous = previous.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-    !LEAD_INS.contains(&previous.as_str())
+    !LEAD_INS.contains(&previous.as_str()) && line.spacing.map_or(!listed, |ratio| ratio >= SET_APART)
+}
+
+/// How far a line's equation number is set apart: a lone line most, then the larger gap.
+fn set_apart(line: &Line, number: &str) -> f32 {
+    if is_lone(&line.text, number) { f32::INFINITY } else { line.spacing.unwrap_or(0.0) }
 }
 
 /// How much a line looks like the thing labelled: 0 is not at all.
-fn label_score(text: &str, kind: Kind, number: &str) -> u8 {
-    let text = text.trim();
+fn label_score(line: &Line, kind: Kind, number: &str) -> u8 {
+    let text = line.text.trim();
     match kind {
-        Kind::Equation => u8::from(is_equation_label(text, number)) * 2,
+        Kind::Equation => u8::from(is_equation_label(line, number)) * 2,
         Kind::Section | Kind::Chapter | Kind::Appendix => heading_score(text, kind, number),
         _ => {
             let names = NAMES.iter().filter(|(_, k)| *k == kind);
@@ -452,12 +517,34 @@ fn label_score(text: &str, kind: Kind, number: &str) -> u8 {
 }
 
 fn find_labels(kind: Kind, number: &str, lines: &[(usize, &Line)]) -> Vec<(usize, [f32; 2])> {
-    let mut found: Vec<(u8, usize, [f32; 2])> =
-        lines.iter().map(|(page, line)| (label_score(&line.text, kind, number), *page, [line.x, line.y])).collect();
+    let apart = |line: &Line| if kind == Kind::Equation { set_apart(line, number) } else { 0.0 };
+    let mut found: Vec<(u8, f32, usize, [f32; 2])> =
+        lines.iter().map(|(page, line)| (label_score(line, kind, number), apart(line), *page, [line.x, line.y])).collect();
     found.retain(|(score, ..)| *score > 0);
     // Stable: among equals, the first in the document comes first.
-    found.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
-    found.into_iter().map(|(_, page, y)| (page, y)).collect()
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
+    found.into_iter().map(|(_, _, page, y)| (page, y)).collect()
+}
+
+/// The numbers of the equations labelled in `lines`: the lines that end in their own `(N)`.
+pub fn labelled_equations(lines: &[Line]) -> HashSet<String> {
+    let ends = |line: &Line| {
+        let words = words_of(&line.text);
+        let found = bare_number(words.last()?)?;
+        match found.reference {
+            Reference::Labelled { number, .. } if is_equation_label(line, &number) => Some(number),
+            _ => None,
+        }
+    };
+    lines.iter().filter_map(ends).collect()
+}
+
+/// Whether `found` on `line` is a bare `(N)` that no equation of the document is labelled with, which is then more likely a
+/// list item or a value than a reference. Only a bare number: "Eq. (2)" names an equation whatever the document labels.
+pub fn is_unlabelled_number(line: &str, found: &Found, labelled: &HashSet<String>) -> bool {
+    let Reference::Labelled { kind: Kind::Equation, number } = &found.reference else { return false };
+    let text: String = line.chars().skip(found.range.start).take(found.range.len()).collect();
+    text.trim_end_matches([',', '.', ';', ':']) == format!("({number})") && !labelled.contains(number)
 }
 
 /// Everywhere a reference may point, most likely first: a page and the point `[x, y]` on it.
@@ -536,14 +623,13 @@ fn definition_at(lines: &[Line], i: usize, listed: bool) -> Option<Definition> {
     let found = |range: Range<usize>, reference| Some(Definition { line: i, range, reference });
     let caption = references_in(&line.text).into_iter().next().filter(|f| f.range.start == lead);
     if let Some(Found { range, reference }) = caption
-        && matches!(&reference, Reference::Labelled { kind, number } if *kind != Kind::Equation && label_score(text, *kind, number) > 0)
+        && matches!(&reference, Reference::Labelled { kind, number } if *kind != Kind::Equation && label_score(line, *kind, number) > 0)
     {
         return found(range, reference);
     }
     let words = words_of(&line.text);
-    if let Some(last) = words.len().checked_sub(1)
-        && let Some((Found { range, reference }, _)) = equation(&words, last)
-        && matches!(&reference, Reference::Labelled { kind, number } if label_score(text, *kind, number) > 0)
+    if let Some(Found { range, reference }) = words.last().and_then(bare_number)
+        && matches!(&reference, Reference::Labelled { kind, number } if label_score(line, *kind, number) > 0)
     {
         return found(range, reference);
     }
@@ -568,13 +654,14 @@ pub fn definitions_on(pages: &[Vec<Line>], page: usize) -> Vec<Definition> {
 }
 
 /// Whether a reference found in a line is that thing's own label or entry, not a mention of it.
-fn is_definition(text: &str, found: &Found, listed: bool) -> bool {
+fn is_definition(line: &Line, found: &Found, listed: bool) -> bool {
+    let text = line.text.as_str();
     let (lead, trimmed) = (leading_space(text), text.trim());
     match &found.reference {
         Reference::Labelled { kind: Kind::Equation, number } => {
-            found.range.end >= lead + trimmed.chars().count() && label_score(trimmed, Kind::Equation, number) > 0
+            found.range.end >= lead + trimmed.chars().count() && label_score(line, Kind::Equation, number) > 0
         }
-        Reference::Labelled { kind, number } => found.range.start == lead && label_score(trimmed, *kind, number) > 0,
+        Reference::Labelled { kind, number } => found.range.start == lead && label_score(line, *kind, number) > 0,
         Reference::Citation(key) => found.range.start == lead && opens_entry(text, key),
         Reference::AuthorYear { .. } => listed,
     }
@@ -587,7 +674,7 @@ pub fn mentioned(pages: &[Vec<Line>]) -> HashSet<Reference> {
     let lines = pages.iter().flatten().enumerate();
     let found = lines.flat_map(|(at, line)| {
         let listed = start.is_some_and(|s| at > s);
-        references_in(&line.text).into_iter().filter(move |f| !is_definition(&line.text, f, listed))
+        references_in(&line.text).into_iter().filter(move |f| !is_definition(line, f, listed))
     });
     found.map(|f| f.reference).collect()
 }
@@ -603,7 +690,7 @@ pub fn mentions_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
             let listed = start.is_some_and(|s| at > s);
             at += 1;
             for found in references_in(&line.text).into_iter().filter(|f| f.reference == *reference) {
-                if !is_definition(&line.text, &found, listed) {
+                if !is_definition(line, &found, listed) {
                     out.push(Mention { page, line: index, range: found.range });
                 }
             }
@@ -659,7 +746,11 @@ mod tests {
     }
 
     fn doc(pages: &[&[&str]]) -> Vec<Vec<Line>> {
-        let line = |(i, text): (usize, &&str)| Line { text: (*text).to_owned(), y: i as f32 * 10.0, x: 0.0, glyphs: Vec::new() };
+        let line = |(i, text): (usize, &&str)| {
+            // A run of spaces stands for a gap wider than the line's word spaces.
+            let spacing = (text.split_whitespace().count() > 2).then(|| if text.contains("  ") { 4.0 } else { 1.0 });
+            Line { text: (*text).to_owned(), y: i as f32 * 10.0, x: 0.0, glyphs: Vec::new(), spacing }
+        };
         pages.iter().map(|lines| lines.iter().enumerate().map(line).collect()).collect()
     }
 
@@ -833,6 +924,88 @@ mod tests {
         assert_eq!((lines[1].text.as_str(), lines[1].y), ("c", 9.0));
     }
 
+    #[test]
+    fn a_number_after_a_colon_or_semicolon_is_a_list_item() {
+        let line = "The primary HapMap samples were: (1) White people from Utah (CEU); (2) Yoruba people";
+        assert!(refs(line).is_empty());
+        assert_eq!(refs("see (1) and equations (1) and (2)"), [label(Kind::Equation, "1"), label(Kind::Equation, "1"), label(Kind::Equation, "2")]);
+        assert_eq!(refs("by Eq. (2) we get"), [label(Kind::Equation, "2")]);
+        assert_eq!(refs("from (3), the"), [label(Kind::Equation, "3")]);
+    }
+
+    #[test]
+    fn a_bare_number_is_hinted_only_when_the_document_labels_it() {
+        let pages = doc(&[&["x = y    (4)", "see (4) and (5), then Eq. (6)"]]);
+        let labelled = labelled_equations(&pages[0]);
+        let kept: Vec<String> = references_in(&pages[0][1].text)
+            .into_iter()
+            .filter(|f| !is_unlabelled_number(&pages[0][1].text, f, &labelled))
+            .map(|f| f.reference.describe())
+            .collect();
+        // (5) is dropped, while the labelled (4) and the named Eq. (6) stay.
+        assert_eq!(kept.len(), 2);
+        assert!(kept.iter().any(|d| d.contains('4')) && kept.iter().any(|d| d.contains('6')));
+    }
+
+    fn equation_line(text: &str, spacing: Option<f32>) -> Line {
+        Line { text: text.to_owned(), y: 0.0, x: 0.0, glyphs: Vec::new(), spacing }
+    }
+
+    #[test]
+    fn a_label_is_alone_or_set_apart_and_a_mention_is_spaced_like_prose() {
+        let labels = |text: &str, spacing| label_score(&equation_line(text, spacing), Kind::Equation, "5") > 0;
+        assert!(labels("(5)", None));
+        assert!(labels("x = y (5)", Some(6.0)));
+        assert!(!labels("the bound is tight (5)", Some(1.0)));
+        // An equation punctuated as part of its sentence keeps its number, and a list number is spaced like the prose around it.
+        assert!(labels("x = 0, y = 1; (5)", Some(6.0)));
+        assert!(!labels("were (CEU); (5)", Some(1.0)));
+        // A mention is not a label however it is spaced.
+        for mention in ["as shown in (5)", "see (5)", "by Eq. (5)", "from equation (5)"] {
+            assert!(!labels(mention, Some(6.0)), "{mention}");
+            assert!(!labels(mention, None), "{mention}");
+        }
+        // With no other word space to compare with, a number is a label unless it follows a colon or semicolon.
+        assert!(labels("x=y (5)", None));
+        assert!(!labels("were: (5)", None));
+    }
+
+    #[test]
+    fn the_more_set_apart_candidate_comes_first() {
+        let mut lines = [equation_line("prose that holds (7)", Some(2.0)), equation_line("(7)", None), equation_line("x = y (7)", Some(9.0))];
+        lines.iter_mut().enumerate().for_each(|(i, l)| l.x = i as f32);
+        let all: Vec<(usize, &Line)> = lines.iter().map(|l| (0, l)).collect();
+        let order: Vec<f32> = find_labels(Kind::Equation, "7", &all).iter().map(|p| p.1[0]).collect();
+        assert_eq!(order, [1.0, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn a_gap_is_measured_against_the_median_word_space_of_its_line() {
+        let glyph = |c: &str, x: f32| crate::text::TextGlyph::new(c, [x, 0.0, x + 1.0, 1.0], [[0.0; 2]; 4], [1.0, 0.0]);
+        // Spaces of 1 and 1, then a gap of 6 before the last word.
+        let xs = [0.0, 2.0, 4.0, 11.0];
+        let text = PageText { glyphs: xs.iter().map(|x| glyph("a", *x)).collect(), line_of: vec![0; 4], space_before: vec![false, true, true, true] };
+        let spacing = lines_of(&text)[0].spacing;
+        assert!(spacing.is_some_and(|r| r > SET_APART));
+        // A single word space has nothing to be compared with.
+        assert_eq!(last_gap_ratio(&[3.0]), None);
+    }
+
+    #[test]
+    fn word_spaces_drawn_as_glyphs_are_measured_between_the_words() {
+        let glyph = |c: &str, x: f32| crate::text::TextGlyph::new(c, [x, 0.0, x + 1.0, 1.0], [[0.0; 2]; 4], [1.0, 0.0]);
+        // "a b c" with its spaces drawn, then a wide gap before the last word, as a tab before an equation number leaves.
+        let marks = [("a", 0.0), (" ", 1.0), ("b", 2.0), (" ", 3.0), ("c", 4.0), ("d", 11.0)];
+        let glyphs: Vec<_> = marks.iter().map(|(c, x)| glyph(c, *x)).collect();
+        let n = glyphs.len();
+        let text = PageText { glyphs, line_of: vec![0; n], space_before: vec![false, false, false, false, false, true] };
+        assert!(lines_of(&text)[0].spacing.is_some_and(|r| r > SET_APART));
+        // Read right to left, the same gaps are measured alike.
+        let flipped: Vec<_> = marks.iter().map(|(c, x)| glyph(c, 20.0 - x)).collect();
+        let text = PageText { glyphs: flipped, ..text };
+        assert!(lines_of(&text)[0].spacing.is_some_and(|r| r > SET_APART));
+    }
+
     fn defined(pages: &[Vec<Line>], page: usize) -> Vec<Reference> {
         definitions_on(pages, page).into_iter().map(|d| d.reference).collect()
     }
@@ -840,7 +1013,7 @@ mod tests {
     #[test]
     fn a_page_defines_its_captions_headings_equations_and_entries() {
         let pages = doc(&[
-            &["3.1 Methods", "some text", "Figure 3: A plot", "x = y (4)", "Table 2. Results"],
+            &["3.1 Methods", "some text", "Figure 3: A plot", "x = y    (4)", "Table 2. Results"],
             &["References", "[1] Knuth. The Art.", "[Lam94] Lamport."],
         ]);
         assert_eq!(defined(&pages, 0), [label(Kind::Section, "3.1"), label(Kind::Figure, "3"), label(Kind::Equation, "4"), label(Kind::Table, "2")]);
@@ -869,7 +1042,7 @@ mod tests {
 
     #[test]
     fn a_sentence_ending_in_an_equation_reference_is_a_mention() {
-        let pages = doc(&[&["x = y (4)", "the bound in Eq. (4)", "see (4)"]]);
+        let pages = doc(&[&["x = y    (4)", "the bound in Eq. (4)", "see (4)"]]);
         let target = definitions_on(&pages, 0).remove(0);
         assert_eq!(target.line, 0);
         assert_eq!(definitions_on(&pages, 0).len(), 1);
@@ -879,7 +1052,7 @@ mod tests {
 
     #[test]
     fn an_equation_number_is_not_a_mention_of_itself() {
-        let pages = doc(&[&["x = y (4)", "by Eq. (4) and (4) again"]]);
+        let pages = doc(&[&["x = y    (4)", "by Eq. (4) and (4) again"]]);
         let target = definitions_on(&pages, 0).remove(0);
         assert_eq!(mentions_of(&pages, &target.reference).len(), 2);
     }

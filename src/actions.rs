@@ -26,7 +26,8 @@ use crate::protect::{Job, Security};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Line, Reference, definitions_on, find_definitions, line_spans, lines_of, mentioned, mentions_of, references_in, snap_to_line, touches,
+    Line, Reference, definitions_on, find_definitions, is_unlabelled_number, line_spans, lines_of, mentioned, mentions_of, references_in,
+    snap_to_line, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::view::{Anchor, Layout, normalize_rotation};
@@ -1920,10 +1921,14 @@ impl App {
         let mut targets: Vec<Target> = self.link_targets(areas).into_iter().filter(is_internal).collect();
         let links = targets.clone();
         let mut references = Vec::new();
+        let labelled = self.labelled_equations();
         for (page, area) in areas {
             let Some(text) = self.doc.text[*page].as_ref() else { continue };
             for line in lines_of(text) {
                 for found in references_in(&line.text) {
+                    if labelled.is_some_and(|set| is_unlabelled_number(&line.text, &found, set)) {
+                        continue;
+                    }
                     let Some(rect) = span_rect(text, &line, found.range.clone()) else { continue };
                     if hint::intersects(rect, *area) && !links.iter().any(|l| l.page == *page && hint::intersects(l.rect, rect)) {
                         targets.push(Target { label: String::new(), page: *page, rect, kind: TargetKind::Reference(references.len()) });
@@ -1933,6 +1938,12 @@ impl App {
             }
         }
         (targets, references)
+    }
+
+    /// The equation numbers the document labels, once the text of every page is in. Never waited for: until then (or when the
+    /// text is not read ahead) a bare `(N)` is hinted as it is.
+    fn labelled_equations(&self) -> Option<&std::collections::HashSet<String>> {
+        self.doc.text.iter().all(Option::is_some).then_some(&self.doc.equations)
     }
 
     /// The lines of every page, once its text is in.
@@ -1946,6 +1957,7 @@ impl App {
     fn definition_targets(&self, areas: &[(usize, [f32; 4])]) -> (Vec<Target>, Vec<Reference>) {
         let pages = self.line_pages();
         let seen = mentioned(&pages);
+        let labelled = self.labelled_equations();
         let (mut targets, mut references) = (Vec::new(), Vec::new());
         for (page, area) in areas {
             let Some(text) = self.doc.text[*page].as_ref() else { continue };
@@ -1960,6 +1972,9 @@ impl App {
             }
             for line in &pages[*page] {
                 for found in references_in(&line.text) {
+                    if labelled.is_some_and(|set| is_unlabelled_number(&line.text, &found, set)) {
+                        continue;
+                    }
                     let Some(rect) = span_rect(text, line, found.range.clone()) else { continue };
                     if hint::intersects(rect, *area) && !defined.iter().any(|d| hint::intersects(*d, rect)) {
                         targets.push(Target { label: String::new(), page: *page, rect, kind: TargetKind::Reference(references.len()) });

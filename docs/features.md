@@ -264,6 +264,21 @@ It knows references such as `Figure 3`, `Table 2`, `Section 3.1`,
 its own for a section. It finds the caption, heading, equation or bibliography
 entry by reading the whole document's text.
 
+An equation is found by its number at the end of a line. The number must be on
+a line of its own, or set clearly further apart than the line's other words. A
+number written right after the equation, as close as a word space, is missed.
+
+A bare number such as `(1)` is taken as an equation only if the document has an
+equation with that number:
+
+- A number after a colon or semicolon, as in "were: (1) … ; (2) …", is taken as
+  a list item and gets no hint.
+- Other bare numbers get a hint until the whole document has been read in the
+  background. After that, only the numbers of real equations do.
+- The reading starts when the document opens. With
+  `view.prefetch_text = false`, it is read only when you follow a reference or
+  press <kbd>g</kbd> <kbd>r</kbd>, so bare numbers keep their hints until then.
+
 You land where `view.jump_position` says, the middle of the window by default.
 <kbd>Alt</kbd>+<kbd>O</kbd> takes you back.
 

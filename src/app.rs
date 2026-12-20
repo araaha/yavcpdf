@@ -1388,7 +1388,9 @@ impl App {
             if let Some(slot) = self.doc.text.get_mut(page) {
                 // A page whose text can't be read counts as empty, so nothing waits for it. PdfCraft's text is dropped here, and
                 // the compact copy kept.
-                *slot = Some(Arc::new(done.text.map(|text| PageText::from(&*text)).unwrap_or_default()));
+                let text = done.text.map(|text| PageText::from(&*text)).unwrap_or_default();
+                self.doc.equations.extend(crate::smart::labelled_equations(&crate::smart::lines_of(&text)));
+                *slot = Some(Arc::new(text));
             }
         }
     }

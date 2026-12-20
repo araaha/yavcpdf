@@ -243,6 +243,9 @@ pub struct Doc {
     /// `render_bytes` opened to read what the pages draw, once they are first needed: opening reads the cross-reference table (and
     /// scans a damaged file whole), which reading each page's drawing should not do again.
     drawing: OnceCell<Option<pdfcraft_cos::Document>>,
+    /// The numbers of the equations labelled on the pages whose text is in, added to as each page's text arrives, so that no
+    /// keypress waits for the whole document to be read; see `smart::labelled_equations`.
+    pub equations: std::collections::HashSet<String>,
 }
 
 fn render_threads() -> usize {
@@ -447,6 +450,7 @@ impl Doc {
             contents: Vec::new(),
             password,
             drawing: OnceCell::new(),
+            equations: std::collections::HashSet::new(),
         })
     }
 
