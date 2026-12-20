@@ -904,7 +904,9 @@ mod tests {
 
     #[test]
     fn image_dir_must_be_a_full_path() {
-        assert!(Config::load_str("[view]\nimage_dir = \"/srv/pictures\"").is_ok() && Config::load_str("[view]\nimage_dir = \"~/Pictures\"").is_ok());
+        // A path from the root is only full on Windows with a drive.
+        let full = if cfg!(windows) { r"'C:\srv\pictures'" } else { "\"/srv/pictures\"" };
+        assert!(Config::load_str(&format!("[view]\nimage_dir = {full}")).is_ok() && Config::load_str("[view]\nimage_dir = \"~/Pictures\"").is_ok());
         for bad in ["\"\"", "\"pictures\"", "\"./pictures\"", "\"~\"", "\"~user/x\""] {
             let error = Config::load_str(&format!("[view]\nimage_dir = {bad}")).unwrap_err().to_string();
             assert!(error.contains("view.image_dir"), "{bad}: {error}");
