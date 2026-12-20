@@ -515,13 +515,44 @@ fn label_score(line: &Line, kind: Kind, number: &str) -> u8 {
     }
 }
 
+/// Whether `line` is a numbered heading of the same kind as the one looked for, whatever its number: its first word is its number.
+/// It counts if it is another numbered heading that is not a sub- or super-heading of `target` (9.3.1 and 9 are not siblings of 9.3).
+fn is_numbered_heading(line: &Line, kind: Kind, target: &str) -> bool {
+    let text = line.text.trim();
+    let number = text.split_whitespace().next().map(|w| w.trim_end_matches('.')).unwrap_or("");
+    let sub = number.strip_prefix(target).is_some_and(|rest| rest.starts_with('.'));
+    let sup = target.strip_prefix(number).is_some_and(|rest| rest.starts_with('.'));
+    !sub && !sup && number.contains(|c: char| c.is_ascii_digit()) && heading_score(text, kind, number) > 0
+}
+
+/// Whether the line at `i` sits in a run of headings on its page, as a table of contents has them: the line before or after it
+/// on the same page is a numbered heading too, other than a sub- or super-heading of `number`. A real heading is followed by
+/// text. Only for the kinds that are headings.
+fn in_heading_run(kind: Kind, number: &str, lines: &[(usize, &Line)], i: usize) -> bool {
+    if !matches!(kind, Kind::Section | Kind::Chapter | Kind::Appendix) {
+        return false;
+    }
+    let Some(&(page, _)) = lines.get(i) else {
+        return false;
+    };
+    let before = i.checked_sub(1).and_then(|j| lines.get(j));
+    let mut neighbours = before.into_iter().chain(lines.get(i + 1));
+    neighbours.any(|(p, line)| *p == page && is_numbered_heading(line, kind, number))
+}
+
 fn find_labels(kind: Kind, number: &str, lines: &[(usize, &Line)]) -> Vec<usize> {
     let apart = |line: &Line| if kind == Kind::Equation { set_apart(line, number) } else { 0.0 };
-    let mut found: Vec<(u8, f32, usize)> = lines.iter().enumerate().map(|(i, (_, line))| (label_score(line, kind, number), apart(line), i)).collect();
-    found.retain(|(score, ..)| *score > 0);
-    // Stable: among equals, the first in the document comes first.
-    found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
-    found.into_iter().map(|(_, _, i)| i).collect()
+    let mut found: Vec<(u8, bool, f32, usize)> = Vec::new();
+    for (i, (_, line)) in lines.iter().enumerate() {
+        let score = label_score(line, kind, number);
+        if score > 0 {
+            found.push((score, in_heading_run(kind, number, lines, i), apart(line), i));
+        }
+    }
+    // Stable: among equals, the first in the document comes first. Of equal score, a line in a run of headings, as in a
+    // table of contents, comes after one amid text.
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(b.2.total_cmp(&a.2)));
+    found.into_iter().map(|(.., i)| i).collect()
 }
 
 /// The numbers of the equations labelled in `lines`: the lines that end in their own `(N)`.
@@ -925,6 +956,38 @@ mod tests {
         assert_eq!(find_definition(&label(Kind::Section, "3.1"), &pages), Some((1, 10.0)));
         let pages = doc(&[&["Chapter 2"], &["Chapter 2 is about"]]);
         assert_eq!(find_definition(&label(Kind::Chapter, "2"), &pages), Some((0, 0.0)));
+    }
+
+    #[test]
+    fn a_heading_beats_an_equal_line_in_a_run_of_headings() {
+        let pages = doc(&[
+            &["9.2 | Race provides a poor fit", "9.3 | Genetic ancestry", "9.4 | Continuous ancestry"],
+            &["see Section 9.3 below", "9.3 | Genetic ancestry", "Having established that race is not useful"],
+        ]);
+        let reference = label(Kind::Section, "9.3");
+        assert_eq!(find_definition(&reference, &pages), Some((1, 10.0)));
+        let places = places_of(&pages, &reference);
+        assert!(places.iter().any(|m| m.page == 1 && m.line == 1));
+        let pages = doc(&[&["9.3 | Genetic ancestry", "Having established that race is not useful"], &["9.3 | Genetic ancestry"]]);
+        assert_eq!(find_definition(&reference, &pages), Some((0, 0.0)));
+    }
+
+    #[test]
+    fn a_heading_followed_by_its_subheading_is_not_in_a_run() {
+        let pages = doc(&[
+            &["9.2 | Race provides a poor fit", "9.3 | Genetic ancestry", "9.4 | Continuous ancestry"],
+            &["9.3 | Genetic ancestry", "9.3.1 | Sub"],
+        ]);
+        assert_eq!(find_definition(&label(Kind::Section, "9.3"), &pages), Some((1, 0.0)));
+    }
+
+    #[test]
+    fn a_heading_right_after_its_parent_is_not_in_a_run() {
+        let pages = doc(&[
+            &["9 | Race and ancestry", "9.1 | Introduction", "Having established that race is not useful"],
+            &["9.1 | Introduction", "more text"],
+        ]);
+        assert_eq!(find_definition(&label(Kind::Section, "9.1"), &pages), Some((0, 10.0)));
     }
 
     #[test]
