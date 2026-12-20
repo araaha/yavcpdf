@@ -117,22 +117,70 @@ pub struct Line {
     pub spacing: Option<f32>,
 }
 
-/// The `(top, bottom)` of the line a destination at `y` points at, given each line's `(top, bottom)`. Destinations
-/// often sit on the baseline, so a line holds `y` from its top down to about its baseline (the bottom less a fifth of
-/// its height), and of the lines holding `y` the one with the greatest top is taken. Failing that, the line just below
-/// if its top is within three times its own height of `y`; otherwise `None`.
-pub fn snap_to_line(lines: &[(f32, f32)], y: f32) -> Option<(f32, f32)> {
-    let holding = lines.iter().filter(|l| l.0 <= y && y <= l.1 - 0.2 * (l.1 - l.0)).copied().max_by(|a, b| a.0.total_cmp(&b.0));
-    holding.or_else(|| lines.iter().filter(|l| l.0 > y && l.0 - y <= 3.0 * (l.1 - l.0)).copied().min_by(|a, b| a.0.total_cmp(&b.0)))
+/// The line a destination at `y` points at, as an index into each line's box `[x0, y0, x1, y1]`, in page points.
+/// Destinations often sit on the baseline, so a line holds `y` from its top down to about its baseline (the bottom less
+/// a fifth of its height), and of the lines holding `y` the one with the greatest top is taken. Failing that, the line
+/// just below if its top is within three times its own height of `y`; otherwise `None`.
+pub fn snap_to_line(lines: &[[f32; 4]], y: f32) -> Option<usize> {
+    let lines = lines.iter().enumerate();
+    let holding = lines.clone().filter(|(_, l)| l[1] <= y && y <= l[3] - 0.2 * (l[3] - l[1])).max_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+    let below = || lines.filter(|(_, l)| l[1] > y && l[1] - y <= 3.0 * (l[3] - l[1])).min_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+    holding.or_else(below).map(|(i, _)| i)
 }
 
-/// The `(top, bottom)` of each line of a page, in page points.
-pub fn line_spans(text: &PageText) -> Vec<(f32, f32)> {
-    let span = |line: &Line| {
-        let rects = line.glyphs.iter().filter_map(|g| text.glyphs.get(*g)).map(|g| g.rect);
-        rects.map(|r| (r[1], r[3])).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+/// The line a destination at `x`, `y` points at, as an index into each line's box and writing direction, in page points.
+/// A line written down the page that holds the point is taken first: `y` alone, which runs along such a line, never finds
+/// one. Otherwise the lines written across are snapped to by `y`, and `x` only chooses within the row found, a line of it
+/// that holds both: a column beside the one meant is not taken for it, while a centred heading or equation that `x`
+/// misses is still found. A slanted line, such as a watermark across the page, is never taken: its box covers the page.
+pub fn snap_line(lines: &[([f32; 4], [f32; 2])], x: Option<f32>, y: f32) -> Option<usize> {
+    /// How far outside a line's box a point may be and still be on it, in points.
+    const SLACK: f32 = 1.0;
+    let holds = |i: usize, at: f32, lo: usize, hi: usize| lines[i].0[lo] - SLACK <= at && at <= lines[i].0[hi] + SLACK;
+    if let Some(x) = x
+        && let Some(down) = (0..lines.len()).find(|&i| is_down(lines[i].1) && holds(i, x, 0, 2) && holds(i, y, 1, 3))
+    {
+        return Some(down);
+    }
+    let across: Vec<usize> = (0..lines.len()).filter(|&i| is_across(lines[i].1)).collect();
+    let boxes: Vec<[f32; 4]> = across.iter().map(|&i| lines[i].0).collect();
+    let found = across[snap_to_line(&boxes, y)?];
+    let [_, top, _, bottom] = lines[found].0;
+    let in_row = |i: &usize| lines[*i].0[1] < bottom && top < lines[*i].0[3];
+    let beside = |x: f32| across.iter().copied().filter(in_row).find(|&i| holds(i, x, 0, 2) && lines[i].0[1] <= y && y <= lines[i].0[3]);
+    Some(x.and_then(beside).unwrap_or(found))
+}
+
+/// How close to the page's axes a direction must be to count as written across or down it, as for the lanes of a layout.
+const STRAIGHT: f32 = 0.9;
+
+/// Whether a line written along `direction` runs across the page.
+fn is_across(direction: [f32; 2]) -> bool {
+    direction[0].abs() >= STRAIGHT
+}
+
+/// Whether a line written along `direction` runs down the page.
+fn is_down(direction: [f32; 2]) -> bool {
+    direction[1].abs() >= STRAIGHT
+}
+
+/// The box `[x0, y0, x1, y1]` of each line of a page, in page points, with the direction most of its glyphs are written
+/// in: across, down, or else slanted.
+pub fn line_boxes(text: &PageText) -> Vec<([f32; 4], [f32; 2])> {
+    let bounds = |line: &Line| {
+        let glyphs: Vec<_> = line.glyphs.iter().filter_map(|g| text.glyphs.get(*g)).collect();
+        let rect = glyphs.iter().map(|g| g.rect).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+        let most = |straight: fn([f32; 2]) -> bool| 2 * glyphs.iter().filter(|g| straight(g.direction())).count() > glyphs.len();
+        let direction = if most(is_across) {
+            [1.0, 0.0]
+        } else if most(is_down) {
+            [0.0, 1.0]
+        } else {
+            [std::f32::consts::FRAC_1_SQRT_2; 2]
+        };
+        Some((rect, direction))
     };
-    lines_of(text).iter().filter_map(span).collect()
+    lines_of(text).iter().filter_map(bounds).collect()
 }
 
 /// Whether a click at `at` was meant for the glyph in `rect`: on it, or within half its height. The
@@ -832,30 +880,77 @@ pub fn places_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
 mod tests {
     use super::*;
 
+    /// Lines of text across the page, from their `(top, bottom)`.
+    fn boxes(spans: &[(f32, f32)]) -> Vec<[f32; 4]> {
+        spans.iter().map(|&(top, bottom)| [72.0, top, 540.0, bottom]).collect()
+    }
+
     #[test]
     fn a_destination_snaps_to_its_line() {
-        let lines = [(93.7, 104.6), (104.3, 115.2), (130.0, 141.0)];
-        let top = |y| snap_to_line(&lines, y).map(|l| l.0);
+        let lines = boxes(&[(93.7, 104.6), (104.3, 115.2), (130.0, 141.0)]);
+        let top = |y| snap_to_line(&lines, y).map(|i| lines[i][1]);
         assert_eq!(top(102.4), Some(93.7));
         assert_eq!(top(93.7), Some(93.7));
         assert_eq!(top(104.3), Some(104.3));
         assert_eq!(top(125.0), Some(130.0));
         assert_eq!(top(200.0), None);
-        assert_eq!(snap_to_line(&lines, 125.0), Some((130.0, 141.0)));
+        assert_eq!(snap_to_line(&lines, 125.0), Some(2));
+    }
+
+    #[test]
+    fn a_destination_with_an_x_snaps_to_the_line_of_its_own_column() {
+        // Two columns, the right one's line a little higher, so by its y alone the left one's would be taken.
+        let (left, right) = ([72.0, 299.6, 290.0, 310.0], [320.0, 299.2, 540.0, 311.0]);
+        let lines = [(left, [1.0, 0.0]), (right, [1.0, 0.0])];
+        assert_eq!(snap_line(&lines, Some(320.0), 300.0), Some(1));
+        assert_eq!(snap_line(&lines, Some(72.0), 300.0), Some(0));
+        // An x in neither column still finds a line by its y.
+        assert!(snap_line(&lines, Some(305.0), 300.0).is_some());
+    }
+
+    #[test]
+    fn a_watermark_across_the_page_is_never_taken_for_the_line_under_it() {
+        // A heading, and a stamp written up the page at a slant whose box covers it.
+        let lines = [([72.0, 300.0, 300.0, 316.0], [1.0, 0.0]), ([50.0, 100.0, 560.0, 700.0], [0.6, -0.8])];
+        assert_eq!(snap_line(&lines, Some(72.0), 300.0), Some(0));
+        assert_eq!(snap_line(&lines, Some(400.0), 600.0), None);
+    }
+
+    #[test]
+    fn a_line_beside_a_tall_heading_does_not_take_its_place_unless_it_holds_the_destination() {
+        // A tall heading in the right column, and two body lines beside it in the left column, under the left margin's x.
+        let lines =
+            [([320.0, 295.0, 540.0, 318.0], [1.0, 0.0]), ([72.0, 296.0, 290.0, 307.0], [1.0, 0.0]), ([72.0, 308.0, 290.0, 319.0], [1.0, 0.0])];
+        assert_eq!(snap_line(&lines, Some(72.0), 295.0), Some(0));
+    }
+
+    #[test]
+    fn a_centred_line_just_below_a_destination_is_found_though_its_x_misses_it() {
+        // A destination at the left edge of the column, just above a centred equation, with body text further down.
+        let lines = [([200.0, 405.0, 400.0, 420.0], [1.0, 0.0]), ([72.0, 430.0, 540.0, 441.0], [1.0, 0.0])];
+        assert_eq!(snap_line(&lines, Some(72.0), 400.0), Some(0));
+    }
+
+    #[test]
+    fn a_line_written_down_the_page_is_found_by_its_x_and_not_by_y_alone() {
+        let lines = [([72.0, 300.0, 540.0, 311.0], [1.0, 0.0]), ([20.0, 100.0, 32.0, 500.0], [0.0, -1.0])];
+        assert_eq!(snap_line(&lines, Some(25.0), 480.0), Some(1));
+        // A y that only the line written down holds, which no line across reaches.
+        assert_eq!(snap_line(&lines, None, 150.0), None);
     }
 
     #[test]
     fn a_line_below_is_meant_only_within_three_of_its_heights() {
-        let lines = [(300.0, 311.0)];
-        let top = |y| snap_to_line(&lines, y).map(|l| l.0);
+        let lines = boxes(&[(300.0, 311.0)]);
+        let top = |y| snap_to_line(&lines, y).map(|i| lines[i][1]);
         assert_eq!(top(260.0), None);
         assert_eq!(top(270.0), Some(300.0));
     }
 
     #[test]
     fn a_destination_in_the_gap_above_a_heading_snaps_to_the_heading() {
-        let lines = [(234.19, 278.04), (308.64, 328.13), (592.94, 606.34), (640.14, 659.63)];
-        let top = |y| snap_to_line(&lines, y).map(|l| l.0);
+        let lines = boxes(&[(234.19, 278.04), (308.64, 328.13), (592.94, 606.34), (640.14, 659.63)]);
+        let top = |y| snap_to_line(&lines, y).map(|i| lines[i][1]);
         assert_eq!(top(216.75), Some(234.19));
         // Below the baseline of the heading above, so the next line is meant.
         assert_eq!(top(276.0), Some(308.64));

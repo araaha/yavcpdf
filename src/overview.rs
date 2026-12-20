@@ -11,8 +11,8 @@ use crate::view::{Anchor, Layout, View};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overview {
     pub title: String,
-    /// Page and y of each candidate, the likeliest first.
-    pub places: Vec<(usize, f32, Option<f32>)>,
+    /// Page and y of each candidate, the likeliest first, with the band over its line of text if known.
+    pub places: Vec<(usize, f32, Option<Band>)>,
     pub index: usize,
     /// The document's y at the top of the overview, as far as the document allows.
     top: f32,
@@ -21,9 +21,40 @@ pub struct Overview {
     share: f32,
 }
 
-/// The height of the band over a place, in screen points: that of the line there, or a default when there is none.
-fn band_height(line: Option<f32>, zoom: f32) -> f32 {
-    line.unwrap_or(12.0) * zoom
+/// The band that marks a place: across the overview over a line written across the page as shown, or down it over one
+/// written down it, as on a page turned a quarter. Its sizes are in page points as shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Band {
+    /// From the place's y down, as tall as the line.
+    Across { height: f32 },
+    /// From the left of the line, as wide as it.
+    Down { left: f32, width: f32 },
+}
+
+/// The y as shown of the top of a line of `page` whose box is `rect` and which is written along `direction`, both on the
+/// page unturned, and the band over it as the pages are turned.
+pub fn line_place(layout: &Layout, page: usize, rect: [f32; 4], direction: [f32; 2]) -> (f32, Band) {
+    let shown = layout.shown_rect(page, rect);
+    // A quarter turn swaps across and down.
+    let down = (direction[1].abs() > direction[0].abs()) != !layout.rotation.is_multiple_of(180);
+    let band = if down { Band::Down { left: shown[0], width: shown[2] - shown[0] } } else { Band::Across { height: shown[3] - shown[1] } };
+    (shown[1], band)
+}
+
+/// The x at the middle of an overview `span` points wide, now at `x`, that shows a band from `left`, `width` wide, all of it
+/// where it fits: `x` itself when it already does, else the band's middle.
+fn shown_x(x: f32, span: f32, left: f32, width: f32) -> f32 {
+    let half = span / 2.0;
+    if x - half <= left && left + width <= x + half { x } else { left + width / 2.0 }
+}
+
+/// Where on screen the band over a place at `y` is, in the overview `rect` showing its page from `origin` at `scale`.
+/// A place with no line of text is marked across, as tall as a line of body text.
+fn band_rect(rect: Rect, origin: Pos2, scale: f32, y: f32, band: Option<Band>) -> Rect {
+    match band.unwrap_or(Band::Across { height: 12.0 }) {
+        Band::Across { height } => Rect::from_min_size(pos2(rect.left(), origin.y + y * scale), vec2(rect.width(), height * scale)),
+        Band::Down { left, width } => Rect::from_min_size(pos2(origin.x + left * scale, rect.top()), vec2(width * scale, rect.height())),
+    }
 }
 
 /// The document's y of `place`.
@@ -116,8 +147,8 @@ pub fn area(view: Rect, config: &OverviewConfig) -> Rect {
 
 impl App {
     /// Opens the overview on the first of `places`.
-    /// The places are pages with the y they have as shown, and the height of the line there if known.
-    pub fn open_overview(&mut self, title: String, places: Vec<(usize, f32, Option<f32>)>) {
+    /// The places are pages with the y they have as shown, and the band over the line there if known.
+    pub fn open_overview(&mut self, title: String, places: Vec<(usize, f32, Option<Band>)>) {
         let Some(first) = places.first().copied() else { return };
         let focus = y_of(&self.doc.layout, (first.0, first.1));
         let (top, share) = place_at(&self.doc.layout, focus, self.config.view.jump_position, self.overview_span(first.0));
@@ -145,7 +176,8 @@ impl App {
     }
 
     /// How the overview looks at the document: at the view's zoom and x, or at the fit-width zoom times
-    /// `overview.zoom` with a page wider than the overview centred on its middle, as places carry no x.
+    /// `overview.zoom` with a page wider than the overview centred on its middle, as most places carry no x; over a band down
+    /// the overview, at an x that shows it.
     fn overview_view(&self, overview: &Overview) -> Option<View> {
         let layout = &self.doc.layout;
         let (page, ..) = *overview.places.get(overview.index)?;
@@ -157,7 +189,22 @@ impl App {
         if let OverviewZoom::Fit(_) = self.config.overview.zoom {
             view.x = layout.lefts[page] + layout.sizes[page][0] / 2.0;
         }
+        // A band down the overview is out of sight unless the overview looks at its x.
+        let x = self.band_x(overview, view.x, rect.width() / zoom);
+        if x != view.x {
+            view.x = x;
+            view.clamp(layout);
+        }
         Some(view)
+    }
+
+    /// The x of a view `span` points wide, now at `x`, that shows the overview's band when it runs down: `x` itself when the
+    /// band is in sight or runs across.
+    fn band_x(&self, overview: &Overview, x: f32, span: f32) -> f32 {
+        match overview.places.get(overview.index) {
+            Some(&(page, _, Some(Band::Down { left, width }))) => shown_x(x, span, self.doc.layout.lefts[page] + left, width),
+            _ => x,
+        }
     }
 
     /// Scrolls the overview by `pixels` on screen.
@@ -181,6 +228,8 @@ impl App {
         if self.config.overview.zoom == OverviewZoom::View {
             // Keep exactly the x the overview showed.
             anchor.x = shown.x;
+        } else {
+            anchor.x = self.band_x(&overview, anchor.x, width);
         }
         self.jump_to_exact(anchor);
     }
@@ -201,6 +250,8 @@ impl App {
         let mut target = point(layout, focus, place, self.view.x, width);
         if self.config.overview.zoom == OverviewZoom::View {
             target.x = shown.x;
+        } else {
+            target.x = self.band_x(&overview, target.x, width);
         }
         let pending = self.pending_portal.take().unwrap_or_else(|| PendingPortal { source: self.portal_anchor(), replacing: None });
         self.end_portal(pending, target, None);
@@ -258,12 +309,11 @@ impl App {
         let added = self.wants.len() - queued;
         self.wants.rotate_right(added);
         self.draw_marks(&painter, &view);
-        // The current place, as a band across the overview. It is drawn from `places[index]` every frame, so it follows the next and previous candidate and scrolling.
-        if let Some((page, y, height)) = overview.places.get(overview.index).copied() {
+        // The current place, as a band through the overview along its line. It is drawn from `places[index]` every frame, so it follows the next and previous candidate and scrolling.
+        if let Some((page, y, band)) = overview.places.get(overview.index).copied() {
             // `y` is down the page as shown, as an anchor's is.
             let t = view.transform(&self.doc.layout, page);
-            let at = t.origin + vec2(0.0, y) * t.scale;
-            let band = Rect::from_min_size(pos2(view.rect.left(), at.y), vec2(view.rect.width(), band_height(height, view.zoom)));
+            let band = band_rect(view.rect, t.origin, t.scale, y, band).intersect(view.rect);
             painter.rect_filled(band, 0.0, theme.overview_band.egui());
         }
         painter.rect_stroke(view.rect, 0.0, Stroke::new(self.config.view.border, theme.ui_accent.egui()), StrokeKind::Inside);
@@ -315,9 +365,38 @@ mod tests {
 
     #[test]
     fn the_band_follows_the_height_of_its_line() {
-        assert!(band_height(Some(40.0), 1.0) > band_height(Some(10.0), 1.0));
-        assert!(band_height(Some(10.0), 2.0) > band_height(Some(10.0), 1.0));
-        assert!(band_height(None, 1.0) > 0.0);
+        let across =
+            |height: Option<f32>, scale: f32| band_rect(view(), view().min, scale, 100.0, height.map(|height| Band::Across { height })).height();
+        assert!(across(Some(40.0), 1.0) > across(Some(10.0), 1.0));
+        assert!(across(Some(10.0), 2.0) > across(Some(10.0), 1.0));
+        assert!(across(None, 1.0) > 0.0);
+    }
+
+    #[test]
+    fn the_band_covers_its_line_however_the_pages_are_turned() {
+        // A line written across a page and one written down it.
+        let lines = [([72.0, 100.0, 372.0, 112.0], [1.0, 0.0]), ([40.0, 200.0, 52.0, 600.0], [0.0, -1.0])];
+        let rect = Rect::from_min_size(pos2(-2000.0, -2000.0), vec2(4000.0, 4000.0));
+        for rotation in [0, 90, 180, 270] {
+            let mut layout = Layout::new(vec![[612.0, 792.0]], 10.0);
+            layout.set_rotation(rotation);
+            let view = View { x: 0.0, y: 0.0, zoom: 1.5, rect, zoom_hold: None };
+            let t = view.transform(&layout, 0);
+            for (line, direction) in lines {
+                let (y, band) = line_place(&layout, 0, line, direction);
+                let (drawn, glyphs) = (band_rect(rect, t.origin, t.scale, y, Some(band)), t.rect(line));
+                assert!(drawn.expand(0.01).contains_rect(glyphs), "{rotation}: {drawn:?} misses {glyphs:?}");
+                // Thin across its line: no thicker than the line is.
+                assert!(drawn.width().min(drawn.height()) <= glyphs.width().min(glyphs.height()) + 0.01, "{rotation}: {drawn:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_overview_moves_across_to_a_band_out_of_its_sight_and_only_then() {
+        assert_eq!(shown_x(0.0, 400.0, -50.0, 12.0), 0.0);
+        let x = shown_x(0.0, 400.0, 300.0, 12.0);
+        assert!(x - 200.0 <= 300.0 && 312.0 <= x + 200.0);
     }
 
     fn overview(places: Vec<(usize, f32)>) -> Overview {

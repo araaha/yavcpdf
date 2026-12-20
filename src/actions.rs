@@ -23,12 +23,13 @@ use crate::form::Report;
 use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::image::{self, Goal, Source};
 use crate::keymap::{Action, Bound};
+use crate::overview::{Band, line_place};
 use crate::protect::{Job, Security};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Line, LinkCheck, Reference, check_link, definitions_on, find_definitions, is_redirectable, is_unlabelled_number, line_spans, lines_of, mentioned,
-    places_of, reference_under, references_in, snap_to_line, touches,
+    Line, LinkCheck, Reference, check_link, definitions_on, find_definitions, is_redirectable, is_unlabelled_number, line_boxes, lines_of, mentioned,
+    places_of, reference_under, references_in, snap_line, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::view::{Anchor, Layout, normalize_rotation};
@@ -1609,9 +1610,13 @@ impl App {
                 let y = self.doc.layout.shown_dest_y(page, Some(point[0]), Some(point[1]));
                 self.jump_to_point(Anchor { page, y, x: self.view.x })
             }
+            // Each place is the top of a line, so its band covers that line: a heading's is taller than a caption's.
             Landing::Overview => {
-                let layout = &self.doc.layout;
-                let shown = places.iter().map(|&(page, [x, y])| (page, layout.shown_dest_y(page, Some(x), Some(y)), None)).collect();
+                let line = |&(page, [x, y]): &(usize, [f32; 2])| {
+                    let (shown, band) = self.spot_line(page, &Spot { x: Some(x), y: Some(y), rect: None });
+                    (page, shown, band)
+                };
+                let shown = places.iter().map(line).collect();
                 self.open_overview(reference.describe(), shown)
             }
         }
@@ -1657,7 +1662,7 @@ impl App {
     }
 
     /// Where a link points, if that is a place in the document.
-    fn link_place(&self, index: usize) -> Option<(usize, f32, Option<f32>)> {
+    fn link_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
         let spot = dest_spot(self.doc.info.pages.get(*page)?, *dest);
@@ -1670,14 +1675,24 @@ impl App {
         self.spot_line(page, spot).0
     }
 
-    /// Where a destination lands, and the height of the line it snapped to, if it did.
-    fn spot_line(&self, page: usize, spot: &Spot) -> (f32, Option<f32>) {
+    /// Where a destination lands, and the band over the line it snapped to, if it did, both as the page is shown: a line
+    /// snapped to is landed on at its top as shown, however the pages are turned.
+    fn spot_line(&self, page: usize, spot: &Spot) -> (f32, Option<Band>) {
         let line = match (spot.y, spot.rect) {
-            (Some(y), None) => self.doc.text.get(page).and_then(|t| t.as_ref()).and_then(|t| snap_to_line(&line_spans(t), y)),
+            (Some(y), None) => self.doc.text.get(page).and_then(|t| t.as_ref()).and_then(|t| {
+                let lines = line_boxes(t);
+                snap_line(&lines, spot.x, y).map(|i| lines[i])
+            }),
             _ => None,
         };
-        let snapped = line.map(|l| l.0).or(spot.y);
-        (self.doc.layout.shown_spot_y(page, spot.x, snapped, spot.rect), line.map(|l| l.1 - l.0))
+        let layout = &self.doc.layout;
+        match line {
+            Some((rect, direction)) => {
+                let (y, band) = line_place(layout, page, rect, direction);
+                (y, Some(band))
+            }
+            None => (layout.shown_spot_y(page, spot.x, spot.y, spot.rect), None),
+        }
     }
 
     /// Shows where a link points in the overview.
