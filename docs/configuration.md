@@ -80,6 +80,17 @@ or resizing an annotation with the mouse doesn't re-centre the view.
 **`view.cover_alone`** (default true) then keeps the first page alone on the
 right, as in a printed book.
 
+**`view.texture_budget_mb`** (default 256) is how much memory, in megabytes,
+pages already drawn can use. Kept pages show again at once when you scroll
+back or jump back to them. If the memory is full, the pages you saw longest
+ago are dropped first, and when you go back to one it is blank for a moment
+while it's drawn again.
+
+On a high-resolution screen, or when you zoom in a lot, each page takes much
+more memory. Raise this setting if pages flicker when you go back to them; try
+512 or 1024. Half of the budget at most goes to drawing the pages just before
+and after the view ahead of time.
+
 ## Searching the web
 
 Select some text (with <kbd>f</kbd>, say) and press <kbd>s</kbd> <kbd>s</kbd>
