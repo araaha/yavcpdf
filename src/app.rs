@@ -1434,7 +1434,7 @@ impl App {
             Some(path) if !same_file && self.previous.as_deref() == Some(path) => {
                 // Nothing it was asked for is needed while it is aside.
                 let at = if stale { None } else { modified(path) };
-                left.pool.set_queue(Vec::new());
+                left.release_render_pool(&self.render_theme());
                 left.idle_text_pool();
                 Some(Parked { modified: at, doc: left, key: left_key, cache: rendered })
             }
@@ -1609,7 +1609,7 @@ impl App {
     /// Hands the render workers this frame's requests, when they changed.
     fn send_requests(&mut self) {
         if self.wants != self.queued {
-            self.doc.pool.set_queue(self.wants.clone());
+            self.doc.set_render_queue(self.wants.clone());
             self.queued = self.wants.clone();
         }
         let text = self.wanted_text();
@@ -1617,6 +1617,16 @@ impl App {
             let request = |&page: &usize| RenderRequest { page, kind: RequestKind::Text, scale: 1.0, ..Default::default() };
             self.doc.text_pool.set_queue(text.iter().map(request).collect());
             self.queued_text = text;
+        }
+    }
+
+    /// Frees what the render workers keep once they have had nothing to do for a while. The pages drawn stay.
+    fn release_idle_workers(&mut self, ctx: &egui::Context) {
+        // `queued` empty means everything asked for has arrived, and a new pool agrees with it.
+        let busy = !self.queued.is_empty();
+        let theme = self.render_theme();
+        if let Some(again) = self.doc.idle_render_pool(busy, &theme, Instant::now()) {
+            ctx.request_repaint_after(again);
         }
     }
 
@@ -1750,6 +1760,8 @@ impl eframe::App for App {
     /// Runs while the window is hidden too, where `ui` does not: an image that is to be saved is saved there as well.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pump_image(ctx);
+        // Here too, so that a hidden window's workers are released.
+        self.release_idle_workers(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1779,6 +1791,8 @@ impl eframe::App for App {
         }
         self.size_text_pool(&ctx);
         self.send_requests();
+        // Again after the requests are sent: nothing may wake the app once the last of them is in.
+        self.release_idle_workers(&ctx);
         self.housekeeping(&ctx);
     }
 

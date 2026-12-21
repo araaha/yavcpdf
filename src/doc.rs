@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use craft_pdf::syntax::page::Rotation;
 use craft_pdf::syntax::{DecryptionError, LoadPdfError};
 use pdfcraft_render::{
-    DestView, DocInfo, LinkTarget, OpenError, OutlineItem, PageInfo, ReadingColors, ReadingParams, RenderConfig, RenderPool, RenderedPage, inspect,
+    DestView, DocInfo, LinkTarget, OpenError, OutlineItem, PageInfo, ReadingColors, ReadingParams, RenderConfig, RenderPool, RenderRequest,
+    RenderedPage, inspect,
 };
 
 use crate::config::Theme;
@@ -240,6 +241,7 @@ pub struct Doc {
     /// How many pages come before page 1, or 0 for the PDF's own labels.
     label_offset: usize,
     pub pool: RenderPool,
+    render_use: RenderUse,
     pub text_pool: RenderPool,
     pub text_workers: TextWorkers,
     /// What `text_pool` is made with, to make it again with another number of threads.
@@ -300,6 +302,29 @@ impl TextWorkers {
         } else {
             (self.count, Some(TEXT_THREADS_KEPT - calm))
         }
+    }
+}
+
+/// How long nothing has to be rendering before the render pool is replaced, to free the fonts and images its threads keep.
+const RENDER_POOL_IDLE: Duration = Duration::from_secs(10);
+
+/// Whether the render pool has been given something to do since it was made, and since when it has had nothing to do.
+#[derive(Debug, Default)]
+struct RenderUse {
+    used: bool,
+    idle_since: Option<Instant>,
+}
+
+impl RenderUse {
+    /// Whether to replace the pool at `now`, and if not, how long until that is worth asking again. A pool that was never
+    /// used is left alone.
+    fn wanted(&mut self, busy: bool, now: Instant) -> (bool, Option<Duration>) {
+        if busy || !self.used {
+            self.idle_since = None;
+            return (false, None);
+        }
+        let idle = now.saturating_duration_since(*self.idle_since.get_or_insert(now));
+        if idle >= RENDER_POOL_IDLE { (true, None) } else { (false, Some(RENDER_POOL_IDLE - idle)) }
     }
 }
 
@@ -500,6 +525,7 @@ impl Doc {
             pool: RenderPool::new(bytes.clone(), render_threads(), config.clone()),
             text_pool: RenderPool::new(bytes.clone(), TEXT_THREADS, config.clone()),
             text_workers: TextWorkers::default(),
+            render_use: RenderUse::default(),
             text_config: config,
             text: vec![None; info.pages.len()],
             structure: Some(structure),
@@ -633,6 +659,30 @@ impl Doc {
     pub fn apply_theme(&mut self, theme: &Theme) {
         let config = render_config(self.password.as_ref(), theme);
         self.pool = RenderPool::new(self.render_bytes.clone(), render_threads(), config);
+        self.render_use = RenderUse::default();
+    }
+
+    /// Hands the render workers what to render, in place of what they had.
+    pub fn set_render_queue(&mut self, requests: Vec<RenderRequest>) {
+        self.render_use.used |= !requests.is_empty();
+        self.pool.set_queue(requests);
+    }
+
+    /// Replaces the render pool once it has had nothing to do for a while (see `RenderUse::wanted`), and returns how long
+    /// until it is worth asking again. `theme` is the one in effect.
+    pub fn idle_render_pool(&mut self, busy: bool, theme: &Theme, now: Instant) -> Option<Duration> {
+        let (release, again) = self.render_use.wanted(busy, now);
+        if release {
+            self.apply_theme(theme);
+        }
+        again
+    }
+
+    /// Replaces the render pool if it was used, for a document put aside.
+    pub fn release_render_pool(&mut self, theme: &Theme) {
+        if self.render_use.used {
+            self.apply_theme(theme);
+        }
     }
 
     /// Starts rendering from `bytes`, a copy of the document with a form filled in. The caller
@@ -722,8 +772,8 @@ mod tests {
     use pdfcraft_render::{OpenError, RenderRequest, RequestKind};
 
     use super::{
-        Doc, OpenFailure, PdfNote, Source, TEXT_THREADS, TEXT_THREADS_KEPT, TextWorkers, TocEntry, dest_point, dest_spot, dest_y, flatten, link_rows,
-        note_at, offset_labels, page_geometry, placeholder_pdf, roman, waited_text_threads,
+        Doc, OpenFailure, PdfNote, RENDER_POOL_IDLE, Source, TEXT_THREADS, TEXT_THREADS_KEPT, TextWorkers, TocEntry, dest_point, dest_spot, dest_y,
+        flatten, link_rows, note_at, offset_labels, page_geometry, placeholder_pdf, roman, waited_text_threads,
     };
     use crate::config::Config;
 
@@ -1495,5 +1545,26 @@ mod tests {
         if replaced {
             assert!(doc.text.iter().all(Option::is_some), "read, but dropped with the old pool");
         }
+    }
+
+    #[test]
+    fn the_render_pool_is_released_once_after_an_idle_spell_and_only_if_used() {
+        let config = Config::load_str("").unwrap();
+        let theme = config.active_theme();
+        let mut doc = open_bytes(placeholder_pdf(), None).ok().unwrap();
+        let start = Instant::now();
+        let at = |spells: u32| start + RENDER_POOL_IDLE * spells;
+        doc.set_render_queue(Vec::new());
+        assert_eq!(doc.idle_render_pool(false, theme, at(1)), None, "never used: nothing to release or wake up for");
+
+        doc.set_render_queue(vec![RenderRequest { page: 0, scale: 0.5, ..Default::default() }]);
+        assert!(doc.idle_render_pool(false, theme, at(2)).is_some());
+        assert_eq!(doc.idle_render_pool(true, theme, at(3)), None);
+        assert!(doc.idle_render_pool(false, theme, at(4)).is_some(), "being busy starts the spell over");
+        assert!(doc.render_use.used, "not released yet");
+
+        assert_eq!(doc.idle_render_pool(false, theme, at(5)), None);
+        assert!(!doc.render_use.used, "released");
+        assert_eq!(doc.render_use.wanted(false, at(9)), (false, None), "and not again");
     }
 }
