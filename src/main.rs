@@ -33,6 +33,7 @@ mod present;
 mod protect;
 mod recent;
 mod reflow;
+mod scanner;
 mod search;
 mod select;
 mod smart;

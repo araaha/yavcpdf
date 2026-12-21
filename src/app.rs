@@ -18,6 +18,7 @@ use crate::hint::HintState;
 use crate::keymap::{Keymap, Pending};
 use crate::overview::Overview;
 use crate::protect::Job;
+use crate::scanner::Scanner;
 use crate::search::Search;
 use crate::smart::Reference;
 use crate::store::{self, Annotation, Sidecar, Store, Strokes};
@@ -83,7 +84,7 @@ fn problems_summary(problems: &[String]) -> Option<String> {
 
 /// How long a message stays in the status bar.
 const MESSAGE_FOR: Duration = Duration::from_secs(6);
-/// Time per frame for searching pages whose text has arrived.
+/// Time per frame for taking in the matches of searched pages.
 const SEARCH_BUDGET: Duration = Duration::from_millis(6);
 /// Rendered pixels turned into textures per frame, so a burst of results can't stall a frame.
 /// One result always goes through, however large.
@@ -726,6 +727,8 @@ pub struct App {
     /// The searches typed before, for the `/` and `?` bars.
     pub history: crate::history::History,
     pub search: Option<Search>,
+    /// The threads that match the pages of `search`.
+    scanner: Scanner,
     pub selection: Option<Selection>,
     /// What the comment bar being open puts the comment on if the text had no mark; an existing mark is the bar's `Entry::editing`.
     pub comment_on: Option<NewMarks>,
@@ -942,6 +945,7 @@ impl App {
             mode: locked.map_or(Mode::Normal, Mode::Password),
             history: store::load_search_history(),
             search: None,
+            scanner: Scanner::new(),
             selection: None,
             comment_on: None,
             copied: Default::default(),
@@ -1395,25 +1399,15 @@ impl App {
         }
     }
 
-    /// Searches pages that have arrived, nearest first, and settles a waiting jump.
+    /// Has pages that have arrived searched, nearest first, takes in the matches and settles a waiting jump.
     fn pump_search(&mut self) {
         // The search waits behind the presentation, which would have it move the view.
         if self.presentation.is_some() {
             return;
         }
-        let Some(search) = self.search.as_mut() else { return };
-        let pages = self.doc.layout.len();
         let first = self.view.current_page(&self.doc.layout);
-        let began = Instant::now();
-        for step in 0..pages {
-            let page = (first + step) % pages;
-            if let Some(text) = self.doc.text[page].as_ref().filter(|_| !search.is_scanned(page)) {
-                search.scan(page, text);
-                if began.elapsed() > SEARCH_BUDGET {
-                    break;
-                }
-            }
-        }
+        self.scanner.pump(self.search.as_mut(), &self.doc.text, first, SEARCH_BUDGET);
+        let Some(search) = self.search.as_mut() else { return };
         let layout = &self.doc.layout;
         let shown = crate::search::shown_top_left(layout);
         let target = search.resolve_jump((layout.rotation != 0).then_some(&shown as _)).map(|m| (m.page, m.rects.first().copied()));

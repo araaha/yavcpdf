@@ -291,7 +291,7 @@ impl App {
     fn bar_cancel(&mut self, bar: Bar) {
         if matches!(bar.kind, BarKind::Search { .. }) {
             self.view.go_to(&self.doc.layout, bar.origin);
-            self.search = bar.previous;
+            self.search = bar.previous.map(Search::renewed);
         }
         self.comment_on = None;
         self.mode = Mode::Normal;
@@ -310,7 +310,7 @@ impl App {
                     && let Some(mut previous) = bar.previous
                 {
                     previous.forward = forward;
-                    self.search = Some(previous);
+                    self.search = Some(previous.renewed());
                     self.run(ctx, crate::keymap::Action::SearchNext, None);
                     return;
                 }

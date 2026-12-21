@@ -1,4 +1,6 @@
 //! Finding text across the document. Pages are scanned as their text arrives.
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::text::PageText;
 
 use crate::view::Layout;
@@ -29,8 +31,21 @@ impl Match {
     }
 }
 
+/// A number no other search has had.
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The matches of `query` on a page, in the order of its text.
+pub fn find_matches(page: usize, text: &PageText, query: &str, case_sensitive: bool) -> Vec<Match> {
+    text.find_opts(query, case_sensitive, false).into_iter().map(|r| Match { page, start: r.start, end: r.end, rects: text.line_rects(r) }).collect()
+}
+
 #[derive(Clone, Debug)]
 pub struct Search {
+    /// Tells apart what is being matched for this search from what was for another. A clone keeps it.
+    id: u64,
     pub query: String,
     pub forward: bool,
     case_sensitive: bool,
@@ -47,6 +62,7 @@ impl Search {
     pub fn new(query: String, forward: bool, smartcase: bool, pages: usize, from: (usize, f32)) -> Self {
         let case_sensitive = smartcase && query.chars().any(char::is_uppercase);
         Self {
+            id: next_id(),
             query,
             forward,
             case_sensitive,
@@ -62,6 +78,7 @@ impl Search {
     pub fn references(label: String, matches: Vec<Match>, pages: usize, from: (usize, f32)) -> Self {
         let scanned = vec![true; pages];
         Self {
+            id: next_id(),
             query: label.clone(),
             forward: true,
             case_sensitive: false,
@@ -75,7 +92,21 @@ impl Search {
 
     /// The same search over a reloaded document, staying where the view is.
     pub fn restarted(&self, pages: usize) -> Self {
-        Self { matches: Vec::new(), current: None, scanned: vec![false; pages], pending_jump: None, ..self.clone() }
+        Self { id: next_id(), matches: Vec::new(), current: None, scanned: vec![false; pages], pending_jump: None, ..self.clone() }
+    }
+
+    /// The same search as far as it got, under a new id: for one brought back after it was set aside, as pages
+    /// sent to be matched under its old id may have gone to the search it was copied from.
+    pub fn renewed(self) -> Self {
+        Self { id: next_id(), ..self }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn case_sensitive(&self) -> bool {
+        self.case_sensitive
     }
 
     pub fn is_scanned(&self, page: usize) -> bool {
@@ -86,17 +117,20 @@ impl Search {
         self.scanned.iter().all(|s| *s)
     }
 
-    /// Adds a page's matches, keeping them in document order.
+    /// Matches a page here and now, unless it has been already. The app matches on the [`crate::scanner`] threads.
+    #[cfg(test)]
     pub fn scan(&mut self, page: usize, text: &PageText) {
+        if !self.is_scanned(page) {
+            self.add(page, find_matches(page, text, &self.query, self.case_sensitive));
+        }
+    }
+
+    /// Adds a page's matches, keeping them in document order. A page is only taken in once.
+    pub fn add(&mut self, page: usize, found: Vec<Match>) {
         let Some(done) = self.scanned.get_mut(page) else { return };
         if std::mem::replace(done, true) {
             return;
         }
-        let found: Vec<Match> = text
-            .find_opts(&self.query, self.case_sensitive, false)
-            .into_iter()
-            .map(|r| Match { page, start: r.start, end: r.end, rects: text.line_rects(r) })
-            .collect();
         let at = self.matches.partition_point(|m| m.page < page);
         if let Some(current) = self.current.as_mut().filter(|c| **c >= at) {
             *current += found.len();
@@ -284,6 +318,16 @@ mod tests {
         let mut s = search("x", true, 1, (0, 0.0));
         s.scan(0, &page(&["x"]));
         s.scan(0, &page(&["x"]));
+        assert_eq!(s.matches.len(), 1);
+    }
+
+    #[test]
+    fn matches_that_arrive_twice_are_taken_in_once() {
+        let mut s = search("x", true, 2, (0, 0.0));
+        let found = find_matches(0, &page(&["x"]), "x", false);
+        s.add(0, found.clone());
+        // A page sent again, to a search brought back, while it was still being matched.
+        s.add(0, found);
         assert_eq!(s.matches.len(), 1);
     }
 
