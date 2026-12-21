@@ -36,6 +36,8 @@ const ZOOM_FOLLOW: Duration = Duration::from_millis(60);
 const SLOW_MILLIS: u32 = 500;
 /// How long saved state may lag behind.
 const SAVE_EVERY: Duration = Duration::from_secs(2);
+/// How long one frame spends taking in pages' text.
+const TEXT_BUDGET: Duration = Duration::from_millis(4);
 /// How serious a status bar message is; it picks the colour of the message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Severity {
@@ -1268,15 +1270,16 @@ impl App {
         self.recent_return = false;
         self.pending.clear();
         self.previous = alternate_after(self.previous.take(), self.doc.path(), doc.path(), same_file);
-        let left = std::mem::replace(&mut self.doc, doc);
+        let mut left = std::mem::replace(&mut self.doc, doc);
         let rendered = std::mem::replace(&mut self.cache, cache.unwrap_or_default());
         // Only the document `alternate_file` goes back to is worth keeping.
         self.parked = match left.path() {
             Some(path) if !same_file && self.previous.as_deref() == Some(path) => {
                 // Nothing it was asked for is needed while it is aside.
+                let at = modified(path);
                 left.pool.set_queue(Vec::new());
-                left.text_pool.set_queue(Vec::new());
-                Some(Parked { modified: modified(path), doc: left, cache: rendered })
+                left.idle_text_pool();
+                Some(Parked { modified: at, doc: left, cache: rendered })
             }
             _ => None,
         };
@@ -1387,14 +1390,13 @@ impl App {
             let texture = ctx.load_texture("tile", texture_image(size, done.rgba), egui::TextureOptions::LINEAR);
             self.cache.insert(key, texture, done.width, done.height);
         }
+        let began = Instant::now();
         while let Some(done) = self.doc.text_pool.try_recv() {
-            let page = done.request.page;
-            if let Some(slot) = self.doc.text.get_mut(page) {
-                // A page whose text can't be read counts as empty, so nothing waits for it. PdfCraft's text is dropped here, and
-                // the compact copy kept.
-                let text = done.text.map(|text| PageText::from(&*text)).unwrap_or_default();
-                self.doc.equations.extend(crate::smart::labelled_equations(&crate::smart::lines_of(&text)));
-                *slot = Some(Arc::new(text));
+            self.doc.take_text(done);
+            if began.elapsed() >= TEXT_BUDGET {
+                // The pool holds only so many results, so the rest is taken in soon.
+                ctx.request_repaint();
+                break;
             }
         }
     }
@@ -1416,14 +1418,31 @@ impl App {
         }
     }
 
+    /// Whether a search or a reference jump waits for the text of the whole document.
+    fn waiting_for_text(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| !s.is_complete())
+            || self.smart.is_some()
+            || matches!(&self.mode, Mode::Hint(h) if h.purpose == crate::hint::Purpose::References)
+    }
+
+    /// Reads text on more threads while something waits for it.
+    fn size_text_pool(&mut self, ctx: &egui::Context) {
+        let (replaced, again) = self.doc.size_text_pool(self.waiting_for_text(), Instant::now());
+        if replaced {
+            self.queued_text.clear();
+            // The last pages may have come from the old pool, after what waits for them looked.
+            ctx.request_repaint();
+        }
+        if let Some(again) = again {
+            ctx.request_repaint_after(again);
+        }
+    }
+
     /// The pages whose text is wanted, most urgent first. Reading the rest of the document comes last,
     /// and is always on with `prefetch_text`, or else only while a search or smart lookup waits.
     fn wanted_text(&self) -> Vec<usize> {
         let layout = &self.doc.layout;
-        let sweep = self.config.view.prefetch_text
-            || self.search.as_ref().is_some_and(|s| !s.is_complete())
-            || self.smart.is_some()
-            || matches!(&self.mode, Mode::Hint(h) if h.purpose == crate::hint::Purpose::References);
+        let sweep = self.config.view.prefetch_text || self.waiting_for_text();
         if sweep && self.doc.text.iter().all(Option::is_some) {
             return Vec::new();
         }
@@ -1491,7 +1510,8 @@ impl App {
             || matches!(&self.mode, Mode::Hint(state) if !state.ready && state.purpose.needs_text())
             || self.view.visible_pages(&self.doc.layout).any(|page| self.doc.text[page].is_none());
         let prefetch = self.config.view.prefetch_text;
-        if !self.queued.is_empty() || (!prefetch || urgent) && !self.queued_text.is_empty() || searching {
+        let hurried = !prefetch || urgent || self.doc.text_workers.boosted();
+        if !self.queued.is_empty() || hurried && !self.queued_text.is_empty() || searching {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else if !self.queued_text.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -1596,6 +1616,7 @@ impl eframe::App for App {
         self.settle_zoom(&ctx);
         self.frame(ui);
         self.portal_viewport(&ctx);
+        self.size_text_pool(&ctx);
         self.send_requests();
         self.housekeeping(&ctx);
     }

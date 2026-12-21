@@ -4,16 +4,18 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use craft_pdf::syntax::page::Rotation;
 use craft_pdf::syntax::{DecryptionError, LoadPdfError};
 use pdfcraft_render::{
-    DestView, DocInfo, LinkTarget, OpenError, OutlineItem, PageInfo, ReadingColors, ReadingParams, RenderConfig, RenderPool, inspect,
+    DestView, DocInfo, LinkTarget, OpenError, OutlineItem, PageInfo, ReadingColors, ReadingParams, RenderConfig, RenderPool, RenderedPage, inspect,
 };
 
 use crate::config::Theme;
 use crate::contents::{Row, contents_rows, entries};
 use crate::form::FormInfo;
+use crate::text::PageText;
 use crate::view::Layout;
 
 /// An outline entry, flattened for the table of contents.
@@ -227,7 +229,7 @@ pub struct Doc {
     pub internal_links: Vec<Vec<[f32; 4]>>,
     /// The text annotations the PDF carries, to read.
     pub notes: Vec<PdfNote>,
-    pub text: Vec<Option<Arc<crate::text::PageText>>>,
+    pub text: Vec<Option<Arc<PageText>>>,
     /// The rest of `info` (labels, outline, links, annotations, fields), read by `inspect` on a thread of its own
     /// while the pages are already shown. `None` once it has arrived, or failed.
     structure: Option<Receiver<Result<DocInfo, OpenError>>>,
@@ -239,6 +241,9 @@ pub struct Doc {
     label_offset: usize,
     pub pool: RenderPool,
     pub text_pool: RenderPool,
+    pub text_workers: TextWorkers,
+    /// What `text_pool` is made with, to make it again with another number of threads.
+    text_config: RenderConfig,
     password: Option<Arc<str>>,
     /// `render_bytes` opened to read what the pages draw, once they are first needed: opening reads the cross-reference table (and
     /// scans a damaged file whole), which reading each page's drawing should not do again.
@@ -246,6 +251,56 @@ pub struct Doc {
     /// The numbers of the equations labelled on the pages whose text is in, added to as each page's text arrives, so that no
     /// keypress waits for the whole document to be read; see `smart::labelled_equations`.
     pub equations: std::collections::HashSet<String>,
+}
+
+/// The threads that read pages' text ahead of time.
+const TEXT_THREADS: usize = 2;
+/// The most threads that read text while something waits for it.
+const MAX_TEXT_THREADS: usize = 8;
+/// How long nothing has to wait for text before the extra threads stop, so that retyping a query keeps them.
+const TEXT_THREADS_KEPT: Duration = Duration::from_secs(2);
+/// The most finished results taken from a text pool that is being replaced: PdfCraft holds 32, and more may finish meanwhile.
+const TEXT_DRAIN: usize = 40;
+
+fn waited_text_threads() -> usize {
+    std::thread::available_parallelism().map_or(TEXT_THREADS, |n| n.get().clamp(TEXT_THREADS, MAX_TEXT_THREADS))
+}
+
+/// How many threads the text pool has, and since when nothing has waited for it.
+#[derive(Debug)]
+pub struct TextWorkers {
+    pub count: usize,
+    calm_since: Option<Instant>,
+}
+
+impl Default for TextWorkers {
+    fn default() -> Self {
+        Self { count: TEXT_THREADS, calm_since: None }
+    }
+}
+
+impl TextWorkers {
+    pub fn boosted(&self) -> bool {
+        self.count > TEXT_THREADS
+    }
+
+    /// The number of threads to have at `now`, of at most `large`, and how long until that is worth asking again. It grows at
+    /// once when something `waiting` has `unread` pages to wait for, and shrinks once nothing has for a while. With no page
+    /// unread it stays as it is.
+    fn wanted(&mut self, large: usize, waiting: bool, unread: bool, now: Instant) -> (usize, Option<Duration>) {
+        if waiting && unread {
+            self.calm_since = None;
+            return (large, None);
+        }
+        let calm = now.saturating_duration_since(*self.calm_since.get_or_insert(now));
+        if !self.boosted() || !unread {
+            (self.count, None)
+        } else if calm >= TEXT_THREADS_KEPT {
+            (TEXT_THREADS, None)
+        } else {
+            (self.count, Some(TEXT_THREADS_KEPT - calm))
+        }
+    }
 }
 
 fn render_threads() -> usize {
@@ -433,7 +488,9 @@ impl Doc {
         Ok(Self {
             source: source.clone(),
             pool: RenderPool::new(bytes.clone(), render_threads(), config.clone()),
-            text_pool: RenderPool::new(bytes.clone(), 2, config),
+            text_pool: RenderPool::new(bytes.clone(), TEXT_THREADS, config.clone()),
+            text_workers: TextWorkers::default(),
+            text_config: config,
             text: vec![None; info.pages.len()],
             structure: Some(structure),
             unread: None,
@@ -517,6 +574,49 @@ impl Doc {
         for (page, label) in self.info.pages.iter_mut().zip(labels) {
             page.label = label;
         }
+    }
+
+    /// Takes in the text of a page from `text_pool`.
+    pub fn take_text(&mut self, done: RenderedPage) {
+        let page = done.request.page;
+        if let Some(slot) = self.text.get_mut(page) {
+            // A page whose text can't be read counts as empty, so nothing waits for it. PdfCraft's text is dropped here, and
+            // the compact copy kept.
+            let text = done.text.map(|text| PageText::from(&*text)).unwrap_or_default();
+            self.equations.extend(crate::smart::labelled_equations(&crate::smart::lines_of(&text)));
+            *slot = Some(Arc::new(text));
+        }
+    }
+
+    /// Gives the text pool the threads it should have at `now` (see `TextWorkers::wanted`). Whether the pool was replaced,
+    /// which leaves it with nothing to do, and how long until it is worth asking again.
+    pub fn size_text_pool(&mut self, waiting: bool, now: Instant) -> (bool, Option<Duration>) {
+        let unread = self.text.iter().any(Option::is_none);
+        let (count, again) = self.text_workers.wanted(waited_text_threads(), waiting, unread, now);
+        if count == self.text_workers.count {
+            return (false, again);
+        }
+        // What has finished would be lost with the old pool.
+        for _ in 0..TEXT_DRAIN {
+            let Some(done) = self.text_pool.try_recv() else { break };
+            self.take_text(done);
+        }
+        self.replace_text_pool(count);
+        (true, again)
+    }
+
+    /// Drops what the text pool was asked for, and its extra threads, for a document put aside.
+    pub fn idle_text_pool(&mut self) {
+        if self.text_workers.boosted() {
+            self.replace_text_pool(TEXT_THREADS);
+        } else {
+            self.text_pool.set_queue(Vec::new());
+        }
+    }
+
+    fn replace_text_pool(&mut self, count: usize) {
+        self.text_pool = RenderPool::new(self.bytes.clone(), count, self.text_config.clone());
+        self.text_workers = TextWorkers { count, calm_since: None };
     }
 
     /// Starts rendering with the theme's colours. The caller drops what was rendered before.
@@ -606,13 +706,14 @@ mod tests {
 
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use pdfcraft_cos::{Algorithm, Document, NewEncryption, SaveOptions, write_full};
-    use pdfcraft_render::OpenError;
+    use pdfcraft_render::{OpenError, RenderRequest, RequestKind};
 
     use super::{
-        Doc, OpenFailure, PdfNote, Source, TocEntry, dest_point, dest_spot, dest_y, flatten, link_rows, note_at, offset_labels, page_geometry,
-        placeholder_pdf, roman,
+        Doc, OpenFailure, PdfNote, Source, TEXT_THREADS, TEXT_THREADS_KEPT, TextWorkers, TocEntry, dest_point, dest_spot, dest_y, flatten, link_rows,
+        note_at, offset_labels, page_geometry, placeholder_pdf, roman, waited_text_threads,
     };
     use crate::config::Config;
 
@@ -1322,5 +1423,67 @@ mod tests {
         assert_eq!(doc.finish_structure(), None);
         assert_eq!(doc.info.pages.len(), doc.layout.len());
         assert_eq!(doc.info.pages[0].label, "1");
+    }
+
+    #[test]
+    fn text_threads_grow_at_once_and_shrink_only_after_a_calm_spell() {
+        let large = TEXT_THREADS + 2;
+        let start = Instant::now();
+        let mut workers = TextWorkers::default();
+        let ask = |workers: &mut TextWorkers, waiting, unread, at| {
+            let (count, again) = workers.wanted(large, waiting, unread, at);
+            workers.count = count;
+            (count, again)
+        };
+        assert_eq!(ask(&mut workers, true, true, start).0, large);
+        // The wait ends and a new one begins before the spell is over, as when a query is typed again.
+        let soon = start + TEXT_THREADS_KEPT / 2;
+        let (count, again) = ask(&mut workers, false, true, soon);
+        assert!(count == large && again.is_some(), "kept, and asked about again");
+        assert_eq!(ask(&mut workers, true, true, start + TEXT_THREADS_KEPT).0, large);
+        let calm = start + TEXT_THREADS_KEPT * 2;
+        let again = ask(&mut workers, false, true, calm).1.unwrap();
+        assert_eq!(ask(&mut workers, false, true, calm + again), (TEXT_THREADS, None), "the calm spell starts over after a wait");
+        // With every page read there is nothing a new pool would be for.
+        ask(&mut workers, true, true, calm);
+        assert_eq!(ask(&mut workers, false, false, calm + TEXT_THREADS_KEPT * 4), (large, None));
+        assert_eq!(ask(&mut TextWorkers::default(), true, false, start), (TEXT_THREADS, None));
+    }
+
+    #[test]
+    fn text_already_read_is_not_lost_when_the_text_pool_is_replaced() {
+        const PAGES: usize = 6;
+        let kids: String = (0..PAGES).map(|i| format!("{} 0 R ", i + 3)).collect();
+        let mut objects =
+            vec!["<< /Type /Catalog /Pages 2 0 R >>".to_owned(), format!("<< /Type /Pages /Kids [{kids}] /Count {PAGES} /MediaBox [0 0 612 792] >>")];
+        objects.extend((0..PAGES).map(|_| "<< /Type /Page /Parent 2 0 R >>".to_owned()));
+        let mut bytes = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, object) in objects.iter().enumerate() {
+            offsets.push(bytes.len());
+            bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = bytes.len();
+        bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets {
+            bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+
+        let mut doc = open_bytes(bytes, None).ok().unwrap();
+        doc.text_pool.set_queue((0..PAGES).map(|page| RenderRequest { page, kind: RequestKind::Text, scale: 1.0, ..Default::default() }).collect());
+        let began = Instant::now();
+        while doc.text_pool.stats().text_interpretations < PAGES as u64 {
+            assert!(began.elapsed() < Duration::from_secs(10), "the pages were not read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The count is of pages started; let the last ones finish.
+        std::thread::sleep(Duration::from_millis(300));
+        let (replaced, _) = doc.size_text_pool(true, Instant::now());
+        // A machine with no more cores than the ordinary pool has threads keeps it.
+        assert_eq!(replaced, waited_text_threads() > TEXT_THREADS);
+        if replaced {
+            assert!(doc.text.iter().all(Option::is_some), "read, but dropped with the old pool");
+        }
     }
 }
