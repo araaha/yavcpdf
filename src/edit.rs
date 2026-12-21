@@ -199,7 +199,7 @@ pub fn resized_from(chosen: &Annotation, larger: bool, page: [f32; 2], measure: 
 pub fn highlight_span(layout: &Layout, text: &PageText, fractions: &[Fraction], rects: &[[f32; 4]], stored: &str) -> Option<(usize, usize)> {
     let words = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
     let stored = words(stored);
-    let inked = |&i: &usize| text.glyphs.get(i).is_some_and(|g| !g.text.trim().is_empty());
+    let inked = |&i: &usize| text.glyph(i).is_some_and(|g| !g.text.trim().is_empty());
     let area = |a: &[f32; 4], b: &[f32; 4]| (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
     let own_line: Vec<Option<usize>> = rects
         .iter()
@@ -208,7 +208,7 @@ pub fn highlight_span(layout: &Layout, text: &PageText, fractions: &[Fraction], 
     let own_line = &own_line;
     let under = |own: bool| {
         move |&i: &usize| {
-            let Some(g) = text.glyphs.get(i) else { return false };
+            let Some(g) = text.glyph(i) else { return false };
             let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
             rects
                 .iter()
@@ -1016,7 +1016,8 @@ mod tests {
             ));
         }
         let space_before = line.chars().enumerate().map(|(c, _)| c > 0 && line.chars().nth(c - 1) == Some(' ')).collect();
-        PageText { line_of: vec![0; glyphs.len()], glyphs, space_before }
+        let n = glyphs.len();
+        PageText::from_parts(glyphs, vec![0; n], space_before)
     }
 
     /// What lies between glyphs `a` and `b` of `page`, in layout order.
@@ -1106,15 +1107,16 @@ mod tests {
         // A line with a tall bracket in it, whose box reaches over the glyphs of the line below.
         let mut page = line_page("ab(cd");
         let below = line_page("efghi");
-        let n = page.glyphs.len();
-        page.glyphs[2].rect = [20.0, -2.0, 30.0, 22.0];
-        for (c, mut g) in below.glyphs.into_iter().enumerate() {
-            g.rect = [g.rect[0], 14.0, g.rect[2], 24.0];
-            page.glyphs.push(g);
+        let n = page.len();
+        page.set_rect(2, [20.0, -2.0, 30.0, 22.0]);
+        for (c, g) in below.glyphs().enumerate() {
+            let [x0, x1] = [g.rect[0], g.rect[2]];
+            let quad = [[x0, 24.0], [x1, 24.0], [x1, 14.0], [x0, 14.0]];
+            page.push(crate::text::TextGlyph::new(g.text, [x0, 14.0, x1, 24.0], quad, g.direction()));
             page.line_of.push(1);
             page.space_before.push(c == 0);
         }
-        page.space_before[n] = false;
+        page.space_before.set(n, false);
         let layout = Layout::of(&page);
         assert_eq!(layout.lines.len(), 2, "two lines");
         let run = between(&page, 0, n - 1);
@@ -1128,7 +1130,7 @@ mod tests {
         for (n, (ch, x, y)) in [("b", 0.0, 12.0), ("1", 200.0, 0.0), ("2", 200.0, 12.0)].into_iter().enumerate() {
             let glyph =
                 crate::text::TextGlyph::new(ch, [x, y, x + 10.0, y + 10.0], [[x, y], [x + 10.0, y], [x + 10.0, y + 10.0], [x, y + 10.0]], [1.0, 0.0]);
-            page.glyphs.push(glyph);
+            page.push(glyph);
             page.line_of.push(n as u32 + 1);
             page.space_before.push(false);
         }

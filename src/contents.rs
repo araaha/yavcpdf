@@ -91,17 +91,17 @@ pub fn contents_rows(links: Vec<Row>) -> Vec<Row> {
 fn text_in(text: &PageText, rect: [f32; 4]) -> String {
     let mut out = String::new();
     let mut line = None;
-    for (index, glyph) in text.glyphs.iter().enumerate() {
+    for (index, glyph) in text.glyphs().enumerate() {
         let (x, y) = ((glyph.rect[0] + glyph.rect[2]) / 2.0, (glyph.rect[1] + glyph.rect[3]) / 2.0);
         if x < rect[0] || x > rect[2] || y < rect[1] || y > rect[3] {
             continue;
         }
         let this = text.line_of.get(index).copied();
-        let gap = text.space_before.get(index).copied().unwrap_or(false) || (line.is_some() && line != Some(this));
+        let gap = text.has_space_before(index) || (line.is_some() && line != Some(this));
         if gap && !out.is_empty() {
             out.push(' ');
         }
-        out.push_str(&glyph.text);
+        out.push_str(glyph.text);
         line = Some(this);
     }
     out
@@ -166,7 +166,7 @@ mod tests {
     }
 
     fn page_text(lines: &[(f32, &str)]) -> Arc<PageText> {
-        let mut text = PageText { glyphs: Vec::new(), line_of: Vec::new(), space_before: Vec::new() };
+        let mut text = PageText::default();
         for (number, (left, line)) in lines.iter().enumerate() {
             let top = 100.0 + number as f32 * 15.0;
             let mut space = false;
@@ -178,7 +178,7 @@ mod tests {
                 let x = left + i as f32 * 6.0;
                 let rect = [x, top, x + 6.0, top + 12.0];
                 let quad = [[x, top], [x + 6.0, top], [x + 6.0, top + 12.0], [x, top + 12.0]];
-                text.glyphs.push(TextGlyph::new(c.to_string(), rect, quad, [1.0, 0.0]));
+                text.push(TextGlyph::new(c.to_string(), rect, quad, [1.0, 0.0]));
                 text.line_of.push(number as u32);
                 text.space_before.push(space);
                 space = false;

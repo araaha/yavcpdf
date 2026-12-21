@@ -115,25 +115,22 @@ pub fn fractions(text: &PageText, bars: &[Bar]) -> Vec<Fraction> {
     let layout = crate::layout::Layout::of(text);
     for bar in bars {
         let height_of = |i: usize| {
-            layout
-                .line_of(i)
-                .map_or(text.glyphs[i].rect[3] - text.glyphs[i].rect[1], |k| (layout.lines[k].rect[3] - layout.lines[k].rect[1]).max(0.1))
+            layout.line_of(i).map_or(text.at(i).rect[3] - text.at(i).rect[1], |k| (layout.lines[k].rect[3] - layout.lines[k].rect[1]).max(0.1))
         };
-        let candidate = |g: &crate::text::TextGlyph| {
+        let candidate = |g: crate::text::Glyph| {
             let across = (g.rect[0] + g.rect[2]) / 2.0;
             !g.text.trim().is_empty() && g.direction()[0] > 0.9 && across >= bar.x0 && across <= bar.x1
         };
-        let centre_of = |g: &crate::text::TextGlyph| (g.rect[1] + g.rect[3]) / 2.0;
+        let centre_of = |g: crate::text::Glyph| (g.rect[1] + g.rect[3]) / 2.0;
         // A script is a small glyph a long way down its line: what is near the bar is measured by the tallest line of what is near it.
         let tallest = text
-            .glyphs
-            .iter()
+            .glyphs()
             .enumerate()
             .filter(|&(i, g)| candidate(g) && (centre_of(g) - bar.y).abs() <= height_of(i) * NEAR_BAR)
             .map(|(i, _)| height_of(i))
             .fold(0.0f32, f32::max);
         let (mut above, mut below) = (Vec::new(), Vec::new());
-        for (i, g) in text.glyphs.iter().enumerate() {
+        for (i, g) in text.glyphs().enumerate() {
             if candidate(g) && (centre_of(g) - bar.y).abs() <= tallest * NEAR_BAR {
                 if centre_of(g) < bar.y { above.push(i) } else { below.push(i) }
             }
@@ -156,7 +153,7 @@ fn extent(text: &PageText, glyphs: &[usize]) -> ([f32; 2], f32, [f32; 2]) {
     let mut down = [f32::INFINITY, f32::NEG_INFINITY];
     let mut tallest = 0.0f32;
     for &i in glyphs {
-        let r = text.glyphs[i].rect;
+        let r = text.at(i).rect;
         across = [across[0].min(r[0]), across[1].max(r[2])];
         down = [down[0].min(r[1]), down[1].max(r[3])];
         tallest = tallest.max(r[3] - r[1]);
@@ -166,7 +163,7 @@ fn extent(text: &PageText, glyphs: &[usize]) -> ([f32; 2], f32, [f32; 2]) {
 
 /// Whether a part has no gap in it wider than `gap`: it is one piece.
 fn whole(text: &PageText, glyphs: &[usize], gap: f32) -> bool {
-    let mut spans: Vec<(f32, f32)> = glyphs.iter().map(|&i| (text.glyphs[i].rect[0], text.glyphs[i].rect[2])).collect();
+    let mut spans: Vec<(f32, f32)> = glyphs.iter().map(|&i| (text.at(i).rect[0], text.at(i).rect[2])).collect();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut covered = f32::NEG_INFINITY;
     spans.iter().all(|&(x0, x1)| {
@@ -178,14 +175,14 @@ fn whole(text: &PageText, glyphs: &[usize], gap: f32) -> bool {
 
 /// The words of a part: prose is not a fraction's part. A space beside an operator is not between two words.
 fn words(text: &PageText, glyphs: &[usize]) -> usize {
-    let operator = |i: usize| text.glyphs[i].text.chars().next().is_some_and(|c| OPERATORS.contains(c));
-    1 + glyphs.windows(2).filter(|w| text.space_before.get(w[1]).copied().unwrap_or(false) && !operator(w[0]) && !operator(w[1])).count()
+    let operator = |i: usize| text.at(i).text.chars().next().is_some_and(|c| OPERATORS.contains(c));
+    1 + glyphs.windows(2).filter(|w| text.has_space_before(w[1]) && !operator(w[0]) && !operator(w[1])).count()
 }
 
 /// Whether text goes on at the sides of a part, along its rows: it is a piece of a longer line, cut by the rule.
 fn clipped(text: &PageText, glyphs: &[usize], across: [f32; 2], down: [f32; 2], height: f32, bar: &Bar) -> bool {
     let reach = height * NEIGHBOUR;
-    text.glyphs.iter().enumerate().any(|(i, g)| {
+    text.glyphs().enumerate().any(|(i, g)| {
         let centre = (g.rect[1] + g.rect[3]) / 2.0;
         !g.text.trim().is_empty()
             && !glyphs.contains(&i)
@@ -238,28 +235,30 @@ pub fn inlined(text: &PageText, glyphs: &[usize], fractions: &[Fraction]) -> Opt
     inside.peek()?;
     let mut copy = text.clone();
     let mut hosts = Vec::new();
+    let mut edits = Vec::new();
     for fraction in inside {
         let all: Vec<usize> = fraction.glyphs().collect();
         let (across, tallest, down) = extent(text, &all);
         let own: HashSet<usize> = all.iter().copied().collect();
         let first = host(text, fraction, &selected, across);
-        copy.glyphs[first].text = format!("{}/{}", operand(text, &fraction.numerator), operand(text, &fraction.denominator)).into();
+        edits.push((first, format!("{}/{}", operand(text, &fraction.numerator), operand(text, &fraction.denominator))));
         // It sits on the row of what is beside the fraction: it takes that text's line and height, and the fraction's width. A box as
         // tall as the fraction would read as a line of another size. With nothing beside it, it is the fraction's box.
         let beside = beside(text, &own, across, down, tallest * NEIGHBOUR);
-        let [top, bottom] = beside.map_or([down[0], down[1]], |i| [text.glyphs[i].rect[1], text.glyphs[i].rect[3]]);
-        copy.glyphs[first].rect = [across[0], top, across[1], bottom];
+        let [top, bottom] = beside.map_or([down[0], down[1]], |i| [text.at(i).rect[1], text.at(i).rect[3]]);
+        copy.set_rect(first, [across[0], top, across[1], bottom]);
         if let Some(i) = beside
-            && text.glyphs[i].rect[2] <= across[0]
-            && across[0] - text.glyphs[i].rect[2] > (bottom - top) * 0.2
+            && text.at(i).rect[2] <= across[0]
+            && across[0] - text.at(i).rect[2] > (bottom - top) * 0.2
         {
-            copy.space_before[first] = true;
+            copy.space_before.set(first, true);
         }
         hosts.push((first, beside));
         for &i in all.iter().filter(|&&i| i != first) {
-            copy.glyphs[i].text = Default::default();
+            edits.push((i, String::new()));
         }
     }
+    copy.set_texts(edits);
     Some(Inlined { text: copy, hosts })
 }
 
@@ -272,16 +271,15 @@ fn host(text: &PageText, fraction: &Fraction, selected: &HashSet<usize>, across:
     let own_all: HashSet<usize> = fraction.glyphs().collect();
     let left_end = (lowest..=highest)
         .filter(|i| !own_all.contains(i) && selected.contains(i))
-        .filter(|&i| text.glyphs.get(i).is_some_and(|g| !g.text.trim().is_empty() && g.rect[2] <= across[0] + 1.0))
+        .filter(|&i| text.glyph(i).is_some_and(|g| !g.text.trim().is_empty() && g.rect[2] <= across[0] + 1.0))
         .max();
     left_end.and_then(|end| own.iter().copied().find(|&g| g > end)).unwrap_or(lowest)
 }
 
 /// The glyph of the text beside a fraction, on its rows, nearest to its sides: the one whose line the fraction is read with.
 fn beside(text: &PageText, own: &HashSet<usize>, across: [f32; 2], down: [f32; 2], reach: f32) -> Option<usize> {
-    let gap = |g: &crate::text::TextGlyph| (across[0] - g.rect[2]).max(g.rect[0] - across[1]).max(0.0);
-    text.glyphs
-        .iter()
+    let gap = |g: crate::text::Glyph| (across[0] - g.rect[2]).max(g.rect[0] - across[1]).max(0.0);
+    text.glyphs()
         .enumerate()
         .filter(|&(i, g)| {
             let centre = (g.rect[1] + g.rect[3]) / 2.0;
@@ -296,10 +294,10 @@ fn operand(text: &PageText, glyphs: &[usize]) -> String {
     let mut s = String::new();
     let mut previous: Option<usize> = None;
     for &i in glyphs {
-        if previous.is_some() && text.space_before.get(i).copied().unwrap_or(false) {
+        if previous.is_some() && text.has_space_before(i) {
             s.push(' ');
         }
-        s.push_str(&text.glyphs[i].text);
+        s.push_str(text.at(i).text);
         previous = Some(i);
     }
     let s = s.replace("( ", "(").replace(" )", ")");
@@ -357,7 +355,7 @@ mod tests {
                 space_before.push(c > 0 && s.chars().nth(c - 1) == Some(' '));
             }
         }
-        PageText { glyphs, line_of, space_before }
+        PageText::from_parts(glyphs, line_of, space_before)
     }
 
     /// A label, then a fraction beside it: `ab` over `c+d` with a bar as wide as the denominator.
@@ -370,7 +368,7 @@ mod tests {
         let (text, bars) = row();
         let found = fractions(&text, &bars);
         assert_eq!(found, [Fraction { numerator: vec![1, 2], denominator: vec![3, 4, 5] }]);
-        let all: Vec<usize> = (0..text.glyphs.len()).collect();
+        let all: Vec<usize> = (0..text.len()).collect();
         let copied = copied(&text, &all, &found).unwrap();
         assert!(copied.contains("ab/(c+d)"), "{copied:?}");
         assert!(copied.starts_with('A') && !copied.contains('\n'), "the fraction stays on its label's row: {copied:?}");
@@ -393,7 +391,7 @@ mod tests {
         let text = page(&[("ab", 30.0, 4.0), ("Vn =", 0.0, 10.0), ("c+d", 24.0, 14.0)]);
         let found = fractions(&text, &[Bar { x0: 24.0, x1: 42.0, y: 13.0 }]);
         assert_eq!(found.len(), 1);
-        let all: Vec<usize> = (0..text.glyphs.len()).collect();
+        let all: Vec<usize> = (0..text.len()).collect();
         let copied = copied(&text, &all, &found).unwrap();
         assert!(copied.find("Vn").unwrap() < copied.find("ab/(c+d)").unwrap(), "{copied:?}");
     }
@@ -404,7 +402,7 @@ mod tests {
         let text = page(&[("left", 0.0, 0.0), ("ab", 30.0, 24.0), ("c+d", 24.0, 34.0), ("right", 200.0, 0.0)]);
         let found = fractions(&text, &[Bar { x0: 24.0, x1: 42.0, y: 33.0 }]);
         assert_eq!(found.len(), 1);
-        let all: Vec<usize> = (0..text.glyphs.len()).collect();
+        let all: Vec<usize> = (0..text.len()).collect();
         let copied = copied(&text, &all, &found).unwrap();
         let rows: Vec<&str> = copied.lines().collect();
         let at = |s: &str| rows.iter().position(|r| r.contains(s)).unwrap();
@@ -474,7 +472,7 @@ mod tests {
         let text = page(&[("see", 20.0, 9.0), ("ab", 46.0, 4.0), ("c+d", 40.0, 14.0), ("holds", 60.0, 9.0)]);
         let found = fractions(&text, &[Bar { x0: 40.0, x1: 58.0, y: 13.0 }]);
         assert_eq!(found.len(), 1);
-        let all: Vec<usize> = (0..text.glyphs.len()).collect();
+        let all: Vec<usize> = (0..text.len()).collect();
         let lines = lines(&text, &Layout::of(&text), &all, &found);
         assert_eq!(copy(&[lines], true), "see ab/(c+d) holds");
     }
@@ -500,7 +498,7 @@ mod tests {
         // `(a + b + c)` over n: the spaces are beside the signs.
         let mut text = page(&[("(a+b+c)", 0.0, 0.0), ("n", 30.0, 14.0)]);
         for i in [3, 4, 5, 6] {
-            text.space_before[i] = true;
+            text.space_before.set(i, true);
         }
         let numerator: Vec<usize> = (0..7).collect();
         assert!(words(&text, &numerator) <= MAX_WORDS);

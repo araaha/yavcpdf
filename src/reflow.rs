@@ -1,12 +1,12 @@
 //! Copied text with its line breaks and hyphenation undone.
 
-use crate::text::{PageText, TextGlyph};
+use crate::text::{Glyph, PageText};
 
 /// A gap this many times the size of the glyphs, or wider, is a space when copied, whether or not the text has a space there.
 pub const WORD_GAP: f32 = 0.25;
 
 /// The gap between two glyphs along their line (`vertical` when it runs up or down the page) and the larger of their sizes across it.
-pub fn gap_and_size(p: &TextGlyph, g: &TextGlyph, vertical: bool) -> (f32, f32) {
+pub fn gap_and_size(p: Glyph, g: Glyph, vertical: bool) -> (f32, f32) {
     if vertical {
         ((g.rect[1] - p.rect[3]).max(p.rect[1] - g.rect[3]), (p.rect[2] - p.rect[0]).max(g.rect[2] - g.rect[0]))
     } else {
@@ -16,9 +16,9 @@ pub fn gap_and_size(p: &TextGlyph, g: &TextGlyph, vertical: bool) -> (f32, f32) 
 
 /// Whether a space goes between the glyph `index` (`g`) and the one before it on its line (`p`): the text has one, or the gap is
 /// at least as wide as a word's. Glyphs of no size have only the text's say.
-pub fn spaced(text: &PageText, index: usize, p: &TextGlyph, g: &TextGlyph, vertical: bool) -> bool {
+pub fn spaced(text: &PageText, index: usize, p: Glyph, g: Glyph, vertical: bool) -> bool {
     let (gap, size) = gap_and_size(p, g, vertical);
-    text.space_before.get(index).copied().unwrap_or(false) || (size > 0.0 && gap >= WORD_GAP * size)
+    text.has_space_before(index) || (size > 0.0 && gap >= WORD_GAP * size)
 }
 
 /// One line of the selection, with the geometry that tells paragraphs apart.
@@ -70,10 +70,10 @@ const ROTATED: f32 = 0.15;
 pub fn rows_of(text: &PageText, glyphs: impl IntoIterator<Item = (usize, u32)>, rows: &mut Vec<Row>) {
     let mut current = None;
     let mut first = true;
-    let mut previous: Option<&TextGlyph> = None;
+    let mut previous: Option<Glyph> = None;
     let (mut tops, mut bottoms, mut rotated) = (Vec::new(), Vec::new(), 0);
     for (index, number) in glyphs {
-        let Some(glyph) = text.glyphs.get(index) else { break };
+        let Some(glyph) = text.glyph(index) else { break };
         if glyph.text.is_empty() {
             continue;
         }
@@ -101,7 +101,7 @@ pub fn rows_of(text: &PageText, glyphs: impl IntoIterator<Item = (usize, u32)>, 
             row.text.push(' ');
         }
         previous = Some(glyph);
-        row.text.push_str(&glyph.text);
+        row.text.push_str(glyph.text);
         row.left = row.left.min(glyph.rect[0]);
         row.right = row.right.max(glyph.rect[2]);
         tops.push(glyph.rect[1]);
@@ -407,6 +407,7 @@ pub fn reflow(rows: &[Row]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::TextGlyph;
 
     /// A 10-point line at line `n`, 12 points apart, as wide as `width` from `left`.
     fn row(text: &str, n: f32, left: f32, width: f32) -> Row {
@@ -589,7 +590,7 @@ mod tests {
 
     /// Lays `lines` out as justified lines 12 points apart from `top`, `indent` points in for the first, 200 points wide.
     fn page_of(lines: &[(&str, f32)], top: f32) -> PageText {
-        let mut text = PageText { glyphs: vec![], line_of: vec![], space_before: vec![] };
+        let mut text = PageText::default();
         for (n, (line, indent)) in lines.iter().enumerate() {
             let count = line.chars().count() as f32;
             let w = (200.0 - indent) / count;
@@ -599,7 +600,7 @@ mod tests {
                     space = true;
                     continue;
                 }
-                text.glyphs.push(glyph(c, indent + i as f32 * w, top + n as f32 * 12.0, w));
+                text.push(glyph(c, indent + i as f32 * w, top + n as f32 * 12.0, w));
                 text.line_of.push(n as u32);
                 text.space_before.push(std::mem::take(&mut space));
             }
@@ -621,7 +622,7 @@ mod tests {
             50.0,
         );
         let mut rows = Vec::new();
-        rows_of(&page, by_line(&page, 0..page.glyphs.len()), &mut rows);
+        rows_of(&page, by_line(&page, 0..page.len()), &mut rows);
         assert_eq!(rows.len(), 5);
         assert_eq!(rows[0].text, "Reflowing text is hard because a para-");
         assert_eq!(
@@ -630,11 +631,11 @@ mod tests {
         );
         // A range starting mid-line and ending mid-line.
         let mut part = Vec::new();
-        rows_of(&page, by_line(&page, 3..page.glyphs.len() - 20), &mut part);
+        rows_of(&page, by_line(&page, 3..page.len() - 20), &mut part);
         assert!(!part.is_empty() && part[0].new_page && !part[1].new_page);
         // A range past the end is clipped.
         let mut clipped = Vec::new();
-        rows_of(&page, by_line(&page, 0..page.glyphs.len() + 50), &mut clipped);
+        rows_of(&page, by_line(&page, 0..page.len() + 50), &mut clipped);
         assert_eq!(clipped.len(), 5);
     }
 
@@ -642,8 +643,8 @@ mod tests {
     fn rows_of_on_two_pages_marks_the_first_row_of_each_page() {
         let page = page_of(&[("an exam-", 0.0), ("ple", 0.0)], 700.0);
         let mut rows = Vec::new();
-        rows_of(&page, by_line(&page, 0..page.glyphs.len()), &mut rows);
-        rows_of(&page, by_line(&page, 0..page.glyphs.len()), &mut rows);
+        rows_of(&page, by_line(&page, 0..page.len()), &mut rows);
+        rows_of(&page, by_line(&page, 0..page.len()), &mut rows);
         assert_eq!(rows.iter().map(|r| r.new_page).collect::<Vec<_>>(), [true, false, true, false]);
         assert_eq!(reflow(&rows), "an example an example");
     }
@@ -849,10 +850,10 @@ mod tests {
     #[test]
     fn a_tall_inline_formula_does_not_move_the_line() {
         let mut page = page_of(&[("aaaaa", 0.0), ("bbbbb", 0.0), ("ccccc", 0.0), ("ddddd", 0.0)], 50.0);
-        page.glyphs[5].rect[1] -= 20.0;
-        page.glyphs[5].rect[3] += 20.0;
+        let r = page.at(5).rect;
+        page.set_rect(5, [r[0], r[1] - 20.0, r[2], r[3] + 20.0]);
         let mut rows = Vec::new();
-        rows_of(&page, by_line(&page, 0..page.glyphs.len()), &mut rows);
+        rows_of(&page, by_line(&page, 0..page.len()), &mut rows);
         assert_eq!((rows[1].top, rows[1].bottom), (62.0, 72.0));
         assert_eq!(reflow(&rows), "aaaaa bbbbb ccccc ddddd");
     }
@@ -860,11 +861,11 @@ mod tests {
     #[test]
     fn rotated_text_only_joins_lines() {
         let mut page = page_of(&[("one", 0.0), ("two", 100.0), ("three", 0.0)], 50.0);
-        for glyph in &mut page.glyphs {
-            *glyph = crate::text::TextGlyph::new(glyph.text.clone(), glyph.rect, glyph.quad(), [0.0, 1.0]);
-        }
+        let (line_of, space_before) = (page.line_of.clone(), page.space_before.to_vec());
+        let glyphs = page.glyphs().map(|g| TextGlyph::new(g.text, g.rect, g.quad(), [0.0, 1.0])).collect();
+        page = PageText::from_parts(glyphs, line_of, space_before);
         let mut rows = Vec::new();
-        rows_of(&page, by_line(&page, 0..page.glyphs.len()), &mut rows);
+        rows_of(&page, by_line(&page, 0..page.len()), &mut rows);
         assert!(rows.iter().all(|r| r.rotated));
         assert_eq!(reflow(&rows), "one two three");
     }
@@ -1070,20 +1071,20 @@ mod tests {
         // shared and the glyph order alternates column one, column two, line by line. Each word is one glyph here.
         let left = ["Lorem ipsum dolor sit amet,", "consectetur adipiscing elit,", "sed do eiusmod tempor"];
         let right = ["doleamus animo, cum", "pore dolemus, fieri", "permagna accessio potest,"];
-        let mut text = PageText { glyphs: vec![], line_of: vec![], space_before: vec![] };
+        let mut text = PageText::default();
         for n in 0..3 {
             for (line, x) in [(left[n], 42.5), (right[n], 175.2)] {
                 for (k, word) in line.split(' ').enumerate() {
                     let mut g = glyph('x', x + k as f32 * 20.0, 58.4 + n as f32 * 13.1, 18.0);
                     g.text = word.into();
-                    text.glyphs.push(g);
+                    text.push(g);
                     text.line_of.push(n as u32);
                     text.space_before.push(k > 0);
                 }
             }
         }
         let mut rows = Vec::new();
-        rows_of(&text, by_line(&text, 0..text.glyphs.len()), &mut rows);
+        rows_of(&text, by_line(&text, 0..text.len()), &mut rows);
         assert_eq!(
             reflow(&rows),
             "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor doleamus animo, cum pore dolemus, fieri permagna accessio potest,"

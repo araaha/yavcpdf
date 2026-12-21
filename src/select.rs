@@ -46,7 +46,7 @@ impl Run {
     pub fn rects(&self, text: &PageText) -> Vec<[f32; 4]> {
         let mut out: Vec<(Option<usize>, [f32; 4])> = Vec::new();
         for &i in self.glyphs() {
-            let Some(g) = text.glyphs.get(i) else { continue };
+            let Some(g) = text.glyph(i) else { continue };
             let line = self.layout.line_of(i);
             match out.last_mut() {
                 Some((on, r)) if *on == line => *r = [r[0].min(g.rect[0]), r[1].min(g.rect[1]), r[2].max(g.rect[2]), r[3].max(g.rect[3])],
@@ -104,7 +104,7 @@ pub fn mark_under<'a>(texts: &Texts, runs: &[Run], marks: impl IntoIterator<Item
             .filter_map(|run| Some((run, texts.get(page)?.as_ref()?)))
             .map(|(run, text)| {
                 let under = |&&i: &&usize| {
-                    let Some(g) = text.glyphs.get(i).filter(|g| !g.text.trim().is_empty()) else { return false };
+                    let Some(g) = text.glyph(i).filter(|g| !g.text.trim().is_empty()) else { return false };
                     let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
                     rects.iter().any(|r| (r[0]..r[2]).contains(&x) && (r[1]..r[3]).contains(&y))
                 };
@@ -185,9 +185,9 @@ impl<'a> Lines<'a> {
     fn line_text(&self, group: &Group) -> (String, bool) {
         let mut s = String::new();
         let mut tab = false;
-        let mut previous: Option<&crate::text::TextGlyph> = None;
+        let mut previous: Option<crate::text::Glyph> = None;
         for &i in &group.glyphs {
-            let Some(g) = self.text.glyphs.get(i).filter(|g| !g.text.is_empty()) else { continue };
+            let Some(g) = self.text.glyph(i).filter(|g| !g.text.is_empty()) else { continue };
             if let Some(p) = previous {
                 let (gap, size) = gap_and_size(p, g, group.vertical);
                 if size > 0.0 && gap >= CELL_GAP * size {
@@ -198,7 +198,7 @@ impl<'a> Lines<'a> {
                     s.push(' ');
                 }
             }
-            s.push_str(&g.text);
+            s.push_str(g.text);
             previous = Some(g);
         }
         (s, tab)
@@ -215,10 +215,9 @@ impl<'a> Lines<'a> {
 /// With none of that line among them it stays where it is, on its own line.
 fn move_to_line(items: &mut Vec<(usize, usize)>, text: &PageText, host: usize, line: usize) {
     let Some(from) = items.iter().position(|&(g, _)| g == host) else { return };
-    let centre = |g: usize| text.glyphs.get(g).map_or(0.0, |g| (g.rect[0] + g.rect[2]) / 2.0);
+    let centre = |g: usize| text.glyph(g).map_or(0.0, |g| (g.rect[0] + g.rect[2]) / 2.0);
     let (_, own) = items.remove(from);
-    let on: Vec<usize> =
-        (0..items.len()).filter(|&k| items[k].1 == line && text.glyphs.get(items[k].0).is_some_and(|g| !g.text.is_empty())).collect();
+    let on: Vec<usize> = (0..items.len()).filter(|&k| items[k].1 == line && text.glyph(items[k].0).is_some_and(|g| !g.text.is_empty())).collect();
     let at = match on.iter().rfind(|&&k| centre(items[k].0) <= centre(host)) {
         Some(&k) => k + 1,
         None => on.first().copied().unwrap_or_else(|| from.min(items.len())),
@@ -249,8 +248,7 @@ pub fn has_stacked(layout: &Layout, text: &PageText) -> bool {
         !level && a[2].min(b[2]) - a[0].max(b[0]) > 0.0 && (b[1] - a[3]).abs().min((a[1] - b[3]).abs()) < height(a) * STACKED_ROWS
     };
     layout.lines.iter().enumerate().any(|(k, a)| {
-        let rects: Vec<&[f32; 4]> =
-            a.glyphs.iter().filter_map(|&i| text.glyphs.get(i)).filter(|g| !g.text.trim().is_empty()).map(|g| &g.rect).collect();
+        let rects: Vec<[f32; 4]> = a.glyphs.iter().filter_map(|&i| text.glyph(i)).filter(|g| !g.text.trim().is_empty()).map(|g| g.rect).collect();
         (short(&a.rect) && layout.lines.iter().skip(k + 1).any(|b| short(&b.rect) && stacked(&a.rect, &b.rect)))
             || rects.iter().enumerate().any(|(m, r)| rects.iter().skip(m + 1).any(|q| stacked(r, q)))
     })
@@ -278,7 +276,7 @@ mod tests {
             }
         }
         let n = glyphs.len();
-        PageText { glyphs, line_of: vec![0; n], space_before: vec![false; n] }
+        PageText::from_parts(glyphs, vec![0; n], vec![false; n])
     }
 
     /// Two columns of four lines of twenty glyphs: the left's glyphs are 0..80, the right's 80..160.
@@ -360,15 +358,13 @@ mod tests {
     fn a_cell_gap_copies_as_a_tab_a_word_gap_as_a_space_and_lines_as_lines() {
         let table = page(&[(0.0, 0.0, "ab"), (0.0, 12.0, "cd")], 0.0);
         let mut wide = table.clone();
-        for g in &mut wide.glyphs[1..2] {
-            g.rect[0] += 20.0;
-            g.rect[2] += 20.0;
-        }
+        let r = wide.at(1).rect;
+        wide.set_rect(1, [r[0] + 20.0, r[1], r[2] + 20.0, r[3]]);
         let wide_text = copied(&wide, 0, 3, Shape::Stream, false);
         assert!(wide_text.contains("a\tb"), "{wide_text:?}");
         let mut words = table.clone();
-        words.glyphs[1].rect[0] += 3.0;
-        words.glyphs[1].rect[2] += 3.0;
+        let r = words.at(1).rect;
+        words.set_rect(1, [r[0] + 3.0, r[1], r[2] + 3.0, r[3]]);
         let words_text = copied(&words, 0, 3, Shape::Stream, false);
         assert!(words_text.contains("a b") && !words_text.contains('\t'), "{words_text:?}");
         assert!(words_text.contains("\ncd"), "a line break between the lines: {words_text:?}");
@@ -380,8 +376,8 @@ mod tests {
         let text = copied(&columns, 0, 159, Shape::Stream, false);
         assert!(text.contains("\n\n"), "{text:?}");
         let mut tabbed = page(&[(0.0, 0.0, "ab"), (0.0, 12.0, "cd")], 0.0);
-        tabbed.glyphs[1].rect[0] += 20.0;
-        tabbed.glyphs[1].rect[2] += 20.0;
+        let r = tabbed.at(1).rect;
+        tabbed.set_rect(1, [r[0] + 20.0, r[1], r[2] + 20.0, r[3]]);
         assert_eq!(copied(&tabbed, 0, 3, Shape::Stream, true), copied(&tabbed, 0, 3, Shape::Stream, false), "no reflow over a tab");
     }
 
@@ -390,11 +386,12 @@ mod tests {
         let mut glyphs = Vec::new();
         for r in 0..3 {
             for c in 0..3 {
-                glyphs.extend(page(&[(c as f32 * 60.0, r as f32 * 12.0, "xy")], 0.0).glyphs);
+                let cell = page(&[(c as f32 * 60.0, r as f32 * 12.0, "xy")], 0.0);
+                glyphs.extend(cell.glyphs().map(|g| TextGlyph::new(g.text, g.rect, g.quad(), g.direction())));
             }
         }
         let n = glyphs.len();
-        PageText { glyphs, line_of: vec![0; n], space_before: vec![false; n] }
+        PageText::from_parts(glyphs, vec![0; n], vec![false; n])
     }
 
     #[test]
@@ -417,7 +414,7 @@ mod tests {
         for shape in [Shape::Stream, Shape::Lines] {
             for (a, b) in [(5, 130), (25, 45), (90, 90), (150, 3)] {
                 let runs = covered(&pages, &mut Layouts::default(), (0, a), (0, b), shape, |_| true);
-                let want: String = runs.iter().flat_map(|r| r.glyphs().to_vec()).map(|g| text.glyphs[g].text.to_string()).collect();
+                let want: String = runs.iter().flat_map(|r| r.glyphs().to_vec()).map(|g| text.at(g).text.to_string()).collect();
                 let got: String = copied(&text, a, b, shape, false).chars().filter(|c| !c.is_whitespace()).collect();
                 assert_eq!(got, want, "{shape:?} {a}..{b}");
             }
@@ -441,8 +438,9 @@ mod tests {
     #[test]
     fn touching_glyphs_of_no_size_are_not_apart_by_tabs() {
         let mut flat = page(&[(0.0, 0.0, "abc")], 0.0);
-        for g in &mut flat.glyphs {
-            g.rect[3] = g.rect[1];
+        for i in 0..flat.len() {
+            let r = flat.at(i).rect;
+            flat.set_rect(i, [r[0], r[1], r[2], r[1]]);
         }
         let text = copied(&flat, 0, 2, Shape::Stream, false);
         assert_eq!(text, "abc");
@@ -462,11 +460,13 @@ mod tests {
         // Sixty glyphs of prose with a text-size numerator over a denominator in the middle, all one line to the layout.
         let mut text = page(&[(0.0, 0.0, &"abcdefghijklmnopqrst".repeat(3))], 0.0);
         let prose = text.clone();
-        for g in &mut text.glyphs[30..32] {
-            g.rect = [g.rect[0], g.rect[1] - 5.0, g.rect[2], g.rect[3] - 5.0];
+        for i in 30..32 {
+            let g = text.at(i).rect;
+            text.set_rect(i, [g[0], g[1] - 5.0, g[2], g[3] - 5.0]);
         }
-        for g in &mut text.glyphs[32..34] {
-            g.rect = [g.rect[0] - 12.0, g.rect[1] + 5.0, g.rect[2] - 12.0, g.rect[3] + 5.0];
+        for i in 32..34 {
+            let g = text.at(i).rect;
+            text.set_rect(i, [g[0] - 12.0, g[1] + 5.0, g[2] - 12.0, g[3] + 5.0]);
         }
         let layout = Layout::of(&text);
         assert_eq!(layout.lines.len(), 1, "the fraction is a part of the line");

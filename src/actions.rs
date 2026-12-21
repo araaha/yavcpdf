@@ -1637,7 +1637,7 @@ impl App {
             let (x, y) = ((g[0] + g[2]) / 2.0, (g[1] + g[3]) / 2.0);
             rect[0] <= x && x < rect[2] && rect[1] <= y && y < rect[3]
         };
-        let under: HashSet<usize> = text.glyphs.iter().enumerate().filter(|(_, g)| inside(&g.rect)).map(|(i, _)| i).collect();
+        let under: HashSet<usize> = text.glyphs().enumerate().filter(|(_, g)| inside(&g.rect)).map(|(i, _)| i).collect();
         // Cheap checks first: the whole text is read, and every page's lines built, only for a link that names a reference.
         if under.is_empty() || self.doc.text.iter().any(Option::is_none) {
             return None;
@@ -1719,7 +1719,7 @@ impl App {
             return;
         }
         let Some(text) = self.doc.text.get(page).and_then(|t| t.clone()) else { return };
-        let glyph = text.nearest(at[0], at[1]).filter(|g| text.glyphs.get(*g).is_some_and(|g| touches(g.rect, at)));
+        let glyph = text.nearest(at[0], at[1]).filter(|g| text.glyph(*g).is_some_and(|g| touches(g.rect, at)));
         let Some(glyph) = glyph else {
             self.say("no reference here");
             return;
@@ -2915,7 +2915,7 @@ fn page_with_label(labels: &[&str], wanted: &str, here: usize) -> Option<usize> 
 
 /// The part of a page that the characters `range` of `line` take up.
 fn span_rect(text: &PageText, line: &Line, range: Range<usize>) -> Option<[f32; 4]> {
-    let glyphs = range.filter_map(|i| line.glyphs.get(i)).filter_map(|g| text.glyphs.get(*g));
+    let glyphs = range.filter_map(|i| line.glyphs.get(i)).filter_map(|g| text.glyph(*g));
     glyphs.map(|g| g.rect).reduce(hint::union)
 }
 

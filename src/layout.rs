@@ -6,7 +6,7 @@ use std::collections::BinaryHeap;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use crate::text::{PageText, TextGlyph};
+use crate::text::{Glyph, PageText};
 
 /// Two glyphs share a row when they overlap across the writing direction by this fraction of the shorter one: a script joins the
 /// line of its base, the lines of a paragraph, apart by their leading, do not.
@@ -149,7 +149,7 @@ struct Part {
 impl Layout {
     /// The layout of `text`.
     pub fn of(text: &PageText) -> Layout {
-        let (across, turned): (Vec<usize>, Vec<usize>) = (0..text.glyphs.len()).partition(|&i| text.glyphs[i].direction()[0].abs() >= HORIZONTAL);
+        let (across, turned): (Vec<usize>, Vec<usize>) = (0..text.len()).partition(|&i| text.at(i).direction()[0].abs() >= HORIZONTAL);
         let rows = rows_of(text, &across, [1.0, 0.0]);
         let em = em(text, &across);
         let pieces: Vec<Vec<Piece>> = rows.iter().map(|r| pieces(text, r, em)).collect();
@@ -179,14 +179,14 @@ impl Layout {
     }
     /// The layout of `raws`, lane after lane.
     fn finish(text: &PageText, raws: Vec<Raw>) -> Layout {
-        let n = text.glyphs.len();
+        let n = text.len();
         let mut layout = Layout { line: vec![u32::MAX; n], slot: vec![u32::MAX; n], ..Layout::default() };
         for raw in raws {
             let mut lane = Lane { rect: [0.0; 4], lines: Vec::new() };
             for mut glyphs in raw.lines {
                 let d = heading(text, &glyphs);
                 let along = |i: usize| {
-                    let r = text.glyphs[i].rect;
+                    let r = text.at(i).rect;
                     (r[0] + r[2]) * d[0] + (r[1] + r[3]) * d[1]
                 };
                 glyphs.sort_by(|&a, &b| along(a).total_cmp(&along(b)));
@@ -271,13 +271,13 @@ fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 
 /// The box of the ink of `glyphs`: all of it, or all of the blanks if there is nothing else.
 fn ink(text: &PageText, glyphs: &[usize]) -> [f32; 4] {
-    let rects = |inked: bool| glyphs.iter().map(|&i| &text.glyphs[i]).filter(move |g| blank(g) != inked).map(|g| g.rect);
+    let rects = |inked: bool| glyphs.iter().map(|&i| text.at(i)).filter(move |g| blank(g) != inked).map(|g| g.rect);
     rects(true).reduce(union).or_else(|| rects(false).reduce(union)).unwrap_or_default()
 }
 
 /// The top and bottom of the glyphs `glyphs`.
 fn y_range(text: &PageText, glyphs: impl Iterator<Item = usize>) -> (f32, f32) {
-    glyphs.fold((f32::MAX, f32::MIN), |(top, bottom), i| (top.min(text.glyphs[i].rect[1]), bottom.max(text.glyphs[i].rect[3])))
+    glyphs.fold((f32::MAX, f32::MIN), |(top, bottom), i| (top.min(text.at(i).rect[1]), bottom.max(text.at(i).rect[3])))
 }
 
 /// The band a lane that spans `top` to `bottom` is read after: the last one it overlaps, or else the last that starts above its middle.
@@ -288,14 +288,14 @@ fn place(spans: &[(f32, f32)], top: f32, bottom: f32) -> Option<usize> {
 /// The direction most of `glyphs` are written in, as a unit vector.
 fn heading(text: &PageText, glyphs: &[usize]) -> [f32; 2] {
     let sum = glyphs.iter().fold([0.0f32; 2], |s, &i| {
-        let d = text.glyphs[i].direction();
+        let d = text.at(i).direction();
         [s[0] + d[0], s[1] + d[1]]
     });
     let length = sum[0].hypot(sum[1]);
     if length < 1e-3 { [1.0, 0.0] } else { [sum[0] / length, sum[1] / length] }
 }
 
-fn blank(g: &TextGlyph) -> bool {
+fn blank(g: &Glyph) -> bool {
     g.text.trim().is_empty()
 }
 
@@ -307,7 +307,7 @@ fn is_rtl_char(c: char) -> bool {
 /// Puts back in reading order the runs of digits and Latin letters (and what lies between two of them) of the glyphs of a line that
 /// were reversed whole, so that "2024" in a line of Arabic does not read "4202".
 fn keep_left_to_right_runs(text: &PageText, glyphs: &mut [usize]) {
-    let text_of = |i: usize| text.glyphs[i].text.chars();
+    let text_of = |i: usize| text.at(i).text.chars();
     let ltr = |i: usize| text_of(i).any(|c| c.is_alphanumeric() && !is_rtl_char(c));
     let rtl = |i: usize| text_of(i).any(is_rtl_char);
     let mut at = 0;
@@ -332,7 +332,7 @@ fn keep_left_to_right_runs(text: &PageText, glyphs: &mut [usize]) {
 
 /// Whether most of the ink of `glyphs` is written right to left: by its direction, or by the script of its letters.
 fn is_rtl(text: &PageText, glyphs: &[usize]) -> bool {
-    let inked: Vec<&TextGlyph> = glyphs.iter().map(|&i| &text.glyphs[i]).filter(|g| !blank(g)).collect();
+    let inked: Vec<Glyph> = glyphs.iter().map(|&i| text.at(i)).filter(|g| !blank(g)).collect();
     let right_to_left = inked.iter().filter(|g| g.direction()[0] < -HORIZONTAL || g.text.chars().any(is_rtl_char)).count();
     right_to_left * 2 > inked.len()
 }
@@ -352,7 +352,7 @@ fn fit(a: (f32, f32), b: (f32, f32)) -> f32 {
 }
 
 /// The span glyph `i` covers across the writing direction `u` (a unit vector that points right, or down).
-fn span(g: &TextGlyph, u: [f32; 2]) -> (f32, f32) {
+fn span(g: &Glyph, u: [f32; 2]) -> (f32, f32) {
     if u == [1.0, 0.0] {
         return (g.rect[1], g.rect[3]);
     }
@@ -405,11 +405,8 @@ fn attach(rows: &mut [Row], i: usize, lo: f32, hi: f32) -> bool {
 /// or by themselves.
 fn rows_of(text: &PageText, glyphs: &[usize], u: [f32; 2]) -> Vec<Row> {
     let spans = |blanks: bool| {
-        let mut found: Vec<(usize, f32, f32)> = glyphs
-            .iter()
-            .filter(|&&i| blank(&text.glyphs[i]) == blanks)
-            .map(|&i| (i, span(&text.glyphs[i], u).0, span(&text.glyphs[i], u).1))
-            .collect();
+        let mut found: Vec<(usize, f32, f32)> =
+            glyphs.iter().filter(|&&i| blank(&text.at(i)) == blanks).map(|&i| (i, span(&text.at(i), u).0, span(&text.at(i), u).1)).collect();
         found.sort_by(|a, b| a.1.total_cmp(&b.1));
         found
     };
@@ -434,7 +431,7 @@ fn rows_of(text: &PageText, glyphs: &[usize], u: [f32; 2]) -> Vec<Row> {
 /// The usual height of the inked glyphs of `glyphs` that have one: the height of the page's lines.
 fn em(text: &PageText, glyphs: &[usize]) -> f32 {
     let mut heights: Vec<f32> =
-        glyphs.iter().map(|&i| &text.glyphs[i]).filter(|g| !blank(g)).map(|g| g.rect[3] - g.rect[1]).filter(|&h| h > 0.0).collect();
+        glyphs.iter().map(|&i| text.at(i)).filter(|g| !blank(g)).map(|g| g.rect[3] - g.rect[1]).filter(|&h| h > 0.0).collect();
     heights.sort_by(f32::total_cmp);
     heights.get(heights.len() / 2).copied().unwrap_or(0.0)
 }
@@ -443,7 +440,7 @@ fn em(text: &PageText, glyphs: &[usize]) -> f32 {
 /// row's own height when it is taller than the page's lines).
 fn pieces(text: &PageText, row: &Row, em: f32) -> Vec<Piece> {
     let gap = GUTTER_EMS * em.max(row.hi - row.lo);
-    let mut rects: Vec<[f32; 4]> = row.glyphs.iter().map(|&i| &text.glyphs[i]).filter(|g| !blank(g)).map(|g| g.rect).collect();
+    let mut rects: Vec<[f32; 4]> = row.glyphs.iter().map(|&i| text.at(i)).filter(|g| !blank(g)).map(|g| g.rect).collect();
     rects.sort_by(|a, b| a[0].total_cmp(&b[0]));
     let mut out: Vec<Piece> = Vec::new();
     for r in rects {
@@ -718,7 +715,7 @@ fn parts(text: &PageText, rows: &[Row], at: &[Vec<usize>], gutters: &[Gutter]) -
     for (r, row) in rows.iter().enumerate() {
         let mut segs: Vec<Vec<usize>> = vec![Vec::new(); at[r].len() + 1];
         for &i in &row.glyphs {
-            let x = (text.glyphs[i].rect[0] + text.glyphs[i].rect[2]) / 2.0;
+            let x = (text.at(i).rect[0] + text.at(i).rect[2]) / 2.0;
             segs[at[r].iter().filter(|&&k| gutters[k].middle() < x).count()].push(i);
         }
         let found = segs.into_iter().enumerate().filter(|(_, glyphs)| !glyphs.is_empty());
@@ -845,7 +842,7 @@ fn bands(parts: &mut [Part], at: &[Vec<usize>], order: &[usize]) -> Vec<Vec<Raw>
 /// rows, but each line is read along the way its own glyphs are written.
 fn turned_lanes(text: &PageText, turned: &[usize]) -> Vec<Raw> {
     let unit = |i: usize| {
-        let d = text.glyphs[i].direction();
+        let d = text.at(i).direction();
         if d[0] < -1e-3 || (d[0].abs() <= 1e-3 && d[1] < 0.0) { [-d[0], -d[1]] } else { d }
     };
     let key = |i: usize| (unit(i)[0] * 10.0).round() as i32 * 100 + (unit(i)[1] * 10.0).round() as i32;
@@ -854,7 +851,7 @@ fn turned_lanes(text: &PageText, turned: &[usize]) -> Vec<Raw> {
     let mut out = Vec::new();
     for group in sorted.chunk_by(|&a, &b| key(a) == key(b)) {
         let mut raws: Vec<Raw> = rows_of(text, group, unit(group[0])).into_iter().map(|row| Raw { lines: vec![row.glyphs] }).collect();
-        raws.sort_by(|a, b| text.glyphs[a.lines[0][0]].rect[0].total_cmp(&text.glyphs[b.lines[0][0]].rect[0]));
+        raws.sort_by(|a, b| text.at(a.lines[0][0]).rect[0].total_cmp(&text.at(b.lines[0][0]).rect[0]));
         out.append(&mut raws);
     }
     out
@@ -865,6 +862,7 @@ mod tests {
     use std::ops::Range;
 
     use super::*;
+    use crate::text::TextGlyph;
 
     /// A glyph of 6 by 8 at `(x, y)`, written along `direction`.
     fn glyph(s: &str, x: f32, y: f32, direction: [f32; 2]) -> TextGlyph {
@@ -874,7 +872,7 @@ mod tests {
 
     fn text(glyphs: Vec<TextGlyph>) -> PageText {
         let n = glyphs.len();
-        PageText { glyphs, line_of: vec![0; n], space_before: vec![false; n] }
+        PageText::from_parts(glyphs, vec![0; n], vec![false; n])
     }
 
     /// `count` glyphs in a row from `x`, at height `y`.
@@ -943,8 +941,8 @@ mod tests {
         let layout = Layout::of(&page);
         assert_eq!(layout.lanes.len(), 2);
         let first = &layout.lines[layout.lanes[0].lines[0]];
-        assert!(page.glyphs[first.glyphs[0]].rect[0] > 200.0, "the right column is read first");
-        assert!(page.glyphs[first.glyphs[0]].rect[0] > page.glyphs[*first.glyphs.last().unwrap()].rect[0]);
+        assert!(page.at(first.glyphs[0]).rect[0] > 200.0, "the right column is read first");
+        assert!(page.at(first.glyphs[0]).rect[0] > page.at(*first.glyphs.last().unwrap()).rect[0]);
     }
 
     #[test]
@@ -954,7 +952,7 @@ mod tests {
             ["א", "ב", "ג", "2", "0", "2", "4", "ד", "ה"].iter().enumerate().map(|(c, s)| glyph(s, c as f32 * 6.0, 0.0, [1.0, 0.0])).collect();
         let page = text(glyphs);
         let layout = Layout::of(&page);
-        let read: String = layout.order.iter().map(|&i| page.glyphs[i].text.to_string()).collect();
+        let read: String = layout.order.iter().map(|&i| page.at(i).text.to_string()).collect();
         assert_eq!(read, "הד2024גבא");
     }
 
@@ -1041,8 +1039,8 @@ mod tests {
         let layout = Layout::of(&page);
         assert_eq!(layout.lanes.len(), 2);
         let first = &layout.lines[layout.lanes[0].lines[0]];
-        assert!(page.glyphs[first.glyphs[0]].rect[0] > 200.0);
-        assert!(page.glyphs[first.glyphs[0]].rect[0] > page.glyphs[first.glyphs[19]].rect[0]);
+        assert!(page.at(first.glyphs[0]).rect[0] > 200.0);
+        assert!(page.at(first.glyphs[0]).rect[0] > page.at(first.glyphs[19]).rect[0]);
     }
 
     #[test]

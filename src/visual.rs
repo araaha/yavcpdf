@@ -54,14 +54,14 @@ fn pages_from(texts: &Texts, page: usize, forward: bool) -> Vec<usize> {
 fn words(text: &PageText) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut i = 0;
-    while i < text.glyphs.len() {
-        if text.glyphs[i].text.trim().is_empty() {
+    while i < text.len() {
+        if text.at(i).text.trim().is_empty() {
             i += 1;
             continue;
         }
         let Some((first, last)) = text.word_at(i) else { break };
         i = last.max(i) + 1;
-        if text.glyphs[first..=last].iter().any(|g| g.text.chars().any(char::is_alphanumeric)) {
+        if text.range(first..=last).any(|g| g.text.chars().any(char::is_alphanumeric)) {
             out.push((first, last));
         }
     }
@@ -82,13 +82,13 @@ fn word_slots(text: &PageText, layout: &Layout) -> Vec<(usize, usize)> {
 }
 
 fn x_centre(text: &PageText, i: usize) -> f32 {
-    text.glyphs.get(i).map_or(0.0, |g| (g.rect[0] + g.rect[2]) / 2.0)
+    text.glyph(i).map_or(0.0, |g| (g.rect[0] + g.rect[2]) / 2.0)
 }
 
 /// The glyph of line `line` whose centre is nearest to `x`, a blank only when the line has nothing else.
 fn on_line(text: &PageText, layout: &Layout, line: usize, x: f32) -> Option<usize> {
     let glyphs = &layout.lines.get(line)?.glyphs;
-    let inked = |&&i: &&usize| text.glyphs.get(i).is_some_and(|g| !g.text.trim().is_empty());
+    let inked = |&&i: &&usize| text.glyph(i).is_some_and(|g| !g.text.trim().is_empty());
     let by_distance = |&a: &usize, &b: &usize| (x_centre(text, a) - x).abs().total_cmp(&(x_centre(text, b) - x).abs());
     glyphs.iter().filter(inked).copied().min_by(by_distance).or_else(|| glyphs.iter().copied().min_by(by_distance))
 }
@@ -181,7 +181,7 @@ fn line_edge(texts: &Texts, layouts: &mut Layouts, (page, i): Pos, last: bool) -
 /// caret when it is `None`, and every other motion forgets it. Motions cross pages that have text; with nowhere to go the caret stays.
 fn step(texts: &Texts, layouts: &mut Layouts, at: Pos, motion: Motion, goal_x: Option<f32>) -> (Pos, Option<f32>) {
     let Some(text) = loaded(texts, at.0) else { return (at, None) };
-    let at = (at.0, at.1.min(text.glyphs.len() - 1));
+    let at = (at.0, at.1.min(text.len() - 1));
     let to = match motion {
         Motion::Left => horizontal(texts, layouts, at, false),
         Motion::Right => horizontal(texts, layouts, at, true),
@@ -248,11 +248,10 @@ pub fn line_targets(text: &PageText, page: usize, area: [f32; 4]) -> Vec<Target>
     let mut i = 0;
     while let Some((first, last)) = text.line_at(i) {
         i = last + 1;
-        let glyphs = &text.glyphs[first..=last];
-        if !glyphs.iter().any(|g| g.text.chars().any(char::is_alphanumeric)) {
+        if !text.range(first..=last).any(|g| g.text.chars().any(char::is_alphanumeric)) {
             continue;
         }
-        let Some(rect) = glyphs.iter().map(|g| g.rect).reduce(union) else { continue };
+        let Some(rect) = text.range(first..=last).map(|g| g.rect).reduce(union) else { continue };
         if intersects(rect, area) {
             out.push(Target { label: String::new(), page, rect, kind: TargetKind::Word(first, last) });
         }
@@ -285,7 +284,7 @@ mod tests {
                 space_before.push(c > 0 && line.chars().nth(c - 1) == Some(' '));
             }
         }
-        Some(Arc::new(PageText { glyphs, line_of, space_before }))
+        Some(Arc::new(PageText::from_parts(glyphs, line_of, space_before)))
     }
 
     /// A page from pieces of text at (x, y), glyphs 6 wide and 8 high.
@@ -304,7 +303,7 @@ mod tests {
                 space_before.push(c > 0 && s.chars().nth(c - 1) == Some(' '));
             }
         }
-        Some(Arc::new(PageText { glyphs, line_of, space_before }))
+        Some(Arc::new(PageText::from_parts(glyphs, line_of, space_before)))
     }
 
     /// Two columns of eight lines of running text, a heading across both just over them, and a footer across both just under them.
@@ -321,7 +320,7 @@ mod tests {
 
     /// The first glyph at `x` below `limit` (left of it when `left`) on the line at `y`.
     fn glyph_at(text: &PageText, left: bool, y: f32) -> usize {
-        (0..text.glyphs.len()).find(|&g| (text.glyphs[g].rect[0] < 280.0) == left && text.glyphs[g].rect[1] == y).unwrap()
+        (0..text.len()).find(|&g| (text.at(g).rect[0] < 280.0) == left && text.at(g).rect[1] == y).unwrap()
     }
 
     #[test]
@@ -342,10 +341,10 @@ mod tests {
         let text = texts[0].as_deref().unwrap();
         let foot = glyph_at(text, true, 40.0 + 7.0 * 12.0);
         let (to, x) = step(&texts, (0, foot), Motion::Down, None);
-        let top = text.glyphs[to.1].rect;
-        assert!(top[0] > 280.0 && top[1] < text.glyphs[foot].rect[1], "j went to the head of the right column, not past it: {top:?}");
+        let top = text.at(to.1).rect;
+        assert!(top[0] > 280.0 && top[1] < text.at(foot).rect[1], "j went to the head of the right column, not past it: {top:?}");
         let (back, _) = step(&texts, to, Motion::Up, x);
-        assert_eq!(text.glyphs[back.1].rect[1], text.glyphs[foot].rect[1], "k went back to the foot of the left column");
+        assert_eq!(text.at(back.1).rect[1], text.at(foot).rect[1], "k went back to the foot of the left column");
     }
 
     #[test]
@@ -355,8 +354,8 @@ mod tests {
         let line = glyph_at(text, true, 40.0 + 2.0 * 12.0);
         // Aiming at the right column's x from the left one does not leave the column.
         let (to, _) = step(&texts, (0, line), Motion::Down, Some(320.0));
-        assert!(text.glyphs[to.1].rect[0] < 280.0, "{:?}", text.glyphs[to.1].rect);
-        assert!(text.glyphs[to.1].rect[1] > text.glyphs[line].rect[1]);
+        assert!(text.at(to.1).rect[0] < 280.0, "{:?}", text.at(to.1).rect);
+        assert!(text.at(to.1).rect[1] > text.at(line).rect[1]);
     }
 
     #[test]
@@ -371,9 +370,9 @@ mod tests {
     fn left_and_right_cross_from_one_column_to_the_next() {
         let texts = [two_columns_over_a_footer()];
         let text = texts[0].as_deref().unwrap();
-        let last_left = (0..text.glyphs.len()).rfind(|&g| text.glyphs[g].rect[0] < 280.0 && text.glyphs[g].rect[1] == 40.0 + 7.0 * 12.0).unwrap();
+        let last_left = (0..text.len()).rfind(|&g| text.at(g).rect[0] < 280.0 && text.at(g).rect[1] == 40.0 + 7.0 * 12.0).unwrap();
         let (to, _) = step(&texts, (0, last_left), Motion::Right, None);
-        assert!(text.glyphs[to.1].rect[0] > 280.0 && text.glyphs[to.1].rect[1] == 40.0, "the head of the right column");
+        assert!(text.at(to.1).rect[0] > 280.0 && text.at(to.1).rect[1] == 40.0, "the head of the right column");
         assert_eq!(step(&texts, to, Motion::Left, None).0, (0, last_left));
     }
 
@@ -415,11 +414,11 @@ mod tests {
     #[test]
     fn k_after_j_returns_to_the_same_glyph_wherever_j_went_including_into_another_column() {
         let texts = [two_columns_over_a_footer()];
-        let n = texts[0].as_deref().unwrap().glyphs.len();
+        let n = texts[0].as_deref().unwrap().len();
         let mut moved = 0;
         for g in 0..n {
             // A blank is never a stop of j or k, so it cannot be come back to.
-            if texts[0].as_deref().unwrap().glyphs[g].text.trim().is_empty() {
+            if texts[0].as_deref().unwrap().at(g).text.trim().is_empty() {
                 continue;
             }
             let (down, goal) = step(&texts, (0, g), Motion::Down, None);
@@ -430,7 +429,7 @@ mod tests {
             // Going up from the line below comes back to the line it left; sideways it is the glyph nearest the column it left.
             let (back, _) = step(&texts, down, Motion::Up, goal);
             let text = texts[0].as_deref().unwrap();
-            assert_eq!(text.glyphs[back.1].rect[1], text.glyphs[g].rect[1], "glyph {g} came back on another line");
+            assert_eq!(text.at(back.1).rect[1], text.at(g).rect[1], "glyph {g} came back on another line");
             assert_eq!(back, (0, g), "glyph {g} came back to another glyph");
         }
         assert!(moved > n / 2);

@@ -168,7 +168,7 @@ fn is_down(direction: [f32; 2]) -> bool {
 /// in: across, down, or else slanted.
 pub fn line_boxes(text: &PageText) -> Vec<([f32; 4], [f32; 2])> {
     let bounds = |line: &Line| {
-        let glyphs: Vec<_> = line.glyphs.iter().filter_map(|g| text.glyphs.get(*g)).collect();
+        let glyphs: Vec<_> = line.glyphs.iter().filter_map(|g| text.glyph(*g)).collect();
         let rect = glyphs.iter().map(|g| g.rect).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
         let most = |straight: fn([f32; 2]) -> bool| 2 * glyphs.iter().filter(|g| straight(g.direction())).count() > glyphs.len();
         let direction = if most(is_across) {
@@ -199,7 +199,7 @@ pub fn lines_of(text: &PageText) -> Vec<Line> {
     // The last glyph of the line that is not blank, and whether a word break has come since: some PDFs draw their spaces as
     // glyphs, and a word gap is measured between the words on either side of them.
     let (mut inked, mut broken): (Option<[f32; 4]>, bool) = (None, false);
-    for (index, glyph) in text.glyphs.iter().enumerate() {
+    for (index, glyph) in text.glyphs().enumerate() {
         let number = text.line_of.get(index).copied();
         if current != Some(number) || lines.is_empty() {
             current = Some(number);
@@ -208,7 +208,7 @@ pub fn lines_of(text: &PageText) -> Vec<Line> {
             (inked, broken) = (None, false);
         }
         let Some(line) = lines.last_mut() else { continue };
-        let spaced = text.space_before.get(index).copied().unwrap_or(false);
+        let spaced = text.has_space_before(index);
         if !line.text.is_empty() && spaced {
             line.text.push(' ');
             line.glyphs.push(index);
@@ -1268,11 +1268,11 @@ mod tests {
     #[test]
     fn lines_keep_their_words_and_map_back_to_glyphs() {
         let glyph = |c: &str, y: f32| crate::text::TextGlyph::new(c, [0.0, y, 1.0, y + 1.0], [[0.0; 2]; 4], [1.0, 0.0]);
-        let text = PageText {
-            glyphs: vec![glyph("a", 5.0), glyph("fi", 5.0), glyph("b", 5.0), glyph("c", 9.0)],
-            line_of: vec![0, 0, 0, 1],
-            space_before: vec![false, false, true, false],
-        };
+        let text = PageText::from_parts(
+            vec![glyph("a", 5.0), glyph("fi", 5.0), glyph("b", 5.0), glyph("c", 9.0)],
+            vec![0, 0, 0, 1],
+            vec![false, false, true, false],
+        );
         let lines = lines_of(&text);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].text, "afi b");
@@ -1340,7 +1340,7 @@ mod tests {
         let glyph = |c: &str, x: f32| crate::text::TextGlyph::new(c, [x, 0.0, x + 1.0, 1.0], [[0.0; 2]; 4], [1.0, 0.0]);
         // Spaces of 1 and 1, then a gap of 6 before the last word.
         let xs = [0.0, 2.0, 4.0, 11.0];
-        let text = PageText { glyphs: xs.iter().map(|x| glyph("a", *x)).collect(), line_of: vec![0; 4], space_before: vec![false, true, true, true] };
+        let text = PageText::from_parts(xs.iter().map(|x| glyph("a", *x)).collect(), vec![0; 4], vec![false, true, true, true]);
         let spacing = lines_of(&text)[0].spacing;
         assert!(spacing.is_some_and(|r| r > SET_APART));
         // A single word space has nothing to be compared with.
@@ -1354,11 +1354,11 @@ mod tests {
         let marks = [("a", 0.0), (" ", 1.0), ("b", 2.0), (" ", 3.0), ("c", 4.0), ("d", 11.0)];
         let glyphs: Vec<_> = marks.iter().map(|(c, x)| glyph(c, *x)).collect();
         let n = glyphs.len();
-        let text = PageText { glyphs, line_of: vec![0; n], space_before: vec![false, false, false, false, false, true] };
+        let text = PageText::from_parts(glyphs, vec![0; n], vec![false, false, false, false, false, true]);
         assert!(lines_of(&text)[0].spacing.is_some_and(|r| r > SET_APART));
         // Read right to left, the same gaps are measured alike.
         let flipped: Vec<_> = marks.iter().map(|(c, x)| glyph(c, 20.0 - x)).collect();
-        let text = PageText { glyphs: flipped, ..text };
+        let text = PageText::from_parts(flipped, text.line_of.clone(), text.space_before.to_vec());
         assert!(lines_of(&text)[0].spacing.is_some_and(|r| r > SET_APART));
     }
 

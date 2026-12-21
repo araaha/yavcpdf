@@ -110,7 +110,7 @@ pub fn from_corners(a: [f32; 2], b: [f32; 2]) -> [f32; 4] {
 /// The glyphs of `text` whose centre is inside `rect`, in the order of the page's layout.
 pub fn glyphs_inside(text: &PageText, layout: &Layout, rect: [f32; 4]) -> Vec<usize> {
     let inside = |i: &usize| {
-        text.glyphs.get(*i).is_some_and(|g| {
+        text.glyph(*i).is_some_and(|g| {
             let (x, y) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
             x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3]
         })
@@ -119,12 +119,12 @@ pub fn glyphs_inside(text: &PageText, layout: &Layout, rect: [f32; 4]) -> Vec<us
 }
 
 fn blank(text: &PageText, i: usize) -> bool {
-    text.glyphs.get(i).is_none_or(|g| g.text.trim().is_empty())
+    text.glyph(i).is_none_or(|g| g.text.trim().is_empty())
 }
 
 /// The median width of the glyphs with ink among `glyphs`, or 1 if there is none.
 fn median_width(text: &PageText, glyphs: &[usize]) -> f32 {
-    let mut widths: Vec<f32> = glyphs.iter().filter(|&&i| !blank(text, i)).map(|&i| text.glyphs[i].rect[2] - text.glyphs[i].rect[0]).collect();
+    let mut widths: Vec<f32> = glyphs.iter().filter(|&&i| !blank(text, i)).map(|&i| text.at(i).rect[2] - text.at(i).rect[0]).collect();
     widths.sort_by(f32::total_cmp);
     widths.get(widths.len() / 2).copied().filter(|w| *w > 0.0).unwrap_or(1.0).max(MIN_WIDTH)
 }
@@ -139,7 +139,7 @@ pub fn block_lines(text: &PageText, layout: &Layout, glyphs: &[usize]) -> Vec<St
     let mut previous: Option<usize> = None;
     let mut gap = false;
     for &i in glyphs {
-        let Some(glyph) = text.glyphs.get(i) else { continue };
+        let Some(glyph) = text.glyph(i) else { continue };
         let line = layout.line_of(i);
         if lines.last().is_none_or(|(on, _, _, _)| *on != line || line.is_none()) {
             let direction = line.and_then(|k| layout.lines.get(k)).map_or_else(|| glyph.direction(), |l| l.direction);
@@ -152,13 +152,13 @@ pub fn block_lines(text: &PageText, layout: &Layout, glyphs: &[usize]) -> Vec<St
             continue;
         }
         let Some((_, across, left, out)) = lines.last_mut() else { continue };
-        if let Some(before) = previous.and_then(|p| text.glyphs.get(p)) {
+        if let Some(before) = previous.and_then(|p| text.glyph(p)) {
             let apart = (glyph.rect[0] - before.rect[2]).max(before.rect[0] - glyph.rect[2]);
-            if gap || text.space_before.get(i).copied().unwrap_or(false) || (*across && apart > SPACE * width) {
+            if gap || text.has_space_before(i) || (*across && apart > SPACE * width) {
                 out.push(' ');
             }
         }
-        out.push_str(&glyph.text);
+        out.push_str(glyph.text);
         *left = left.min(glyph.rect[0]);
         previous = Some(i);
         gap = false;
@@ -196,7 +196,7 @@ mod tests {
             glyphs.extend(line.chars().enumerate().map(|(k, c)| glyph(&c.to_string(), x + k as f32 * 6.0, row as f32 * 12.0)));
         }
         let n = glyphs.len();
-        let text = PageText { glyphs, line_of: vec![0; n], space_before: vec![false; n] };
+        let text = PageText::from_parts(glyphs, vec![0; n], vec![false; n]);
         let layout = Layout::of(&text);
         (text, layout)
     }
@@ -211,13 +211,13 @@ mod tests {
         let (inside_small, inside_large) = (glyphs_inside(&text, &layout, small), glyphs_inside(&text, &layout, large));
         assert!(!inside_small.is_empty());
         for &i in &inside_small {
-            let g = text.glyphs[i].rect;
+            let g = text.at(i).rect;
             let (x, y) = ((g[0] + g[2]) / 2.0, (g[1] + g[3]) / 2.0);
             assert!(x >= small[0] && x <= small[2] && y >= small[1] && y <= small[3], "glyph {i} is outside");
             assert!(inside_large.contains(&i), "the larger box lost glyph {i}");
         }
         assert!(inside_large.len() > inside_small.len());
-        assert!(inside_large.len() < text.glyphs.len());
+        assert!(inside_large.len() < text.len());
         let copied = block_text(&text, &layout, &inside_small);
         assert!(!copied.contains('a') && !copied.contains('r'), "{copied}");
     }
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn lines_stay_lines_and_a_gap_is_a_space() {
         let (mut text, _) = page(&[(0.0, "ab"), (0.0, "cd")]);
-        text.glyphs.push(glyph("e", 40.0, 0.0));
+        text.push(glyph("e", 40.0, 0.0));
         text.line_of.push(0);
         text.space_before.push(false);
         let layout = Layout::of(&text);
@@ -261,14 +261,14 @@ mod tests {
                 glyphs.push(turned(c, k as f32 * 20.0, 10.0, d));
             }
             let n = glyphs.len();
-            let text = PageText { glyphs, line_of: vec![0; n], space_before: vec![false; n] };
+            let text = PageText::from_parts(glyphs, vec![0; n], vec![false; n]);
             let layout = Layout::of(&text);
             let lines = block_lines(&text, &layout, &glyphs_inside(&text, &layout, WHOLE));
             assert!(!lines.is_empty());
             assert!(lines.iter().all(|l| !l.starts_with(' ')), "{d:?} {lines:?}");
         }
         let (mut text, _) = page(&[(0.0, "ab")]);
-        text.glyphs.push(TextGlyph::new("c", [1.0e9, 20.0, 1.0e9 + 0.001, 28.0], [[0.0; 2]; 4], [1.0, 0.0]));
+        text.push(TextGlyph::new("c", [1.0e9, 20.0, 1.0e9 + 0.001, 28.0], [[0.0; 2]; 4], [1.0, 0.0]));
         text.line_of.push(0);
         text.space_before.push(false);
         let layout = Layout::of(&text);

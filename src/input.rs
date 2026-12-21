@@ -511,7 +511,7 @@ impl App {
         self.update_selection();
         let Mode::Visual(state) = &self.mode else { return };
         let (page, glyph) = state.caret;
-        let rect = self.doc.text.get(page).and_then(Option::as_ref).and_then(|t| t.glyphs.get(glyph)).map(|g| g.rect);
+        let rect = self.doc.text.get(page).and_then(Option::as_ref).and_then(|t| t.glyph(glyph)).map(|g| g.rect);
         if let Some(rect) = rect.filter(|_| page < self.doc.layout.len()) {
             self.view.reveal(&self.doc.layout, page, rect, self.config.view.follow_centred);
         }

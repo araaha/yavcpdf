@@ -616,7 +616,7 @@ impl App {
         if let Mode::Visual(state) = &self.mode
             && let (page, glyph) = state.caret
             && shown.contains(&page)
-            && let Some(g) = self.doc.text.get(page).and_then(Option::as_ref).and_then(|t| t.glyphs.get(glyph))
+            && let Some(g) = self.doc.text.get(page).and_then(Option::as_ref).and_then(|t| t.glyph(glyph))
         {
             let kind = self.config.view.caret;
             let t = view.transform(&self.doc.layout, page);

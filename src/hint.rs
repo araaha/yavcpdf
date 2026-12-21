@@ -312,20 +312,20 @@ impl HintState {
 pub fn word_targets(text: &PageText, page: usize, area: [f32; 4]) -> Vec<Target> {
     let mut out = Vec::new();
     let mut i = 0;
-    let blank = |g: &crate::text::TextGlyph| g.text.trim().is_empty();
-    while i < text.glyphs.len() {
+    let blank = |g: crate::text::Glyph| g.text.trim().is_empty();
+    while i < text.len() {
         // `word_at` on a blank glyph spans the words on both sides of it, so start on a letter.
-        if blank(&text.glyphs[i]) {
+        if blank(text.at(i)) {
             i += 1;
             continue;
         }
         let Some((first, last)) = text.word_at(i) else { break };
         i = last.max(i) + 1;
         // Separators such as "·" or "|" are not words.
-        if !text.glyphs[first..=last].iter().any(|g| g.text.chars().any(char::is_alphanumeric)) {
+        if !text.range(first..=last).any(|g| g.text.chars().any(char::is_alphanumeric)) {
             continue;
         }
-        let rect = text.glyphs[first..=last].iter().map(|g| g.rect).reduce(union).unwrap_or(text.glyphs[first].rect);
+        let rect = text.range(first..=last).map(|g| g.rect).reduce(union).unwrap_or(text.at(first).rect);
         if intersects(rect, area) {
             out.push(Target { label: String::new(), page, rect, kind: TargetKind::Word(first, last) });
         }
@@ -844,7 +844,7 @@ mod tests {
     fn page() -> PageText {
         let line = |s: &str, y: f32| s.chars().enumerate().map(|(i, c)| glyph(c, i as f32 * 5.0, y)).collect::<Vec<_>>();
         let glyphs: Vec<_> = line("abcd", 0.0).into_iter().chain(line("ef", 20.0)).collect();
-        PageText { glyphs, line_of: vec![0, 0, 0, 0, 1, 1], space_before: vec![false, false, true, false, false, false] }
+        PageText::from_parts(glyphs, vec![0, 0, 0, 0, 1, 1], vec![false, false, true, false, false, false])
     }
 
     #[test]
@@ -886,8 +886,7 @@ mod tests {
     #[test]
     fn blank_glyphs_are_not_words() {
         let mut text = page();
-        text.glyphs[2].text = " ".into();
-        text.glyphs[3].text = " ".into();
+        text.set_texts([(2, " ".to_owned()), (3, " ".to_owned())]);
         let targets = word_targets(&text, 0, [0.0, 0.0, 100.0, 100.0]);
         assert_eq!(targets.len(), 2);
     }
@@ -935,7 +934,7 @@ mod tests {
     fn line_page(s: &str) -> PageText {
         let glyphs: Vec<_> = s.chars().enumerate().map(|(i, c)| glyph(c, i as f32 * 5.0, 0.0)).collect();
         let n = glyphs.len();
-        PageText { glyphs, line_of: vec![0; n], space_before: vec![false; n] }
+        PageText::from_parts(glyphs, vec![0; n], vec![false; n])
     }
 
     const ALL: [f32; 4] = [-100.0, -100.0, 1000.0, 1000.0];
