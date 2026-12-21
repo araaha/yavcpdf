@@ -664,6 +664,10 @@ impl Store {
         Self { dir, key }
     }
 
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
     /// Whether a sidecar is saved under this key.
     pub fn exists(&self) -> bool {
         self.file().exists()

@@ -10,12 +10,13 @@ use egui::{Pos2, Rect, pos2};
 use pdfcraft_render::{Pixels, RenderRequest, RequestKind};
 
 use crate::cache::{TileCache, TileKey};
-use crate::config::Config;
+use crate::config::{Config, Theme};
 use crate::doc::{Doc, OpenFailure, Source, placeholder_pdf};
 use crate::field::Field;
 use crate::form::{FormChange, FormState, HideChange};
 use crate::hint::HintState;
 use crate::keymap::{Keymap, Pending};
+use crate::loading::Task;
 use crate::overview::Overview;
 use crate::protect::Job;
 use crate::scanner::Scanner;
@@ -23,7 +24,7 @@ use crate::search::Search;
 use crate::smart::Reference;
 use crate::store::{self, Annotation, Sidecar, Store, Strokes};
 use crate::text::PageText;
-use crate::view::{Anchor, View};
+use crate::view::{Anchor, Layout, View};
 
 /// How long zooming has to stop for before it counts as over: a slow page waits this long to
 /// re-render, and prefetching to resume.
@@ -360,6 +361,26 @@ pub enum Mode {
     Password(PasswordState),
 }
 
+/// Whether `mode` has something typed, drawn or marked that switching documents would lose, so that a document
+/// read meanwhile waits for it to end.
+fn holds_load(mode: &Mode) -> bool {
+    match mode {
+        Mode::Normal | Mode::Recent(_) | Mode::Info(_) => false,
+        Mode::Toc(state) => state.filtering,
+        Mode::Bookmarks(state) | Mode::Annotations(state) => state.filtering,
+        Mode::Password(state) => state.purpose != Purpose::Open,
+        Mode::Bar(_)
+        | Mode::Hint(_)
+        | Mode::Place(_)
+        | Mode::Visual(_)
+        | Mode::Block(_)
+        | Mode::Edit(_)
+        | Mode::Choice(_)
+        | Mode::AwaitMark(_)
+        | Mode::Sign(_) => true,
+    }
+}
+
 /// What the password menu is asking for.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Purpose {
@@ -690,6 +711,37 @@ impl HotbarState {
     }
 }
 
+/// What asked for a document being opened, which says what to do once it is read.
+#[derive(Clone, Copy, Debug)]
+pub enum After {
+    /// `:e`, the file chooser or the alternate file.
+    Command,
+    /// A row of the recent list, with when and where it was clicked.
+    Recent { clicked: Option<(f64, Pos2)> },
+    /// A reload that was asked for.
+    Reload,
+    /// A reload because the file changed.
+    Watched,
+    /// The password menu.
+    Password,
+}
+
+/// What was asked for of a document being opened.
+struct Request {
+    source: Source,
+    after: After,
+    /// The colours and the page gap it is being read with.
+    theme: Theme,
+    gap: f32,
+}
+
+/// A document as read on its thread, with its store key, or why it didn't open.
+struct Loaded {
+    /// Its file just before it was read.
+    stamp: Stamp,
+    doc: Result<(Doc, String), OpenFailure>,
+}
+
 pub struct App {
     /// For measuring text in the interface font.
     pub ctx: egui::Context,
@@ -775,6 +827,8 @@ pub struct App {
     pub toc_waiting: bool,
     /// What the file chooser picks arrives here, while it is open.
     pub chooser: Option<Receiver<Option<PathBuf>>>,
+    /// The document being opened.
+    loading: Option<Task<Loaded, Request>>,
     pub overview: Option<Overview>,
     /// The references the hints showing stand for.
     pub hint_references: Vec<Reference>,
@@ -971,6 +1025,7 @@ impl App {
             smart: None,
             toc_waiting: false,
             chooser: None,
+            loading: None,
             overview: None,
             hint_references: Vec::new(),
             undo,
@@ -1114,17 +1169,124 @@ impl App {
         self.zoom_changed = Instant::now();
     }
 
-    /// Replaces the document with `path`, keeping the view when it is the same file reloaded.
-    pub fn open(&mut self, ctx: &egui::Context, path: &Path) -> Result<(), String> {
+    /// Starts opening `path`, to replace the document once it is read; `after` says what was asked.
+    pub fn open(&mut self, ctx: &egui::Context, path: &Path, after: After) {
         let same_file = Some(path) == self.doc.path() && !self.locked;
         let password = if same_file { self.doc.password().map(str::to_owned) } else { None };
-        match Doc::open(path, password.as_deref(), &self.render_theme(), self.config.view.page_gap) {
-            Ok(doc) => self.install(ctx, doc, same_file),
-            Err(OpenFailure::NeedsPassword) => self.ask_password(path, None),
-            Err(OpenFailure::WrongPassword) => self.ask_password(path, Some("wrong password")),
-            Err(OpenFailure::Other(e)) => return Err(e),
+        self.load(ctx, Source::File(path.to_owned()), None, password, after);
+    }
+
+    /// Reads a document on a thread, dropping any read still going on: the newest wins.
+    fn load(&mut self, ctx: &egui::Context, source: Source, kept: Option<Arc<Vec<u8>>>, password: Option<String>, after: After) {
+        let (theme, gap) = (self.render_theme(), self.config.view.page_gap);
+        let request = Request { source: source.clone(), after, theme: theme.clone(), gap };
+        let read = move || {
+            let stamp = source.path().and_then(stamp);
+            let doc = Doc::open_keyed(&source, kept.as_ref(), password.as_deref(), &theme, gap);
+            Loaded { stamp, doc }
+        };
+        let repaint = ctx.clone();
+        self.drop_load();
+        match Task::spawn(request, Instant::now(), read, move || repaint.request_repaint()) {
+            Ok(task) => self.loading = Some(task),
+            Err(e) => self.load_failed(after, format!("couldn't start loading: {e}")),
         }
-        Ok(())
+    }
+
+    /// Whether something is unfinished that switching documents would lose: a mode's, or a line being drawn.
+    fn holds_load(&self) -> bool {
+        holds_load(&self.mode) || self.stroke.is_some()
+    }
+
+    /// Gives up the read still going on. A reload given up is still owed.
+    fn drop_load(&mut self) {
+        if self.loading.take().is_some_and(|task| matches!(task.data.after, After::Reload | After::Watched)) {
+            self.watcher.doc_changed.store(true, Ordering::Release);
+        }
+    }
+
+    /// Switches to the document being opened once it is read, unless what asked for it was closed. While
+    /// something is unfinished the result waits, and this says so.
+    fn pump_load(&mut self, ctx: &egui::Context) -> bool {
+        let abandoned = self.loading.as_ref().is_some_and(|task| match task.data.after {
+            After::Recent { .. } => !matches!(self.mode, Mode::Recent(_)),
+            After::Password => !matches!(&self.mode, Mode::Password(s) if s.purpose == Purpose::Open),
+            After::Command | After::Reload | After::Watched => false,
+        });
+        if abandoned {
+            self.drop_load();
+        }
+        let held = self.loading.is_some() && self.holds_load();
+        if !held && let Some((request, result)) = Task::poll(&mut self.loading) {
+            match result.map(|loaded| (loaded.stamp, loaded.doc)) {
+                Ok((stamp, Ok((doc, key)))) => self.switch_to(ctx, request, doc, key, stamp),
+                Ok((_, Err(OpenFailure::NeedsPassword))) => self.load_locked(&request, None),
+                Ok((_, Err(OpenFailure::WrongPassword))) => self.load_locked(&request, Some("wrong password")),
+                Ok((_, Err(OpenFailure::Other(e)))) | Err(e) => self.load_failed(request.after, e),
+            }
+            // The file watcher was passed over while this was being read.
+            ctx.request_repaint();
+        }
+        if let Some(wait) = self.loading.as_mut().and_then(|task| task.tick(Instant::now())) {
+            ctx.request_repaint_after(wait);
+        }
+        held
+    }
+
+    /// What the status bar says while a document takes a while to open.
+    pub fn loading_message(&self) -> Option<String> {
+        self.loading.as_ref().filter(|task| task.slow).map(|task| format!("loading {}...", task.data.source.name()))
+    }
+
+    /// Shows the document read for `request`, whose file was at `read_at` when it was read.
+    fn switch_to(&mut self, ctx: &egui::Context, request: Request, mut doc: Doc, key: String, read_at: Stamp) {
+        let same_file = request.source == self.doc.source && !self.locked;
+        // The colours and the gap may have changed while it was read.
+        let colours = |theme: &Theme| (theme.page, theme.page_text, theme.recolor);
+        let theme = self.render_theme();
+        if colours(&request.theme) != colours(&theme) {
+            doc.apply_theme(&theme);
+        }
+        let gap = self.config.view.page_gap;
+        if request.gap != gap {
+            doc.layout = Layout::new(doc.info.pages.iter().map(|p| [p.width, p.height]).collect(), gap);
+        }
+        self.install_cached(ctx, doc, key, same_file, None);
+        // The watcher only sees changes from now on.
+        if !same_file && request.source.path().and_then(stamp) != read_at {
+            self.watcher.doc_changed.store(true, Ordering::Release);
+            ctx.request_repaint();
+        }
+        match request.after {
+            After::Reload => self.say("reloaded"),
+            After::Recent { clicked } => self.choice_closed = clicked,
+            After::Command | After::Watched | After::Password => {}
+        }
+    }
+
+    /// The document read for `request` wants a password, or another one.
+    fn load_locked(&mut self, request: &Request, notice: Option<&str>) {
+        if matches!(request.after, After::Password) {
+            return self.password_notice("wrong password".to_owned());
+        }
+        let Some(path) = request.source.path() else { return };
+        self.recent_return = matches!(request.after, After::Recent { .. });
+        self.ask_password(path, notice);
+    }
+
+    /// Says why a document didn't open, where it was asked for.
+    fn load_failed(&mut self, after: After, e: String) {
+        match after {
+            After::Password => self.password_notice(e),
+            After::Reload | After::Watched => self.error(format!("reload failed: {e}")),
+            After::Command => self.error(e),
+            After::Recent { .. } => {
+                self.error(e);
+                if let Mode::Recent(state) = &mut self.mode {
+                    state.typed.clear();
+                }
+            }
+        }
     }
 
     /// Opens the password menu for `path`, over what is open.
@@ -1144,13 +1306,7 @@ impl App {
             return self.new_password_submit();
         }
         let (source, kept, password) = (state.source.clone(), state.kept.clone(), state.field.text.clone());
-        let same_file = source == self.doc.source && !self.locked;
-        let notice = match Doc::open_source(&source, kept.as_ref(), Some(&password), &self.render_theme(), self.config.view.page_gap) {
-            Ok(doc) => return self.install(ctx, doc, same_file),
-            Err(OpenFailure::Other(e)) => e,
-            Err(_) => "wrong password".to_owned(),
-        };
-        self.password_notice(notice);
+        self.load(ctx, source, kept, Some(password), After::Password);
     }
 
     fn password_notice(&mut self, notice: String) {
@@ -1194,24 +1350,23 @@ impl App {
         }
     }
 
-    /// Makes `doc`, opened from a file or from standard input, the document shown. `same_file` keeps the view, as
-    /// for a reload.
-    fn install(&mut self, ctx: &egui::Context, doc: Doc, same_file: bool) {
-        self.install_cached(ctx, doc, same_file, None);
-    }
-
     /// Goes back to the parked document if it is the one `path` names and its file has not changed since.
     pub fn unpark(&mut self, ctx: &egui::Context, path: &Path) -> bool {
         let Some(parked) = self.parked.take_if(|p| p.doc.path() == Some(path) && p.modified.is_some() && p.modified == modified(path)) else {
             return false;
         };
-        self.install_cached(ctx, parked.doc, false, Some(parked.cache));
+        self.drop_load();
+        self.install_cached(ctx, parked.doc, parked.key, false, Some(parked.cache));
         true
     }
 
-    /// As `install`, showing the pages already rendered in `cache` when there are some.
-    fn install_cached(&mut self, ctx: &egui::Context, doc: Doc, same_file: bool, cache: Option<TileCache>) {
+    /// Makes `doc`, whose contents have the store key `key`, the document shown. `same_file` keeps the view, as
+    /// for a reload. The pages already rendered in `cache` are shown when there are some.
+    fn install_cached(&mut self, ctx: &egui::Context, doc: Doc, key: String, same_file: bool, cache: Option<TileCache>) {
         self.leave_edit();
+        let left_key = self.store.key().to_owned();
+        // A change to the file being left that was not looked at yet.
+        let stale = self.watcher.doc_changed.load(Ordering::Acquire);
         let source = doc.source.clone();
         // Another document starts with the window as it was, not as the presentation made it.
         if !same_file {
@@ -1220,7 +1375,6 @@ impl App {
         self.save();
         self.locked = false;
         self.blank = false;
-        let key = store::content_key(&doc.bytes);
         if same_file {
             self.store = match self.store.clone().moved_to(key, &self.side) {
                 Ok(moved) => moved,
@@ -1264,6 +1418,9 @@ impl App {
         self.toc_waiting = false;
         self.overview = None;
         self.view.zoom_hold = None;
+        // A stroke or a drag under way belongs to the document left.
+        self.stroke = None;
+        self.drag_anchor = None;
         self.mode = Mode::Normal;
         self.choice_closed = None;
         self.choice_opened = None;
@@ -1276,10 +1433,10 @@ impl App {
         self.parked = match left.path() {
             Some(path) if !same_file && self.previous.as_deref() == Some(path) => {
                 // Nothing it was asked for is needed while it is aside.
-                let at = modified(path);
+                let at = if stale { None } else { modified(path) };
                 left.pool.set_queue(Vec::new());
                 left.idle_text_pool();
-                Some(Parked { modified: at, doc: left, cache: rendered })
+                Some(Parked { modified: at, doc: left, key: left_key, cache: rendered })
             }
             _ => None,
         };
@@ -1361,13 +1518,12 @@ impl App {
         if self.watcher.config_changed.swap(false, Ordering::AcqRel) {
             self.reload_config(ctx);
         }
-        // Behind the password menu there is nothing to reload; the change is looked at once it closes.
-        if !matches!(self.mode, Mode::Password(_)) && self.watcher.doc_changed.swap(false, Ordering::AcqRel) {
+        // Behind the password menu there is nothing to reload; the change is looked at once it closes, and
+        // one made while a document is being opened once that is over.
+        if self.loading.is_none() && !matches!(self.mode, Mode::Password(_)) && self.watcher.doc_changed.swap(false, Ordering::AcqRel) {
             let Some(path) = self.doc.path().map(Path::to_owned) else { return };
             // A broken file is usually a build in progress: keep showing what is open.
-            if let Err(e) = self.open(ctx, &path) {
-                self.error(format!("reload failed: {e}"));
-            }
+            self.open(ctx, &path, After::Watched);
         }
     }
 
@@ -1610,12 +1766,17 @@ impl eframe::App for App {
         self.pump_structure();
         self.pump_contents();
         self.pump_chooser(&ctx);
+        let load_held = self.pump_load(&ctx);
         self.pump_form(&ctx);
         self.pump_image(&ctx);
         self.prepare_hints();
         self.settle_zoom(&ctx);
         self.frame(ui);
         self.portal_viewport(&ctx);
+        // What held a finished load may have ended since, as by a click: another frame picks it up.
+        if load_held && !self.holds_load() {
+            ctx.request_repaint();
+        }
         self.size_text_pool(&ctx);
         self.send_requests();
         self.housekeeping(&ctx);
@@ -2006,9 +2167,9 @@ mod locked_load_tests {
         assert_eq!((state.title().as_str(), state.hint()), ("stdin", "password"));
         let kept = state.kept.as_ref().expect("the bytes are kept");
         let theme = config.active_theme();
-        let wrong = Doc::open_source(&state.source, Some(kept), Some("nope"), theme, 8.0);
+        let wrong = Doc::open_keyed(&state.source, Some(kept), Some("nope"), theme, 8.0);
         assert_eq!(wrong.err(), Some(OpenFailure::WrongPassword));
-        let right = Doc::open_source(&state.source, Some(kept), Some("pw"), theme, 8.0).unwrap();
+        let (right, _) = Doc::open_keyed(&state.source, Some(kept), Some("pw"), theme, 8.0).unwrap();
         assert_eq!(right.password(), Some("pw"));
         assert_eq!(right.source, Source::Stdin);
         assert!(listing(&data).is_empty(), "a locked load wrote {:?}", listing(&data));
@@ -2260,6 +2421,8 @@ mod problem_tests {
 /// A document put aside when another was opened, to go back to.
 pub struct Parked {
     doc: Doc,
+    /// The store key of its contents.
+    key: String,
     cache: TileCache,
     /// When its file was last changed, as it was put aside.
     modified: Option<std::time::SystemTime>,

@@ -26,6 +26,7 @@ mod info;
 mod input;
 mod keymap;
 mod layout;
+mod loading;
 mod menu;
 mod overview;
 mod panel;

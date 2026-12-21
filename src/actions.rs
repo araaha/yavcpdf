@@ -12,8 +12,8 @@ use egui::Pos2;
 use pdfcraft_render::LinkTarget;
 
 use crate::app::{
-    App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, MarkedText, Mode, NewMarks, PasswordState, PendingPortal,
-    PlaceItem, PlaceState, Selection, SignPad, SignPlace, TocState, Tool, markup_style,
+    After, App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, MarkedText, Mode, NewMarks, PasswordState,
+    PendingPortal, PlaceItem, PlaceState, Selection, SignPad, SignPlace, TocState, Tool, markup_style,
 };
 use crate::block::{self, Block, Reach};
 use crate::config::{Theme, expand_home};
@@ -502,9 +502,7 @@ impl App {
         if self.unpark(ctx, &path) {
             return;
         }
-        if let Err(e) = self.open(ctx, &path) {
-            self.error(e);
-        }
+        self.open(ctx, &path, After::Command);
     }
 
     fn jump_history(&mut self, back: bool, count: u32) {
@@ -1862,11 +1860,7 @@ impl App {
                 let Some(path) = self.doc.path().map(Path::to_owned) else {
                     return self.say("a document read from standard input can't be reloaded");
                 };
-                match self.open(ctx, &path) {
-                    Ok(()) if matches!(self.mode, Mode::Password(_)) => {}
-                    Ok(()) => self.say("reloaded"),
-                    Err(e) => self.error(format!("reload failed: {e}")),
-                }
+                self.open(ctx, &path, After::Reload);
             }
             Action::Yank => self.yank(ctx),
             _ => {}
@@ -2679,9 +2673,7 @@ impl App {
         }
         let path = expand_home(argument);
         let path = std::fs::canonicalize(&path).map_or(path, crate::strip_verbatim);
-        if let Err(e) = self.open(ctx, &path) {
-            self.error(e);
-        }
+        self.open(ctx, &path, After::Command);
     }
 
     /// Asks the desktop's file chooser for a document, through its portal when it has one. That
@@ -2725,11 +2717,7 @@ impl App {
         };
         self.chooser = None;
         match answer {
-            Some(path) => {
-                if let Err(e) = self.open(ctx, &path) {
-                    self.error(e);
-                }
-            }
+            Some(path) => self.open(ctx, &path, After::Command),
             None => self.say("no file chosen"),
         }
     }

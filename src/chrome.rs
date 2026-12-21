@@ -152,7 +152,7 @@ impl App {
             "pending" => plain(self.pending_text()),
             "search" => self.search_field(),
             "selection" => plain(self.selection_status()),
-            "message" => (self.message().to_owned(), Some(self.message_role())),
+            "message" => self.message_field(),
             _ => plain(String::new()),
         }
     }
@@ -163,6 +163,14 @@ impl App {
         let Some(s) = self.search.as_ref() else { return (String::new(), None) };
         // Only the counter: no query, no label, and nothing at all without a match.
         (s.counter((layout.rotation != 0).then_some(&crate::search::shown_top_left(layout) as _)), None)
+    }
+
+    /// The message, or while a document is slow to open, that it is loading.
+    fn message_field(&self) -> Value {
+        match self.loading_message() {
+            Some(loading) => (loading, Some(Role::Info)),
+            None => (self.message().to_owned(), Some(self.message_role())),
+        }
     }
 
     /// The role that colours the message in the status bar: its severity.

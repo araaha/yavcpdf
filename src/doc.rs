@@ -458,18 +458,28 @@ fn open_error(error: craft_pdf::OpenError, with_password: bool) -> OpenError {
 }
 
 impl Doc {
-    pub fn open(path: &Path, password: Option<&str>, theme: &Theme, gap: f32) -> Result<Self, OpenFailure> {
-        let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenFailure::Other(format!("{}: {e}", path.display())))?);
-        Self::from_bytes(&Source::File(path.to_owned()), bytes, password, theme, gap)
-    }
-
-    /// Opens `source` again with `password`. Standard input can't be read twice, so its `kept` bytes are used.
-    pub fn open_source(source: &Source, kept: Option<&Arc<Vec<u8>>>, password: Option<&str>, theme: &Theme, gap: f32) -> Result<Self, OpenFailure> {
-        match (source, kept) {
-            (Source::File(path), _) => Self::open(path, password, theme, gap),
-            (Source::Stdin, Some(bytes)) => Self::from_bytes(source, bytes.clone(), password, theme, gap),
-            (Source::Stdin, None) => Err(OpenFailure::Other("standard input can't be read again".to_owned())),
-        }
+    /// Opens `source`, whose bytes are `kept` when it can't be read again, along with the store key of
+    /// its contents.
+    pub fn open_keyed(
+        source: &Source,
+        kept: Option<&Arc<Vec<u8>>>,
+        password: Option<&str>,
+        theme: &Theme,
+        gap: f32,
+    ) -> Result<(Self, String), OpenFailure> {
+        let bytes = match (source, kept) {
+            (Source::File(path), _) => Arc::new(std::fs::read(path).map_err(|e| OpenFailure::Other(format!("{}: {e}", path.display())))?),
+            (Source::Stdin, Some(bytes)) => bytes.clone(),
+            (Source::Stdin, None) => return Err(OpenFailure::Other("standard input can't be read again".to_owned())),
+        };
+        // The hash and the parsing don't depend on each other.
+        let hashing = {
+            let bytes = bytes.clone();
+            std::thread::spawn(move || crate::store::content_key(&bytes))
+        };
+        let doc = Self::from_bytes(source, bytes, password, theme, gap)?;
+        let key = hashing.join().map_err(|_| OpenFailure::Other(format!("{}: couldn't hash the document", source.label())))?;
+        Ok((doc, key))
     }
 
     /// Opens the document `bytes`, which were read from `source`. Only the page tree is read before it returns; the rest
@@ -1099,7 +1109,7 @@ mod tests {
             }
         }
         let config = Config::load_str("").unwrap();
-        match Doc::open(Path::new("/nonexistent/zz.pdf"), None, config.active_theme(), 8.0) {
+        match Doc::open_keyed(&Source::File("/nonexistent/zz.pdf".into()), None, None, config.active_theme(), 8.0) {
             Err(OpenFailure::Other(m)) => assert!(m.starts_with("/nonexistent/zz.pdf: "), "{m}"),
             other => panic!("{:?}", other.err()),
         }

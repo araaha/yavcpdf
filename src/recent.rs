@@ -1,9 +1,9 @@
 //! The list of recent documents, shown over the blank page and by `:recent`.
 use std::path::{Path, PathBuf};
 
-use egui::{CursorIcon, Response};
+use egui::{CursorIcon, Pos2, Response};
 
-use crate::app::{App, Mode};
+use crate::app::{After, App, Mode};
 use crate::hint;
 use crate::keymap::{Action, Stroke};
 use crate::store;
@@ -79,20 +79,15 @@ impl App {
         RecentState::new(files, &self.config.hints.alphabet, &self.keymap.typed_by(&PASSED_ON))
     }
 
-    /// Opens a row. A file that won't open leaves the list as it was, with the reason in the status bar.
-    fn recent_go(&mut self, ctx: &egui::Context, row: usize) {
-        let Mode::Recent(state) = &self.mode else { return };
+    /// Opens a row, `clicked` when and where when it was. The list stays until the file is read, and a
+    /// file that won't open leaves it, with the reason in the status bar.
+    fn recent_go(&mut self, ctx: &egui::Context, row: usize, clicked: Option<(f64, Pos2)>) {
+        let Mode::Recent(state) = &mut self.mode else { return };
         let Some(path) = state.files.get(row).cloned() else { return };
-        self.recent_return = true;
-        if let Err(e) = self.open(ctx, &path) {
-            self.recent_return = false;
-            self.error(e);
-            if let Mode::Recent(state) = &mut self.mode {
-                state.typed.clear();
-            }
-        } else if !matches!(self.mode, Mode::Password(_)) {
-            self.recent_return = false;
-        }
+        state.selected = row;
+        state.typed.clear();
+        self.recent_return = false;
+        self.open(ctx, &path, After::Recent { clicked });
     }
 
     pub fn recent_key(&mut self, ctx: &egui::Context, stroke: &Stroke) {
@@ -108,7 +103,7 @@ impl App {
             state.typed.pop();
         } else if stroke.is("cr") {
             let row = state.selected;
-            self.recent_go(ctx, row);
+            self.recent_go(ctx, row, None);
         } else if stroke.is_ctrl("n") || stroke.is("down") || stroke.text() == Some('j') {
             state.selected = (state.selected + 1).min(last);
         } else if stroke.is_ctrl("p") || stroke.is("up") || stroke.text() == Some('k') {
@@ -118,7 +113,7 @@ impl App {
             if !state.labels.iter().any(|l| l.starts_with(&state.typed)) {
                 state.typed.pop();
             } else if let Some(row) = state.labels.iter().position(|l| *l == state.typed) {
-                self.recent_go(ctx, row);
+                self.recent_go(ctx, row, None);
             }
         } else if self.keymap.is(stroke, Action::Command) {
             self.mode = Mode::Normal;
@@ -141,11 +136,8 @@ impl App {
         }
         let hit = (layout.first..state.files.len()).take(layout.fits).find(|&i| Self::list_row_rect(&layout, i).contains(at));
         if let Some(row) = hit {
-            self.recent_go(ctx, row);
-            if matches!(self.mode, Mode::Normal) {
-                // Opened by a click: its double click must not land on the new page.
-                self.choice_closed = Some((ctx.input(|i| i.time), at));
-            }
+            // Opened by a click: its double click must not land on the new page.
+            self.recent_go(ctx, row, Some((ctx.input(|i| i.time), at)));
         }
     }
 }

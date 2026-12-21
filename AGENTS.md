@@ -118,6 +118,7 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
 - `text.rs`: a page's text as it is kept: PdfCraft's, made compact when it arrives, with what selection, search and copy ask of it
 - `search.rs`, `hint.rs`, `smart.rs`, `overview.rs`, `contents.rs`, `bookmarks.rs`, `recent.rs`,
   `present.rs`, `reflow.rs`, `info.rs`, `history.rs`: one feature each
+- `loading.rs`: work on a thread whose result is picked up later: a document being opened
 - `scanner.rs`: the threads that match a search's pages, off the UI thread
 - `form.rs`, `export.rs`, `protect.rs`: forms, and writing copies of the PDF
 

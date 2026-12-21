@@ -663,6 +663,14 @@ the [XDG portal](https://flatpak.github.io/xdg-desktop-portal/) when there is
 one, so a backend such as `xdg-desktop-portal-termfilechooser` works. If you
 cancel, or no chooser can be shown, it says "no file chosen".
 
+You can keep reading while another file opens. It takes the place of the current
+one when it is ready. A slow one shows "loading" and its name in the status bar.
+
+- If you open something else before it is ready, only the newer one opens.
+- The new document waits until you finish what you are typing or drawing.
+- Closing the recent files list or the password menu cancels what you picked in
+  it.
+
 <kbd>Ctrl</kbd>+<kbd>^</kbd> (also <kbd>Ctrl</kbd>+<kbd>6</kbd>) switches back
 to the document you had open before, where you left it. Press it again to come
 back. The previous document stays in memory, so switching is instant unless its
