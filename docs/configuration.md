@@ -252,3 +252,7 @@ A file keeps its data when it's moved, and when it's rebuilt at the same path.
 
 Your searches are shared by all documents, in `search_history` in the same
 folder, readable only by you. Delete the file to forget them.
+
+The size your window had when it opened is kept in `window` in the same folder,
+so the next start can get the pages ready sooner. It does not change the size the
+window opens at. You can delete the file at any time.

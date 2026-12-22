@@ -767,6 +767,8 @@ pub struct App {
     pub zoom_changed: Instant,
     pub fit: Option<Fit>,
     started: bool,
+    /// Whether this launch's window has been saved for the next one: only the first frame's is.
+    window_saved: bool,
     start_page: Option<usize>,
 
     pub cache: TileCache,
@@ -871,6 +873,56 @@ pub struct Opened {
     pub locked: Option<PasswordState>,
     /// Set when there is no document to open: `doc` is then a blank page, and nothing of it is saved.
     pub blank: bool,
+    /// What the render workers were sent before the window was there.
+    pub requested: Vec<RenderRequest>,
+}
+
+/// Turns and pairs the pages, and numbers them, as saved for the document.
+fn lay_out(doc: &mut Doc, side: &Sidecar, config: &Config) {
+    doc.layout.set_rotation(side.rotation.into());
+    doc.set_label_offset(side.label_offset);
+    doc.layout.set_two_page(side.two_page.unwrap_or(config.view.two_page), side.cover_alone.unwrap_or(config.view.cover_alone));
+}
+
+/// The part of the window's content that shows the document: all but the status bar.
+fn view_rect(area: Rect, statusbar_visible: bool, config: &Config) -> Rect {
+    let bar = if statusbar_visible { crate::chrome::bar_height(config) } else { 0.0 };
+    Rect::from_min_max(area.min, pos2(area.max.x, area.max.y - bar))
+}
+
+/// The zoom that fits the current page of `view` to it.
+fn fit_zoom(fit: Fit, view: &View, layout: &Layout, config: &Config) -> f32 {
+    let [w, h] = layout.row_size(view.current_page(layout));
+    let zoom = match fit {
+        Fit::Width => view.rect.width() * config.view.fit_width_ratio / w,
+        Fit::Height => view.rect.height() / h,
+    };
+    zoom.clamp(config.view.min_zoom, config.view.max_zoom)
+}
+
+/// Sets up `view`, whose area is known, as a document is first shown: at its saved zoom and place, or else fitted, and then
+/// at `page` if one is given. Returns the fit that stays on.
+fn first_view(view: &mut View, layout: &Layout, side: &Sidecar, config: &Config, fit: Option<Fit>, page: Option<usize>) -> Option<Fit> {
+    let restore = config.view.restore_position;
+    let fit = match (restore.then_some(side.zoom).flatten(), restore.then_some(side.anchor).flatten()) {
+        (Some(zoom), Some(anchor)) => {
+            view.zoom = zoom.clamp(config.view.min_zoom, config.view.max_zoom);
+            view.go_to(layout, anchor);
+            None
+        }
+        _ => {
+            if let Some(fit) = fit {
+                view.set_zoom(fit_zoom(fit, view, layout, config), layout);
+            }
+            fit
+        }
+    };
+    if let Some(page) = page {
+        let x = layout.x_for(page, view.x, view.rect.width() / view.zoom);
+        let top = layout.row_anchor(page, x);
+        view.go_to(layout, top);
+    }
+    fit
 }
 
 impl Opened {
@@ -899,7 +951,7 @@ impl Opened {
             let bytes = bytes.clone();
             std::thread::spawn(move || store::content_key(&bytes))
         };
-        let doc = match Doc::from_bytes(&source, bytes, password, config.active_theme(), config.view.page_gap) {
+        let mut doc = match Doc::from_bytes(&source, bytes, password, config.active_theme(), config.view.page_gap) {
             Ok(doc) => doc,
             Err(failure @ (OpenFailure::NeedsPassword | OpenFailure::WrongPassword)) => {
                 let notice = (failure == OpenFailure::WrongPassword).then_some("wrong password");
@@ -911,7 +963,8 @@ impl Opened {
         let key = hashing.join().map_err(|_| format!("{}: couldn't hash the document", source.label()))?;
         let store = Store::new(data_dir, key);
         let (side, load_warning) = store.load(doc.path());
-        Ok(Self { doc, store, side, load_warning, locked: None, blank: false })
+        lay_out(&mut doc, &side, config);
+        Ok(Self { doc, store, side, load_warning, locked: None, blank: false, requested: Vec::new() })
     }
 
     /// A blank page named for `source`, with the password menu over it. Nothing of it is ever
@@ -919,13 +972,15 @@ impl Opened {
     fn locked(data_dir: PathBuf, source: &Source, kept: Option<Arc<Vec<u8>>>, notice: Option<&str>, config: &Config) -> Result<Self, String> {
         let bytes = Arc::new(placeholder_pdf());
         let store = Store::new(data_dir, store::content_key(&bytes));
-        let doc = Doc::from_bytes(source, bytes, None, config.active_theme(), config.view.page_gap).map_err(|e| e.to_string())?;
+        let mut doc = Doc::from_bytes(source, bytes, None, config.active_theme(), config.view.page_gap).map_err(|e| e.to_string())?;
         let state = match (source, kept) {
             (Source::File(path), _) => PasswordState::new(path.clone(), notice),
             (Source::Stdin, Some(bytes)) => PasswordState::stdin(bytes, notice),
             (Source::Stdin, None) => return Err("standard input was not kept".to_owned()),
         };
-        Ok(Self { doc, store, side: Sidecar::default(), load_warning: None, locked: Some(state), blank: false })
+        let side = Sidecar::default();
+        lay_out(&mut doc, &side, config);
+        Ok(Self { doc, store, side, load_warning: None, locked: Some(state), blank: false, requested: Vec::new() })
     }
 
     /// A blank page standing for no document at all. Nothing of it is ever saved.
@@ -933,6 +988,20 @@ impl Opened {
         let mut opened = Self::locked(data_dir, &Source::File(PathBuf::new()), None, None, config)?;
         (opened.locked, opened.blank) = (None, true);
         Ok(opened)
+    }
+
+    /// Asks for the first pages' renders before the window is there, taking it to be as the last launch found it. A wrong
+    /// guess only loses time: the first frame asks for what it shows, and the rest is dropped.
+    pub fn render_ahead(&mut self, config: &Config, start_page: Option<usize>) {
+        if self.blank || self.locked.is_some() {
+            return;
+        }
+        let Some(window) = store::load_window(self.store.dir()) else { return };
+        let mut view = View::new();
+        view.rect = view_rect(Rect::from_min_size(Pos2::ZERO, window.size.into()), config.statusbar.visible, config);
+        first_view(&mut view, &self.doc.layout, &self.side, config, Some(Fit::Width), start_page);
+        self.requested = crate::draw::first_requests(&self.doc.layout, &view, window.pixels_per_point);
+        self.doc.set_render_queue(self.requested.clone());
     }
 }
 
@@ -945,10 +1014,7 @@ impl App {
         start_page: Option<usize>,
         warning: Option<String>,
     ) -> Self {
-        let Opened { mut doc, store, mut side, load_warning, locked, blank } = opened;
-        doc.layout.set_rotation(side.rotation.into());
-        doc.set_label_offset(side.label_offset);
-        doc.layout.set_two_page(side.two_page.unwrap_or(config.view.two_page), side.cover_alone.unwrap_or(config.view.cover_alone));
+        let Opened { doc, store, mut side, load_warning, locked, blank, requested } = opened;
         if locked.is_none()
             && !blank
             && let Some(path) = doc.path()
@@ -990,10 +1056,11 @@ impl App {
             zoom_changed: now,
             fit: Some(Fit::Width),
             started: false,
+            window_saved: false,
             start_page: start_page.filter(|_| !blank),
             cache: TileCache::default(),
             wants: Vec::new(),
-            queued: Vec::new(),
+            queued: requested,
             queued_text: Vec::new(),
             slow_pages: HashSet::new(),
             locked: locked.is_some() || blank,
@@ -1136,36 +1203,20 @@ impl App {
     /// Sets up the view on the first frame, when the window's size is known.
     fn start(&mut self) {
         self.started = true;
-        let restore = self.config.view.restore_position;
-        match (restore.then_some(self.side.zoom).flatten(), restore.then_some(self.side.anchor).flatten()) {
-            (Some(zoom), Some(anchor)) => {
-                self.fit = None;
-                self.view.zoom = zoom.clamp(self.config.view.min_zoom, self.config.view.max_zoom);
-                self.view.go_to(&self.doc.layout, anchor);
-            }
-            _ => self.apply_fit(),
-        }
         // Behind the password menu the page asked for isn't there yet.
-        if !self.locked
-            && let Some(page) = self.start_page.take()
-        {
-            let x = self.doc.layout.x_for(page, self.view.x, self.view.rect.width() / self.view.zoom);
-            let top = self.doc.layout.row_anchor(page, x);
-            self.view.go_to(&self.doc.layout, top);
+        let page = if self.locked { None } else { self.start_page.take() };
+        self.fit = first_view(&mut self.view, &self.doc.layout, &self.side, &self.config, self.fit, page);
+        if self.fit.is_some() {
+            self.zoom_changed = Instant::now();
         }
         self.render_zoom = self.view.zoom;
     }
 
     /// Fits the current page to the window, if a fit is on.
     pub fn apply_fit(&mut self) {
-        let page = self.view.current_page(&self.doc.layout);
-        let [w, h] = self.doc.layout.row_size(page);
-        let zoom = match self.fit {
-            Some(Fit::Width) => self.view.rect.width() * self.config.view.fit_width_ratio / w,
-            Some(Fit::Height) => self.view.rect.height() / h,
-            None => return,
-        };
-        self.view.set_zoom(zoom.clamp(self.config.view.min_zoom, self.config.view.max_zoom), &self.doc.layout);
+        let Some(fit) = self.fit else { return };
+        let zoom = fit_zoom(fit, &self.view, &self.doc.layout, &self.config);
+        self.view.set_zoom(zoom, &self.doc.layout);
         self.zoom_changed = Instant::now();
     }
 
@@ -1705,10 +1756,15 @@ impl App {
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let area = ctx.content_rect();
-        let bar = if self.statusbar_visible { crate::chrome::bar_height(&self.config) } else { 0.0 };
-        let rect = Rect::from_min_max(area.min, pos2(area.max.x, area.max.y - bar));
+        let rect = view_rect(area, self.statusbar_visible, &self.config);
         let resized = self.view.rect.size() != rect.size();
         self.view.rect = rect;
+        if !std::mem::replace(&mut self.window_saved, true) {
+            let window = store::Window { size: area.size().into(), pixels_per_point: ctx.pixels_per_point() };
+            // Off the UI thread: the write waits for the disk. One cut short only costs the next launch its guess.
+            let dir = self.store.dir().to_owned();
+            std::thread::spawn(move || store::remember_window(&dir, window));
+        }
         if !self.started {
             self.start();
         } else if resized && self.presentation.is_none() {
@@ -2483,5 +2539,93 @@ mod tests {
         assert_eq!(selection.ends(), ((0, 9), (0, 2)));
         assert_eq!(selection, Selection::new((0, 2), (0, 9), Shape::Stream), "the same glyphs are the same selection");
         assert_ne!(selection, Selection::new((0, 2), (0, 9), Shape::Lines));
+    }
+}
+
+#[cfg(test)]
+mod render_ahead_tests {
+    use super::{App, Opened};
+    use crate::config::Config;
+    use crate::doc::Source;
+    use crate::store::{self, Sidecar, Store, Window};
+    use crate::view::Anchor;
+    use egui::{Pos2, Rect, vec2};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    const WINDOW: Window = Window { size: [900.0, 700.0], pixels_per_point: 2.0 };
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("yavcpdf-ahead-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn three_pages() -> Arc<Vec<u8>> {
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>";
+        let objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>", page, page, page];
+        let mut out = "%PDF-1.4\n".to_owned();
+        let mut offsets = String::new();
+        for (i, object) in objects.iter().enumerate() {
+            offsets += &format!("{:010} 00000 n \n", out.len());
+            out += &format!("{} 0 obj\n{object}\nendobj\n", i + 1);
+        }
+        let (xref, size) = (out.len(), objects.len() + 1);
+        out += &format!("xref\n0 {size}\n0000000000 65535 f \n{offsets}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        Arc::new(out.into_bytes())
+    }
+
+    /// Opened from standard input, so that nothing goes into the recent list.
+    fn opened(data: &Path, config: &Config, page: Option<usize>) -> Opened {
+        let mut opened = Opened::from_bytes_in(data.to_owned(), Source::Stdin, three_pages(), None, config).unwrap();
+        opened.render_ahead(config, page);
+        opened
+    }
+
+    #[test]
+    fn what_is_asked_for_ahead_is_what_the_first_frame_asks_for() {
+        let config = Config::load_str("").unwrap();
+        let saved = Sidecar {
+            anchor: Some(Anchor { page: 1, x: 40.0, y: 300.0 }),
+            zoom: Some(7.0),
+            rotation: 90,
+            two_page: Some(true),
+            cover_alone: Some(true),
+            ..Default::default()
+        };
+        for (name, side, page) in [("fitted", None, Some(2)), ("tiled", Some(saved), None)] {
+            let data = scratch(name);
+            store::remember_window(&data, WINDOW);
+            if let Some(side) = side {
+                Store::new(data.clone(), store::content_key(&three_pages())).save(&side).unwrap();
+            }
+            let opened = opened(&data, &config, page);
+            let ahead = opened.requested.clone();
+            assert!(!ahead.is_empty(), "{name}");
+            assert_eq!(ahead.iter().any(|r| r.tile.is_some()), name == "tiled", "{name}");
+
+            let ctx = egui::Context::default();
+            let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), config.clone(), opened, None, page, None);
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))), ..Default::default() };
+            input.viewports.entry(input.viewport_id).or_default().native_pixels_per_point = Some(WINDOW.pixels_per_point);
+            ctx.run_ui(input, |ui| app.frame(ui)).textures_delta.clear();
+            let shown = app.view.visible_pages(&app.doc.layout);
+            let asked: Vec<_> = app.wants.iter().filter(|r| shown.contains(&r.page)).cloned().collect();
+            assert_eq!(ahead, asked, "{name}");
+            let _ = std::fs::remove_dir_all(data);
+        }
+    }
+
+    #[test]
+    fn a_missing_or_absurd_saved_window_asks_for_nothing() {
+        let config = Config::load_str("").unwrap();
+        let data = scratch("bad");
+        assert!(opened(&data, &config, None).requested.is_empty(), "no file");
+        for text in ["", "wide 700 1", "900 700", "0 700 1", "900 -700 1", "inf 700 1", "900 NaN 1", "1e9 700 1", "900 700 0", "900 700 1e9"] {
+            std::fs::write(data.join("window"), text).unwrap();
+            assert!(opened(&data, &config, None).requested.is_empty(), "{text:?}");
+        }
+        let _ = std::fs::remove_dir_all(data);
     }
 }

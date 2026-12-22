@@ -270,14 +270,23 @@ fn run(args: Args) -> Result<(), String> {
         config.statusbar.visible = on;
     }
     // The document and the font don't need the window, so they load while it and its GL context are made.
+    let page = args.page;
     let opening = {
         let (source, password, config) = (source.clone(), args.password, config.clone());
-        std::thread::spawn(move || match source {
-            Some(source) => match app::Opened::load(&source, password.as_deref(), &config) {
-                Err(e) if from_recent => app::Opened::blank(store::data_dir(), &config).map(|opened| app::Opened { load_warning: Some(e), ..opened }),
-                opened => opened,
-            },
-            None => app::Opened::blank(store::data_dir(), &config),
+        std::thread::spawn(move || {
+            let opened = match source {
+                Some(source) => match app::Opened::load(&source, password.as_deref(), &config) {
+                    Err(e) if from_recent => {
+                        app::Opened::blank(store::data_dir(), &config).map(|opened| app::Opened { load_warning: Some(e), ..opened })
+                    }
+                    opened => opened,
+                },
+                None => app::Opened::blank(store::data_dir(), &config),
+            };
+            opened.map(|mut opened| {
+                opened.render_ahead(&config, page);
+                opened
+            })
         })
     };
     let font = {
@@ -299,7 +308,6 @@ fn run(args: Args) -> Result<(), String> {
         viewport = viewport.with_position([x as f32, y as f32]);
     }
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
-    let page = args.page;
     let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
         let opened = opening.join().map_err(|_| "couldn't open the document".to_owned())??;
         let font = font.join().unwrap_or_default();

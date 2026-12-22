@@ -15,7 +15,7 @@ use crate::hint::{
 };
 use crate::present::{PREFETCH_AHEAD, PREFETCH_BEHIND};
 use crate::store::{Annotation, HighlightStyle, MarkKind, NOTE_SIDE, Portal, mark_rect};
-use crate::view::{View, fit_rect_zoom, rotate_point, tile_side, tile_uv, tiles_crossing, visible_pixels};
+use crate::view::{Layout, View, fit_rect_zoom, rotate_point, tile_side, tile_uv, tiles_crossing, visible_pixels};
 
 /// The sides in screen points of the square on the active corner of a block, and of the hollow one on the other.
 const CORNER_ACTIVE: f32 = 14.0;
@@ -247,24 +247,64 @@ impl Placement {
     fn key(&self, unit: Option<Tile>) -> TileKey {
         TileKey::new(self.page, self.scale, unit)
     }
-}
 
-impl App {
-    fn place(&self, view: &View, page: usize, ppp: f32, render_zoom: f32) -> Placement {
-        let [w, h] = self.doc.layout.page_sizes[page];
+    fn new(layout: &Layout, view: &View, page: usize, ppp: f32, render_zoom: f32) -> Self {
+        let [w, h] = layout.page_sizes[page];
         let scale = effective_scale(w, h, render_zoom * ppp);
-        let at = view.transform(&self.doc.layout, page).origin;
+        let at = view.transform(layout, page).origin;
         // On whole pixels, so a tile at its own scale is copied to the screen unchanged.
         let origin = pos2((at.x * ppp).round() / ppp, (at.y * ppp).round() / ppp);
-        Placement {
+        Self {
             page,
             scale,
             width: device_pixels(w, scale),
             height: device_pixels(h, scale),
             origin,
             unit: view.zoom / scale,
-            rotation: self.doc.layout.rotation,
+            rotation: layout.rotation,
         }
+    }
+
+    /// What showing this page in `view` takes. None when none of it is in the view.
+    fn needs(&self, layout: &Layout, view: Rect) -> Option<Needs> {
+        let clip = self.rect().intersect(view);
+        if !clip.is_positive() {
+            return None;
+        }
+        let units = self.units(visible_pixels(self.rotation, self.pixels(), self.origin, self.unit, clip));
+        let backdrop = (!self.whole()).then(|| backdrop(layout, self.page));
+        Some(Needs { backdrop, units })
+    }
+}
+
+/// What is rendered to show a page, in the order it is asked for.
+struct Needs {
+    /// The low-resolution raster kept under the tiles of a larger page.
+    backdrop: Option<RenderRequest>,
+    units: Vec<Option<Tile>>,
+}
+
+fn backdrop(layout: &Layout, page: usize) -> RenderRequest {
+    let [w, h] = layout.page_sizes[page];
+    let scale = effective_scale(w, h, BACKDROP_SIDE / w.max(h).max(1.0));
+    RenderRequest { page, scale, preview: true, ..Default::default() }
+}
+
+/// What the first frame asks the render workers for to show `view`, with nothing rendered yet.
+pub fn first_requests(layout: &Layout, view: &View, ppp: f32) -> Vec<RenderRequest> {
+    let mut requests = Vec::new();
+    for page in view.visible_pages(layout) {
+        let place = Placement::new(layout, view, page, ppp, view.zoom);
+        let Some(needs) = place.needs(layout, view.rect) else { continue };
+        requests.extend(needs.backdrop);
+        requests.extend(needs.units.into_iter().map(|unit| place.request(unit)));
+    }
+    requests
+}
+
+impl App {
+    fn place(&self, view: &View, page: usize, ppp: f32, render_zoom: f32) -> Placement {
+        Placement::new(&self.doc.layout, view, page, ppp, render_zoom)
     }
 
     pub fn draw_page(&mut self, painter: &Painter, view: &View, page: usize, ppp: f32, render_zoom: f32) {
@@ -273,13 +313,9 @@ impl App {
         let place = self.place(view, page, ppp, render_zoom);
         let area = place.rect();
         painter.rect_filled(area, 0.0, self.config.active_theme().page.egui());
-        let clip = area.intersect(view.rect);
-        if !clip.is_positive() {
-            return;
-        }
-        let units = place.units(visible_pixels(place.rotation, place.pixels(), place.origin, place.unit, clip));
-        if !place.whole() {
-            self.keep_backdrop(page);
+        let Some(Needs { backdrop, units }) = place.needs(&self.doc.layout, view.rect) else { return };
+        if let Some(request) = backdrop {
+            self.keep_backdrop(request);
         }
         if units.iter().any(|u| !self.cache.settled(&place.key(*u))) {
             for (key, texture, width, height) in self.cache.stale(page, place.scale) {
@@ -305,12 +341,10 @@ impl App {
     }
 
     /// Keeps a low-resolution raster of a tiled page, so zooming and panning never show it empty.
-    fn keep_backdrop(&mut self, page: usize) {
-        let [w, h] = self.doc.layout.page_sizes[page];
-        let scale = effective_scale(w, h, BACKDROP_SIDE / w.max(h).max(1.0));
-        let key = TileKey::new(page, scale, None);
+    fn keep_backdrop(&mut self, request: RenderRequest) {
+        let key = TileKey::new(request.page, request.scale, None);
         if self.cache.touch(&key).is_none() && !self.cache.settled(&key) {
-            self.wants.push(RenderRequest { page, scale, preview: true, ..Default::default() });
+            self.wants.push(request);
         }
     }
 

@@ -668,6 +668,11 @@ impl Store {
         &self.key
     }
 
+    /// The data folder it is kept in.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// Whether a sidecar is saved under this key.
     pub fn exists(&self) -> bool {
         self.file().exists()
@@ -849,6 +854,43 @@ fn create_private_dir(dir: &Path) -> bool {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(dir).is_ok()
+}
+
+/// The window as a first frame saw it, so that the next launch can render for it before its own window is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window {
+    /// The content's size in points.
+    pub size: [f32; 2],
+    pub pixels_per_point: f32,
+}
+
+/// The most that is believed of a saved window: a side in points, and the pixels per point.
+const MAX_WINDOW_SIDE: f32 = 16384.0;
+const MAX_PIXELS_PER_POINT: f32 = 16.0;
+
+impl Window {
+    /// Whether these can be the measures of a real window.
+    fn plausible(&self) -> bool {
+        let within = |v: f32, most: f32| v > 0.0 && v <= most;
+        self.size.iter().all(|&side| within(side, MAX_WINDOW_SIDE)) && within(self.pixels_per_point, MAX_PIXELS_PER_POINT)
+    }
+}
+
+/// The window saved in `window` in the data folder. A missing, unreadable or absurd file is none.
+pub fn load_window(dir: &Path) -> Option<Window> {
+    let text = std::fs::read_to_string(dir.join("window")).ok()?;
+    let mut numbers = text.split_whitespace().map(str::parse::<f32>);
+    let mut next = || numbers.next()?.ok();
+    let window = Window { size: [next()?, next()?], pixels_per_point: next()? };
+    window.plausible().then_some(window)
+}
+
+/// Saves `window`, unless it is what is saved already.
+pub fn remember_window(dir: &Path, window: Window) {
+    if window.plausible() && load_window(dir) != Some(window) && create_private_dir(dir) {
+        let text = format!("{} {} {}\n", window.size[0], window.size[1], window.pixels_per_point);
+        let _ = crate::export::write_atomic(&dir.join("window"), text.as_bytes(), true, Some(0o600));
+    }
 }
 
 /// The searches typed in the bars, from `search_history` in the data folder shared by all documents.
