@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
-use egui::{Pos2, Rect, pos2};
+use egui::{Pos2, Rect, Vec2, pos2};
 use pdfcraft_render::{Pixels, RenderRequest, RequestKind};
 
 use crate::cache::{TileCache, TileKey};
@@ -849,6 +849,9 @@ pub struct App {
     pub block_glide: crate::block::Glide,
 
     pub statusbar_visible: bool,
+    /// The view's size and whether the status bar showed, when last laid out outside a presentation. A zero size has the
+    /// next frame fit again.
+    pub framed: (Vec2, bool),
     pub fullscreen: bool,
     /// Set while presenting: one page fit to the screen, and nothing else.
     pub presentation: Option<crate::present::Presentation>,
@@ -901,6 +904,16 @@ fn fit_zoom(fit: Fit, view: &View, layout: &Layout, config: &Config) -> f32 {
         Fit::Height => view.rect.height() / h,
     };
     zoom.clamp(config.view.min_zoom, config.view.max_zoom)
+}
+
+/// Whether a view that was `old` in size and is now `new` is to be fitted again. Fit width looks only at the width:
+/// fitting holds the middle of the view, so doing it for the height alone, as for the status bar, would move the page.
+fn needs_refit(fit: Option<Fit>, old: Vec2, new: Vec2) -> bool {
+    match fit {
+        Some(Fit::Width) => old.x != new.x,
+        Some(Fit::Height) => old != new,
+        None => false,
+    }
 }
 
 /// Sets up `view`, whose area is known, as a document is first shown: at its saved zoom and place, or else fitted, and then
@@ -1042,6 +1055,7 @@ impl App {
             wrap_cache: Default::default(),
             block_glide: Default::default(),
             statusbar_visible: config.statusbar.visible,
+            framed: (Vec2::ZERO, config.statusbar.visible),
             stroke_width: config.hotbar.stroke_width,
             fill_size: config.hotbar.fill_size,
             links_shown: config.view.highlight_links,
@@ -1756,6 +1770,25 @@ impl App {
         false
     }
 
+    /// Follows a change of the view's size since it was last laid out, leaving out presenting, which has its own view.
+    fn follow_resize(&mut self, size: Vec2) {
+        let (old_size, old_bar) = self.framed;
+        if old_size == size {
+            return;
+        }
+        let bar_toggled = old_bar != self.statusbar_visible;
+        if needs_refit(self.fit, old_size, size) {
+            self.apply_fit();
+        } else if bar_toggled || self.fit == Some(Fit::Width) {
+            // What zooming held was the middle of the old height: the next fit or zoom would move the page to it.
+            self.view.zoom_hold = None;
+        }
+        // The bar only covers or uncovers the bottom: the page stays, even past the end of the document, until it is moved.
+        if !bar_toggled {
+            self.view.clamp(&self.doc.layout);
+        }
+    }
+
     /// Lays out the frame: the view, and the status bar under it.
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -1771,9 +1804,11 @@ impl App {
         }
         if !self.started {
             self.start();
-        } else if resized && self.presentation.is_none() {
-            self.apply_fit();
-            self.view.clamp(&self.doc.layout);
+        } else if self.presentation.is_none() {
+            self.follow_resize(rect.size());
+        }
+        if self.presentation.is_none() {
+            self.framed = (rect.size(), self.statusbar_visible);
         }
         ui.painter().rect_filled(area, 0.0, self.config.active_theme().background.egui());
         if self.presentation.is_some() {
@@ -2552,6 +2587,7 @@ mod render_ahead_tests {
     use super::{App, Fit, Opened};
     use crate::config::Config;
     use crate::doc::Source;
+    use crate::keymap::Action;
     use crate::store::{self, Sidecar, Store, Window};
     use crate::view::Anchor;
     use egui::{Pos2, Rect, vec2};
@@ -2637,6 +2673,86 @@ mod render_ahead_tests {
     fn frame(app: &mut App, ctx: &egui::Context, size: [f32; 2]) {
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size.into())), ..Default::default() };
         ctx.run_ui(input, |ui| app.frame(ui)).textures_delta.clear();
+    }
+
+    /// Whether the view is where clamping would leave it.
+    fn in_bounds(app: &App) -> bool {
+        let mut view = app.view;
+        view.clamp(&app.doc.layout);
+        (view.x, view.y) == (app.view.x, app.view.y)
+    }
+
+    #[test]
+    fn the_status_bar_leaves_the_top_of_a_fit_width_view_where_it_was() {
+        let (mut app, ctx, data) = framed_app("refit");
+        // Away from both ends, so that clamping does not move the view.
+        app.view.y = 300.0;
+        // Fitted there, as by the key for it: the zoom now holds the middle of the view until the view is moved.
+        app.apply_fit();
+        let (y, zoom, height) = (app.view.y, app.view.zoom, app.view.rect.height());
+        for shown in [false, true] {
+            app.run(&ctx, Action::ToggleStatusbar, None);
+            frame(&mut app, &ctx, [900.0, 700.0]);
+            assert_eq!(app.view.rect.height() == height, shown, "the bar changes the height of the view");
+            assert_eq!((app.view.y, app.view.zoom), (y, zoom), "status bar shown: {shown}");
+            app.apply_fit();
+            assert!((app.view.y - y).abs() < 0.01, "fitting again after the toggle, shown: {shown}");
+        }
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn the_status_bar_does_not_move_a_view_at_an_end_of_the_document() {
+        let (mut app, ctx, data) = framed_app("ends");
+        let fitted = app.view.zoom;
+        // At the end of the document, and with all of it shorter than the window.
+        for (y, zoom) in [(app.doc.layout.total, fitted), (0.0, 0.2)] {
+            app.fit = None;
+            app.view.zoom = zoom;
+            app.view.y = y;
+            app.view.clamp(&app.doc.layout);
+            let y = app.view.y;
+            for _ in 0..4 {
+                app.run(&ctx, Action::ToggleStatusbar, None);
+                frame(&mut app, &ctx, [900.0, 700.0]);
+                // An action that moves nothing leaves it there too.
+                app.run(&ctx, Action::ToggleLinks, None);
+                assert_eq!(app.view.y, y, "zoom {zoom}, status bar shown: {}", app.statusbar_visible);
+            }
+        }
+        // A window that is resized is still kept inside the document.
+        app.view.zoom = fitted;
+        app.view.y = app.doc.layout.total;
+        app.view.clamp(&app.doc.layout);
+        frame(&mut app, &ctx, [900.0, 800.0]);
+        assert!(in_bounds(&app), "a taller window pulls the view back");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn leaving_a_presentation_fits_again() {
+        let (mut app, ctx, data) = framed_app("leave");
+        let zoom = app.view.zoom;
+        app.run(&ctx, Action::TogglePresentation, None);
+        frame(&mut app, &ctx, [900.0, 700.0]);
+        // The pages pair while presenting, with the window as wide as before.
+        app.doc.layout.set_two_page(true, false);
+        app.run(&ctx, Action::TogglePresentation, None);
+        frame(&mut app, &ctx, [900.0, 700.0]);
+        assert!(app.view.zoom < zoom, "two pages are fitted where one was");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn fit_height_follows_the_status_bar() {
+        let (mut app, ctx, data) = framed_app("height");
+        app.fit = Some(Fit::Height);
+        app.apply_fit();
+        let zoom = app.view.zoom;
+        app.run(&ctx, Action::ToggleStatusbar, None);
+        frame(&mut app, &ctx, [900.0, 700.0]);
+        assert!(app.view.zoom > zoom, "fit height follows the height");
+        let _ = std::fs::remove_dir_all(data);
     }
 
     #[test]

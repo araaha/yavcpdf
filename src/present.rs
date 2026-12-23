@@ -263,6 +263,8 @@ impl App {
         } else {
             self.view.go_to(&self.doc.layout, landing);
         }
+        // The window or the pages may have changed while presenting, so the saved zoom may no longer fit.
+        self.framed.0 = egui::Vec2::ZERO;
         self.return_to = Some((landing, Instant::now()));
         self.mark_dirty();
     }

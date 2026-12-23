@@ -243,6 +243,7 @@ impl App {
         if self.overview_action(action, count) {
             return;
         }
+        let before = (self.view.x, self.view.y, self.view.zoom);
         let handled =
             self.run_motion(action, count) || self.run_zoom(action, count) || self.run_navigation(action, count) || self.run_modes(ctx, action);
         if !handled {
@@ -250,7 +251,10 @@ impl App {
             self.run_portal(action);
             self.run_toggle(ctx, action);
         }
-        self.view.clamp(&self.doc.layout);
+        // A view left past the end of the document, as by toggling the status bar, stays until it is moved.
+        if before != (self.view.x, self.view.y, self.view.zoom) {
+            self.view.clamp(&self.doc.layout);
+        }
     }
 
     fn run_motion(&mut self, action: Action, count: Option<u32>) -> bool {
