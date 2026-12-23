@@ -1,4 +1,6 @@
 //! Keyboard and pointer input.
+use std::time::Instant;
+
 use egui::{CursorIcon, Event, MouseWheelUnit, PointerButton, Pos2, Response, Sense};
 
 use crate::app::{App, Bar, BarKind, ChoiceState, Landing, Mode, Selection, TocState, Tool, VisualState, markup_style};
@@ -143,9 +145,17 @@ impl App {
     pub fn keys(&mut self, ctx: &egui::Context, events: &[Event]) {
         // A chord, and shift-space, also arrive as text: only the key event counts.
         let mut skip_text = false;
+        // The key that the text after it comes from.
+        let mut pressed_key = None;
         for event in events {
             match event {
                 Event::Key { key, pressed: true, repeat, modifiers, .. } => {
+                    // The corner of a block glides for this key already.
+                    if *repeat && self.block_glide.holds(*key) {
+                        skip_text = true;
+                        continue;
+                    }
+                    pressed_key = Some(*key);
                     let stroke = Stroke::from_key(*key, *modifiers);
                     // Holding the key must not flip the presentation back and forth.
                     if *repeat && stroke.as_ref().is_some_and(|s| self.keymap.is(s, Action::TogglePresentation)) {
@@ -153,12 +163,15 @@ impl App {
                     }
                     skip_text = modifiers.alt || stroke.as_ref().is_some_and(|s| s.key == "space");
                     if let Some(stroke) = stroke {
-                        self.on_stroke(ctx, stroke);
+                        self.key_stroke(ctx, stroke, pressed_key);
                     }
                 }
+                Event::Key { key, pressed: false, .. } => self.block_glide.release(*key),
+                // The release of a key still down goes to another window.
+                Event::WindowFocused(false) => self.block_glide.clear(),
                 Event::Text(text) if !skip_text => {
                     for c in text.chars() {
-                        self.on_stroke(ctx, Stroke::from_char(c));
+                        self.key_stroke(ctx, Stroke::from_char(c), pressed_key);
                     }
                 }
                 Event::Paste(text) => self.paste(text),
@@ -169,6 +182,38 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A stroke from `key`: the glide while the key stays down, if it moves the corner of a block, and what else it does.
+    fn key_stroke(&mut self, ctx: &egui::Context, stroke: Stroke, key: Option<egui::Key>) {
+        let glides = matches!(self.mode, Mode::Block(_)) && self.config.hints.block_speed > 0.0;
+        if glides
+            && self.slows_block(&stroke)
+            && let Some(key) = key
+        {
+            self.block_glide.press_slow(key);
+        }
+        let dir = glides.then(|| self.block_move(&stroke)).flatten().filter(|(_, reach)| *reach == Reach::Step).map(|(dir, _)| dir);
+        // With a count the press is that many steps and no more; the keyboard's repeat, which has no count, starts the glide.
+        let counted = matches!(&self.mode, Mode::Block(block) if block.count.is_some());
+        if let (Some(dir), Some(key), false) = (dir, key, counted) {
+            self.block_glide.press(key, dir, Instant::now());
+        }
+        self.on_stroke(ctx, stroke);
+    }
+
+    /// Whether `stroke` is the slow key of a block. Any other block action bound to the same key wins, so that a binding made
+    /// before there was a slow key keeps working.
+    fn slows_block(&self, stroke: &Stroke) -> bool {
+        let others = [Action::BlockYank, Action::BlockYankImage, Action::BlockSaveImage, Action::BlockPortal, Action::BlockSwap];
+        self.keymap.is(stroke, Action::BlockSlow)
+            && self.block_move(stroke).is_none()
+            && !others.into_iter().any(|action| self.keymap.is(stroke, action))
+    }
+
+    /// The way and how far `stroke` moves the active corner of a block, if it is a key for that.
+    fn block_move(&self, stroke: &Stroke) -> Option<([f32; 2], Reach)> {
+        BLOCK_MOVES.into_iter().find(|(action, _, _)| self.keymap.is(stroke, *action)).map(|(_, dir, reach)| (dir, reach))
     }
 
     fn on_stroke(&mut self, ctx: &egui::Context, stroke: Stroke) {
@@ -589,6 +634,7 @@ impl App {
     // A block of a page.
 
     fn block_key(&mut self, ctx: &egui::Context, stroke: &Stroke) {
+        let slows = self.slows_block(stroke);
         let Mode::Block(block) = &mut self.mode else { return };
         if self.keymap.cancels(stroke) {
             self.mode = Mode::Normal;
@@ -596,6 +642,13 @@ impl App {
         }
         if let Some(count) = counted(block.count, stroke) {
             block.count = Some(count);
+            return;
+        }
+        // It only changes how the others glide, so a count typed before it stays.
+        if slows {
+            if self.config.hints.block_speed <= 0.0 {
+                self.say("set hints.block_speed to glide, and slow it with this key");
+            }
             return;
         }
         let count = block.count.take();
@@ -610,8 +663,11 @@ impl App {
         } else if self.keymap.is(stroke, Action::BlockSwap) {
             block.swap();
             self.reveal_block_corner();
-        } else if let Some((_, dir, reach)) = BLOCK_MOVES.into_iter().find(|(action, _, _)| self.keymap.is(stroke, *action)) {
-            self.nudge_block(dir, reach, count);
+        } else if let Some((dir, reach)) = self.block_move(stroke) {
+            // A key that glides takes no whole step as well.
+            if reach != Reach::Step || count.is_some() || !self.block_glide.goes(dir) {
+                self.nudge_block(dir, reach, count);
+            }
         } else if [Action::VisualHighlight, Action::VisualUnderline, Action::VisualStrike, Action::VisualComment]
             .into_iter()
             .any(|a| self.keymap.is(stroke, a))

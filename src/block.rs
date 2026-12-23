@@ -1,5 +1,7 @@
 //! A block of a page marked with two corners, how its corners move, and the text inside it as lines.
 
+use std::time::{Duration, Instant};
+
 use crate::hint::{moved, page_direction};
 use crate::layout::Layout;
 use crate::text::PageText;
@@ -18,6 +20,90 @@ const MAX_INDENT: f32 = 200.0;
 
 /// The most steps a count asks for, so that a huge count stays a finite distance.
 const MAX_COUNT: u32 = 10_000;
+
+/// The furthest a corner glides in one frame, in page points: across any page, and finite.
+const MAX_GLIDE: f32 = 100_000.0;
+
+/// The least time a key counts as held, so that a tap shorter than a frame still moves the corner.
+const TAP: Duration = Duration::from_millis(16);
+
+/// A key held down to move the active corner.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    key: egui::Key,
+    /// The way on screen, x right and y down.
+    dir: [f32; 2],
+    /// Up to when the corner has been moved for it.
+    moved: Instant,
+    /// Whether the corner has been moved for it at all.
+    started: bool,
+    /// Let go before the corner was moved for it, which is still to be done once.
+    released: bool,
+}
+
+/// The keys held down to glide the active corner; two at once go diagonally.
+#[derive(Debug, Default)]
+pub struct Glide {
+    held: Vec<Held>,
+    /// The key held down to glide slowly.
+    slow: Option<egui::Key>,
+}
+
+impl Glide {
+    pub fn press(&mut self, key: egui::Key, dir: [f32; 2], now: Instant) {
+        self.held.retain(|h| h.key != key);
+        self.held.push(Held { key, dir, moved: now, started: false, released: false });
+    }
+
+    /// Glides slowly while `key` is held.
+    pub fn press_slow(&mut self, key: egui::Key) {
+        self.slow = Some(key);
+    }
+
+    /// Whether a key held down moves the corner towards `dir`.
+    pub fn goes(&self, dir: [f32; 2]) -> bool {
+        self.held.iter().any(|h| h.dir == dir && !h.released)
+    }
+
+    pub fn release(&mut self, key: egui::Key) {
+        self.held.retain(|h| h.key != key || !h.started);
+        self.held.iter_mut().filter(|h| h.key == key).for_each(|h| h.released = true);
+        self.slow = self.slow.filter(|k| *k != key);
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn holds(&self, key: egui::Key) -> bool {
+        self.slow == Some(key) || self.held.iter().any(|h| h.key == key && !h.released)
+    }
+
+    /// Whether no key moves the corner.
+    pub fn is_idle(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// How far each held key moves the corner from the last call to `now` at `speed` points per second, or at `slow_speed`
+    /// with the slow key held, with its way on screen. Two keys for the same way count once.
+    pub fn advance(&mut self, speed: f32, slow_speed: f32, now: Instant) -> Vec<([f32; 2], f32)> {
+        let speed = if self.slow.is_some() { slow_speed } else { speed };
+        let step = |h: &mut Held| {
+            let time = now.saturating_duration_since(h.moved).max(if h.released { TAP } else { Duration::ZERO });
+            h.moved = now;
+            h.started = true;
+            (h.dir, (speed * time.as_secs_f32()).min(MAX_GLIDE))
+        };
+        let mut moves: Vec<([f32; 2], f32)> = Vec::new();
+        for (dir, distance) in self.held.iter_mut().map(step) {
+            if distance > 0.0 && moves.iter().all(|(other, _)| *other != dir) {
+                moves.push((dir, distance));
+            }
+        }
+        self.held.retain(|h| !h.released);
+        moves
+    }
+}
 
 /// How far a key moves the active corner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,6 +433,62 @@ mod tests {
         assert!(far(Reach::Step, Some(3)) > far(Reach::Step, None));
         assert!(far(Reach::Jump, Some(u32::MAX)) <= size[0]);
         assert!(Reach::Jump.distance(4.0, 20.0, Some(u32::MAX), size).is_finite());
+    }
+
+    /// How far a key held for `ms` milliseconds glides the corner, with a frame every `frame` milliseconds.
+    fn glided(speed: f32, ms: u64, frame: usize) -> f32 {
+        let start = Instant::now();
+        let mut glide = Glide::default();
+        glide.press(egui::Key::L, [1.0, 0.0], start);
+        let frames = (0..=ms).step_by(frame).chain([ms]);
+        frames.flat_map(|at| glide.advance(speed, speed, start + Duration::from_millis(at))).map(|(_, distance)| distance).sum()
+    }
+
+    #[test]
+    fn a_key_glides_from_the_press_on_and_as_far_at_any_frame_rate() {
+        assert!(glided(100.0, 20, 10) > 0.0);
+        let (smooth, rough) = (glided(100.0, 1500, 7), glided(100.0, 1500, 400));
+        assert!(smooth > 0.0 && (smooth - rough).abs() < 0.1, "{smooth} {rough}");
+        assert!(glided(200.0, 1500, 7) > smooth);
+        assert!(glided(f32::MAX, 5000, 2500).is_finite());
+    }
+
+    #[test]
+    fn a_tap_shorter_than_a_frame_moves_once() {
+        let now = Instant::now();
+        let mut glide = Glide::default();
+        glide.press(egui::Key::L, [1.0, 0.0], now);
+        glide.release(egui::Key::L);
+        assert!(glide.advance(100.0, 20.0, now)[0].1 > 0.0);
+        assert!(glide.is_idle());
+    }
+
+    #[test]
+    fn two_keys_for_one_way_glide_no_faster_than_one_and_two_ways_both_count() {
+        let start = Instant::now();
+        let mut glide = Glide::default();
+        glide.press(egui::Key::L, [1.0, 0.0], start);
+        glide.press(egui::Key::ArrowRight, [1.0, 0.0], start);
+        glide.press(egui::Key::J, [0.0, 1.0], start);
+        let moves = glide.advance(100.0, 20.0, start + Duration::from_secs(1));
+        assert_eq!(moves.iter().map(|(dir, _)| *dir).collect::<Vec<_>>(), [[1.0, 0.0], [0.0, 1.0]]);
+    }
+
+    #[test]
+    fn the_slow_key_slows_the_glide_until_it_is_let_go() {
+        let mut now = Instant::now();
+        let mut glide = Glide::default();
+        glide.press(egui::Key::L, [1.0, 0.0], now);
+        let mut second = |glide: &mut Glide| {
+            now += Duration::from_secs(1);
+            glide.advance(100.0, 20.0, now)[0].1
+        };
+        let before = second(&mut glide);
+        glide.press_slow(egui::Key::S);
+        let slow = second(&mut glide);
+        glide.release(egui::Key::S);
+        assert!(slow > 0.0 && slow < before, "{slow} {before}");
+        assert_eq!(second(&mut glide), before);
     }
 
     #[test]

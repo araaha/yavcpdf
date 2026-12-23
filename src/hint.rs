@@ -512,6 +512,8 @@ mod tests {
             place_step: 4.0,
             block_step: 4.0,
             block_jump: 40.0,
+            block_speed: 200.0,
+            block_slow_speed: 25.0,
         }
     }
 

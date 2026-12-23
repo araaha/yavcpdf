@@ -104,7 +104,8 @@ as in visual mode (<kbd>3</kbd><kbd>w</kbd>,
 | Keys | Action |
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Show the grid and pick a label where the box starts ([Visual block](features.md#visual-block)) |
-| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Move the active corner left or right / down or up, by `hints.block_step` page points |
+| <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | Glide the active corner left or right / down or up while held, at `hints.block_speed`; with a count, move it that many steps of `hints.block_step` page points |
+| Hold <kbd>s</kbd> with them | Glide slower, at `hints.block_slow_speed` |
 | <kbd>w</kbd> / <kbd>b</kbd> | Move the active corner right / left by `hints.block_jump` page points |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> / <kbd>Ctrl</kbd>+<kbd>U</kbd> | Move the active corner down / up by `hints.block_jump` page points |
 | <kbd>e</kbd> | Move the active corner right by half of `hints.block_jump` |

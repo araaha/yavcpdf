@@ -845,6 +845,9 @@ pub struct App {
     pub pending_portal: Option<PendingPortal>,
     pub portal_window: bool,
 
+    /// The keys held down to glide the active corner of a visual block.
+    pub block_glide: crate::block::Glide,
+
     pub statusbar_visible: bool,
     pub fullscreen: bool,
     /// Set while presenting: one page fit to the screen, and nothing else.
@@ -1037,6 +1040,7 @@ impl App {
         let mut app = Self {
             ctx: cc.egui_ctx.clone(),
             wrap_cache: Default::default(),
+            block_glide: Default::default(),
             statusbar_visible: config.statusbar.visible,
             stroke_width: config.hotbar.stroke_width,
             fill_size: config.hotbar.fill_size,
@@ -1828,6 +1832,7 @@ impl eframe::App for App {
         self.wants.clear();
         let events = ctx.input(|i| i.events.clone());
         self.keys(&ctx, &events);
+        self.glide_block(&ctx);
         self.wheel(&ctx, &events);
         self.pump_search();
         self.pump_smart();
@@ -2544,7 +2549,7 @@ mod tests {
 
 #[cfg(test)]
 mod render_ahead_tests {
-    use super::{App, Opened};
+    use super::{App, Fit, Opened};
     use crate::config::Config;
     use crate::doc::Source;
     use crate::store::{self, Sidecar, Store, Window};
@@ -2617,6 +2622,23 @@ mod render_ahead_tests {
         }
     }
 
+    /// An app with a document open in a window 900 wide and 700 high, fitted to the width, its context, and where its data is.
+    fn framed_app(name: &str) -> (App, egui::Context, std::path::PathBuf) {
+        let config = Config::load_str("").unwrap();
+        let data = scratch(name);
+        let opened = opened(&data, &config, None);
+        let ctx = egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), config, opened, None, None, None);
+        frame(&mut app, &ctx, [900.0, 700.0]);
+        assert_eq!(app.fit, Some(Fit::Width));
+        (app, ctx, data)
+    }
+
+    fn frame(app: &mut App, ctx: &egui::Context, size: [f32; 2]) {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size.into())), ..Default::default() };
+        ctx.run_ui(input, |ui| app.frame(ui)).textures_delta.clear();
+    }
+
     #[test]
     fn a_missing_or_absurd_saved_window_asks_for_nothing() {
         let config = Config::load_str("").unwrap();
@@ -2626,6 +2648,83 @@ mod render_ahead_tests {
             std::fs::write(data.join("window"), text).unwrap();
             assert!(opened(&data, &config, None).requested.is_empty(), "{text:?}");
         }
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_held_block_key_glides_until_it_is_let_go_and_no_longer() {
+        use crate::app::Mode;
+        use crate::block::Block;
+        use egui::{Event, Key};
+
+        let (mut app, ctx, data) = framed_app("glide");
+        // A long step and a slow glide tell the two apart.
+        app.config.hints.block_step = 40.0;
+        app.config.hints.block_speed = 1.0;
+        let block = || Mode::Block(Block::new(0, [612.0, 792.0], [100.0, 100.0], [100.0, 100.0]));
+        app.mode = block();
+
+        // A frame of these events, egui telling which presses are the keyboard's repeats; how far right the corner went.
+        let feed = |app: &mut App, events: Vec<Event>| {
+            let x = |app: &App| if let Mode::Block(block) = &app.mode { block.second[0] } else { 0.0 };
+            let before = x(app);
+            let input = egui::RawInput { events, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                let events = ui.input(|i| i.events.clone());
+                app.keys(ui.ctx(), &events);
+                app.glide_block(ui.ctx());
+            })
+            .textures_delta
+            .clear();
+            x(app) - before
+        };
+        let key = |key: Key, pressed: bool| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: Default::default() };
+        let down = |k: Key, text: &str| vec![key(k, true), Event::Text(text.to_owned())];
+        let later = || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            Vec::new()
+        };
+
+        // A tap with the slow key held takes no whole step, and still moves.
+        feed(&mut app, down(Key::S, "s"));
+        let tap = feed(&mut app, down(Key::L, "l")) + feed(&mut app, later()) + feed(&mut app, vec![key(Key::L, false)]);
+        assert!(tap > 0.0 && tap < app.config.hints.block_step, "{tap}");
+        feed(&mut app, vec![key(Key::S, false)]);
+
+        // A count typed before the slow key is still there for the step.
+        feed(&mut app, down(Key::Num2, "2"));
+        feed(&mut app, down(Key::S, "s"));
+        assert!(feed(&mut app, down(Key::L, "l")) > 60.0, "two steps");
+        feed(&mut app, vec![key(Key::S, false)]);
+        assert_eq!(feed(&mut app, later()), 0.0, "and no more than the steps");
+        assert!(feed(&mut app, down(Key::L, "l")) < 1.0, "the keyboard's repeat is no step");
+        assert!(feed(&mut app, later()) > 0.0, "it glides from then on");
+        assert!(feed(&mut app, down(Key::L, "l")) < 1.0, "nor is the next one");
+        feed(&mut app, vec![key(Key::L, false)]);
+        assert_eq!(feed(&mut app, later()), 0.0, "let go");
+
+        // The release goes to another window.
+        assert!(feed(&mut app, down(Key::L, "l")) < 1.0, "a press without a count is no step");
+        feed(&mut app, vec![Event::WindowFocused(false)]);
+        assert_eq!(feed(&mut app, later()), 0.0, "focus lost");
+
+        // Leaving with the key held, and marking another block.
+        feed(&mut app, down(Key::L, "l"));
+        feed(&mut app, vec![key(Key::Escape, true)]);
+        app.mode = block();
+        assert_eq!(feed(&mut app, later()), 0.0, "block mode left");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_block_key_bound_to_the_slow_key_keeps_its_own_action() {
+        use crate::app::Mode;
+        let (mut app, ctx, data) = framed_app("slow");
+        let config = Config::load_str("[keys.block]\ndown = [\"s\"]").unwrap();
+        app.keymap = crate::keymap::Keymap::new(&config.keys, &Default::default()).0;
+        app.mode = Mode::Block(crate::block::Block::new(0, [612.0, 792.0], [100.0, 100.0], [100.0, 100.0]));
+        app.keys(&ctx, &[egui::Event::Text("s".to_owned())]);
+        assert!(matches!(&app.mode, Mode::Block(block) if block.second[1] > block.first[1]));
         let _ = std::fs::remove_dir_all(data);
     }
 }

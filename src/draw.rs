@@ -980,6 +980,8 @@ impl App {
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested()) {
             self.portal_window = false;
+            // The release of a key held here is lost with the window.
+            self.block_glide.clear();
             return;
         }
         let area = ctx.content_rect();

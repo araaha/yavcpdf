@@ -288,10 +288,14 @@ pub struct HintConfig {
     pub grid_size: f32,
     /// How far a press of a key under `[keys.place]` moves the preview, in page points.
     pub place_step: f32,
-    /// How far a press of a key under `[keys.block]` moves the active corner, in page points.
+    /// How far a step of a count moves the active corner under `[keys.block]`, in page points; without `block_speed`, a press too.
     pub block_step: f32,
     /// How far `jump_right`, `jump_left`, `jump_down` and `jump_up` under `[keys.block]` move the active corner, in page points; `half_right` moves half as far.
     pub block_jump: f32,
+    /// How fast the active corner glides while a left, right, up or down key under `[keys.block]` is held, in page points per second; 0 leaves it to key repeat.
+    pub block_speed: f32,
+    /// The speed instead of `block_speed` while `slow` under `[keys.block]` is held too, in page points per second.
+    pub block_slow_speed: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -540,10 +544,14 @@ impl Config {
             ("place_step", hints.place_step),
             ("block_step", hints.block_step),
             ("block_jump", hints.block_jump),
+            ("block_slow_speed", hints.block_slow_speed),
         ] {
             if !size.is_finite() || size <= 0.0 {
                 return Err(format!("hints.{name} = {size} is out of range: it must be above 0"));
             }
+        }
+        if !hints.block_speed.is_finite() || hints.block_speed < 0.0 {
+            return Err(format!("hints.block_speed = {} is out of range: it must be 0 or more", hints.block_speed));
         }
         if !hints.grid_size.is_finite() || hints.grid_size < MIN_GRID_SIZE {
             return Err(format!("hints.grid_size = {} is out of range: it must be at least {MIN_GRID_SIZE}", hints.grid_size));

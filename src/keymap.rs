@@ -168,6 +168,7 @@ pub enum Action {
     BlockYankImage,
     BlockSaveImage,
     BlockPortal,
+    BlockSlow,
     AnnotationLeft,
     AnnotationRight,
     AnnotationUp,
@@ -184,7 +185,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 167] = [
+    pub const ALL: [Self; 168] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -340,6 +341,7 @@ impl Action {
         Self::BlockYankImage,
         Self::BlockSaveImage,
         Self::BlockPortal,
+        Self::BlockSlow,
         Self::AnnotationLeft,
         Self::AnnotationRight,
         Self::AnnotationUp,
@@ -513,6 +515,7 @@ impl Action {
             Self::BlockYankImage => "block_yank_image",
             Self::BlockSaveImage => "block_save_image",
             Self::BlockPortal => "block_portal",
+            Self::BlockSlow => "block_slow",
             Self::AnnotationLeft => "annotation_left",
             Self::AnnotationRight => "annotation_right",
             Self::AnnotationUp => "annotation_up",
@@ -588,6 +591,7 @@ impl Action {
                 | Self::BlockYankImage
                 | Self::BlockSaveImage
                 | Self::BlockPortal
+                | Self::BlockSlow
         )
     }
 
@@ -1342,7 +1346,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 17 + 4 + 16 + 16 + 12);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 17 + 4 + 16 + 17 + 12);
     }
 
     #[test]
@@ -1538,6 +1542,7 @@ mod tests {
             ("Y", Action::BlockYankImage),
             ("D", Action::BlockSaveImage),
             ("p", Action::BlockPortal),
+            ("s", Action::BlockSlow),
         ] {
             assert!(map.is(&stroke(key), block) && block.scoped() && !block.is_listed(), "{key}");
             assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == block), "{key} leaks into normal mode");

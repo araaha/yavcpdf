@@ -139,8 +139,9 @@ of the two it is. Zooming and scrolling don't move the box. It stays on one
 page, even in two-page view, and goes away if you rotate the pages, change the
 page layout or reload.
 
-- <kbd>h</kbd>, <kbd>j</kbd>, <kbd>k</kbd>, <kbd>l</kbd> and the arrows move the
-  active corner by `hints.block_step` page points (4 by default).
+- Hold <kbd>h</kbd>, <kbd>j</kbd>, <kbd>k</kbd>, <kbd>l</kbd> or an arrow to
+  glide the active corner. Hold two to go diagonally, and <kbd>s</kbd> as well to
+  go slower.
 - <kbd>w</kbd> and <kbd>b</kbd> move it right and left by `hints.block_jump`
   page points (40 by default). <kbd>e</kbd> moves it right by half of that.
 - <kbd>Ctrl</kbd>+<kbd>D</kbd> and <kbd>Ctrl</kbd>+<kbd>U</kbd> move it down and
@@ -161,6 +162,16 @@ page layout or reload.
 - <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels.
 
 You can't highlight a block; those keys just say so.
+
+**Speed.** The corner glides at `hints.block_speed`, 200 page points per second
+by default, and at `hints.block_slow_speed` (25) while you hold <kbd>s</kbd>.
+
+For an exact distance, type a count first: <kbd>3</kbd><kbd>l</kbd> moves it by
+three steps of `hints.block_step` page points (4 by default). If you keep holding
+the key, it then glides.
+
+To move in steps only, set `block_speed = 0`. Each press is then one step, and
+holding the key repeats it at your keyboard's repeat rate.
 
 **What is copied.** Every character whose centre is inside the box. Line breaks,
 indentation and hyphens stay as they are on the page, whatever

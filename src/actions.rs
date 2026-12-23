@@ -2190,6 +2190,27 @@ impl App {
         self.reveal_block_corner();
     }
 
+    /// Glides the active corner of the block for the keys held down since the last frame.
+    pub fn glide_block(&mut self, ctx: &egui::Context) {
+        let Mode::Block(block) = &mut self.mode else { return self.block_glide.clear() };
+        if self.block_glide.is_idle() {
+            return;
+        }
+        let hints = &self.config.hints;
+        // The config may have been reloaded with a key held.
+        if hints.block_speed <= 0.0 {
+            return self.block_glide.clear();
+        }
+        let moves = self.block_glide.advance(hints.block_speed, hints.block_slow_speed, Instant::now());
+        for (dir, distance) in &moves {
+            block.nudge(self.doc.layout.rotation, *dir, *distance);
+        }
+        if !moves.is_empty() {
+            self.reveal_block_corner();
+        }
+        ctx.request_repaint();
+    }
+
     /// Copies the text inside the block and leaves it, or says why there is nothing to copy.
     pub fn yank_block(&mut self, ctx: &egui::Context) {
         let Mode::Block(block) = &self.mode else { return };

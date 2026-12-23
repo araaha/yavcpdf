@@ -87,8 +87,10 @@ min_font_size = 4.0    # the smallest label size shown, a hard floor
 scale_factor = 1.0     # multiplies the size before the min_font_size floor
 grid_size = 50.0       # the side of a cell of the grid that the place keys and visual block (`<C-q>`) cut the current page into, in page points; at least 5, so that the grid stays small
 place_step = 4.0       # how far the place keys (left, right, up and down under [keys.place]) move the preview, in page points
-block_step = 4.0      # how far the visual block keys (left, right, up and down under [keys.block]) move the active corner, in page points
+block_step = 4.0      # how far one step of a count moves the active corner with the visual block keys (left, right, up and down under [keys.block]), in page points; with block_speed = 0 also how far a press does
 block_jump = 40.0     # how far `jump_right`, `jump_left`, `jump_down` and `jump_up` under [keys.block] move it, in page points; `half_right` moves half as far
+block_speed = 200.0   # how fast the active corner glides while one of those keys is held, in page points per second; 0 moves it by block_step instead, again and again at the keyboard's repeat rate
+block_slow_speed = 25.0  # the speed instead of block_speed while `slow` under [keys.block] is held too, in page points per second
 
 [hotbar]
 position = "bottom"       # top, bottom, left or right
@@ -291,7 +293,7 @@ up = ["k"]
 down = ["j"]
 
 # Visual block, a box marked on the page: `enter` shows the grid of the place keys; pick one label, and the box starts at the centre of it.
-# The rest work only while a box is marked: they move the corner that is active (by `hints.block_step`, `hints.block_jump`,
+# The rest work only while a box is marked: they move the corner that is active (gliding at `hints.block_speed`, by `hints.block_jump`,
 # half of it, or to the edge of the page; a count in front repeats a step), switch to the other corner, or copy the text inside.
 # `portal` ends the pending portal on the box, or starts one there if none is pending.
 [keys.block]
@@ -312,6 +314,7 @@ yank = ["y"]
 yank_image = ["Y"]    # an image of the box to the clipboard, in the PDF's own colours, at `view.image_dpi`
 save_image = ["D"]    # the same image as a PNG file in `view.image_dir`
 portal = ["p"]        # end the portal being made on the box, or start one
+slow = ["s"]          # hold it with left, right, up or down to glide at `hints.block_slow_speed`
 
 # Visual mode: `enter` starts it (with a selection already, from it); the rest work only there, moving the caret or acting on what it selects.
 [keys.visual]
