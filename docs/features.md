@@ -248,6 +248,10 @@ A link to a spot in the document lands on the top of that spot's line of text,
 here and in the overview. If the page's text isn't loaded yet, it uses the exact
 spot the link gives.
 
+The overview of a link to a figure, table, algorithm or listing marks its
+caption line instead, when the caption is on that page. See
+[Overview](#overview).
+
 Some PDFs have links that point to the wrong page. When a link's text names
 a section, figure or table, like `[9.3]` or `Table 4`, and the page it points to
 doesn't have it but another page does, the viewer goes to that page and says so
@@ -350,7 +354,9 @@ same targets as smart jump.
 Open it with <kbd>g</kbd> <kbd>o</kbd> and a hint, or a right click. The place
 it points to is marked by a band through the window over its line of text.
 The band is as thick as the line, so a heading gets a thicker band than a
-caption. When the line runs down the screen, as on a page turned a quarter,
+caption. For a link to a figure, table, algorithm or listing, the band marks
+its caption line when the caption is on that page, and <kbd>Enter</kbd> goes
+there. When the line runs down the screen, as on a page turned a quarter,
 the band runs down the window, and the window moves sideways if needed to show
 it.
 

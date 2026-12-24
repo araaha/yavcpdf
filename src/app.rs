@@ -2959,4 +2959,23 @@ mod render_ahead_tests {
         frames_until(&mut app, &ctx, shows(4), |app| assert!(app.view.y >= at_match, "never back to the origin: {}", app.view.y));
         let _ = std::fs::remove_dir_all(data);
     }
+
+    #[test]
+    fn the_overview_of_a_link_to_a_figure_marks_its_caption() {
+        let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "Figure 1")];
+        // The destination is the top of the figure, just above its legend; the caption is under the figure.
+        let figure: &[(f32, f32, &str)] =
+            &[(300.0, 590.0, "baseline"), (72.0, 310.0, "A line close above"), (72.0, 300.0, "Figure 1: a made-up plot")];
+        let (mut app, ctx, data) = app_on("caption", text_pdf(&[from, figure], Some(([70.0, 696.0, 125.0, 712.0], 1, 620.0))));
+        frames_until(&mut app, &ctx, |app| app.doc.text.iter().all(Option::is_some), |_| {});
+        app.finish_structure();
+        let on_link = app.view.transform(&app.doc.layout, 0).point([90.0, 792.0 - 704.0]);
+        app.follow_at(&ctx, on_link, super::Landing::Overview);
+        let (page, y, _) = app.overview.as_ref().expect("the link opens the overview").places[0];
+        assert_eq!(page, 1);
+        // As shown, y runs down from the top of the page: below the legend's baseline, and not below the caption's.
+        // The boxes of the caption and the line above it overlap, and the caption's starts the lower.
+        assert!(y > 792.0 - 315.0 && y < 792.0 - 300.0, "the caption is marked, not the line at {y}");
+        let _ = std::fs::remove_dir_all(data);
+    }
 }

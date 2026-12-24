@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crate::text::PageText;
 use egui::Pos2;
-use pdfcraft_render::LinkTarget;
+use pdfcraft_render::{Link, LinkTarget};
 
 use crate::app::{
     After, App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, MarkedText, Mode, NewMarks, PasswordState,
@@ -28,8 +28,8 @@ use crate::protect::{Job, Security};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Line, LinkCheck, Reference, check_link, definitions_on, find_definitions, is_redirectable, is_unlabelled_number, line_boxes, lines_of, mentioned,
-    places_of, reference_under, references_in, snap_line, touches,
+    Line, LinkCheck, Reference, caption_on, check_link, definitions_on, find_definitions, is_redirectable, is_unlabelled_number, line_box,
+    line_boxes, lines_of, mentioned, places_of, reference_under, references_in, snap_line, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::view::{Anchor, Layout, normalize_rotation};
@@ -1623,11 +1623,8 @@ impl App {
         }
     }
 
-    /// Where a link really points when the text under it names something that its destination page lacks but another page has.
-    /// Never waits: with any page's text still missing, `None`, and the link is followed as it is.
-    fn corrected_link(&self, index: usize) -> Option<(usize, LinkCheck)> {
-        let link = self.doc.info.links.get(index)?;
-        let LinkTarget::Page(to, _) = &link.target else { return None };
+    /// The text of a link's page and the glyphs of it whose centres lie inside the link's rectangle, if the text is in.
+    fn glyphs_under(&self, link: &Link) -> Option<(&PageText, HashSet<usize>)> {
         let (a, b) = {
             let page = self.doc.info.pages.get(link.page)?;
             (page.user_to_view(link.rect[0], link.rect[1]), page.user_to_view(link.rect[2], link.rect[3]))
@@ -1638,7 +1635,16 @@ impl App {
             let (x, y) = ((g[0] + g[2]) / 2.0, (g[1] + g[3]) / 2.0);
             rect[0] <= x && x < rect[2] && rect[1] <= y && y < rect[3]
         };
-        let under: HashSet<usize> = text.glyphs().enumerate().filter(|(_, g)| inside(&g.rect)).map(|(i, _)| i).collect();
+        let under = text.glyphs().enumerate().filter(|(_, g)| inside(&g.rect)).map(|(i, _)| i).collect();
+        Some((text, under))
+    }
+
+    /// Where a link really points when the text under it names something that its destination page lacks but another page has.
+    /// Never waits: with any page's text still missing, `None`, and the link is followed as it is.
+    fn corrected_link(&self, index: usize) -> Option<(usize, LinkCheck)> {
+        let link = self.doc.info.links.get(index)?;
+        let LinkTarget::Page(to, _) = &link.target else { return None };
+        let (text, under) = self.glyphs_under(link)?;
         // Cheap checks first: the whole text is read, and every page's lines built, only for a link that names a reference.
         if under.is_empty() || self.doc.text.iter().any(Option::is_none) {
             return None;
@@ -1671,6 +1677,20 @@ impl App {
         Some((*page, y, height))
     }
 
+    /// The caption line of the figure, table, algorithm or listing a link's text names, if it is on the page the link
+    /// points to. Needs the text of those two pages only.
+    fn caption_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
+        let link = self.doc.info.links.get(index)?;
+        let LinkTarget::Page(page, _) = &link.target else { return None };
+        let (text, under) = self.glyphs_under(link)?;
+        let reference = reference_under(&lines_of(text), &under)?;
+        // The band is over the caption's own box: snapping to its corner again can take an overlapping line above.
+        let text = self.doc.text.get(*page)?.as_ref()?;
+        let (rect, direction) = line_box(text, caption_on(&reference, &lines_of(text))?)?;
+        let (y, band) = line_place(&self.doc.layout, *page, rect, direction);
+        Some((*page, y, Some(band)))
+    }
+
     /// Where a destination lands: its y, snapped to the line of text it points at when the page's text is loaded.
     fn spot_y(&self, page: usize, spot: &Spot) -> f32 {
         self.spot_line(page, spot).0
@@ -1701,7 +1721,7 @@ impl App {
         if self.follow_corrected(index, Landing::Overview) {
             return;
         }
-        match self.link_place(index) {
+        match self.caption_place(index).or_else(|| self.link_place(index)) {
             Some(place) => self.open_overview("link".to_owned(), vec![place]),
             None => self.say("this link doesn't lead to a place in the document"),
         }

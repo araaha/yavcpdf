@@ -167,20 +167,22 @@ fn is_down(direction: [f32; 2]) -> bool {
 /// The box `[x0, y0, x1, y1]` of each line of a page, in page points, with the direction most of its glyphs are written
 /// in: across, down, or else slanted.
 pub fn line_boxes(text: &PageText) -> Vec<([f32; 4], [f32; 2])> {
-    let bounds = |line: &Line| {
-        let glyphs: Vec<_> = line.glyphs.iter().filter_map(|g| text.glyph(*g)).collect();
-        let rect = glyphs.iter().map(|g| g.rect).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
-        let most = |straight: fn([f32; 2]) -> bool| 2 * glyphs.iter().filter(|g| straight(g.direction())).count() > glyphs.len();
-        let direction = if most(is_across) {
-            [1.0, 0.0]
-        } else if most(is_down) {
-            [0.0, 1.0]
-        } else {
-            [std::f32::consts::FRAC_1_SQRT_2; 2]
-        };
-        Some((rect, direction))
+    lines_of(text).iter().filter_map(|line| line_box(text, line)).collect()
+}
+
+/// The box and direction of one `line` of `text`, as [`line_boxes`] has them.
+pub fn line_box(text: &PageText, line: &Line) -> Option<([f32; 4], [f32; 2])> {
+    let glyphs: Vec<_> = line.glyphs.iter().filter_map(|g| text.glyph(*g)).collect();
+    let rect = glyphs.iter().map(|g| g.rect).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+    let most = |straight: fn([f32; 2]) -> bool| 2 * glyphs.iter().filter(|g| straight(g.direction())).count() > glyphs.len();
+    let direction = if most(is_across) {
+        [1.0, 0.0]
+    } else if most(is_down) {
+        [0.0, 1.0]
+    } else {
+        [std::f32::consts::FRAC_1_SQRT_2; 2]
     };
-    lines_of(text).iter().filter_map(bounds).collect()
+    Some((rect, direction))
 }
 
 /// Whether a click at `at` was meant for the glyph in `rect`: on it, or within half its height. The
@@ -555,12 +557,31 @@ fn label_score(line: &Line, kind: Kind, number: &str) -> u8 {
     match kind {
         Kind::Equation => u8::from(is_equation_label(line, number)) * 2,
         Kind::Section | Kind::Chapter | Kind::Appendix => heading_score(text, kind, number),
-        _ => {
-            let names = NAMES.iter().filter(|(_, k)| *k == kind);
-            let after = names.filter_map(|(name, _)| after_word(text, name)).map(|r| r.strip_prefix('.').unwrap_or(r).trim_start());
-            after.filter_map(|rest| after_word(rest, number).map(caption_score)).max().unwrap_or(0)
-        }
+        _ => after_label(text, kind, number).map(caption_score).max().unwrap_or(0),
     }
+}
+
+/// What follows the label of the `kind` numbered `number` at the start of `text`, once for each of its names that fits.
+fn after_label<'a>(text: &'a str, kind: Kind, number: &str) -> impl Iterator<Item = &'a str> {
+    let names = NAMES.iter().filter(move |(_, k)| *k == kind);
+    let after = names.filter_map(|(name, _)| after_word(text, name)).map(|r| r.strip_prefix('.').unwrap_or(r).trim_start());
+    after.filter_map(|rest| after_word(rest, number))
+}
+
+/// How surely what follows a label makes its line the caption, lowest surest. `None` for a panel named in a sentence, as
+/// in "Figure 1(a) shows".
+fn caption_rank(rest: &str) -> Option<u8> {
+    let rest = rest.trim_start();
+    if let Some((_, after)) = rest.strip_prefix('(').and_then(|panel| panel.split_once(')')) {
+        let next = after.trim_start_matches(|c: char| !c.is_alphabetic());
+        return (!next.starts_with(char::is_lowercase)).then_some(3);
+    }
+    Some(match rest.chars().next() {
+        Some(':') => 0,
+        None | Some('.' | '|' | '—' | '–' | '-') => 1,
+        Some('(') => 3,
+        _ => 2,
+    })
 }
 
 /// Whether `line` is a numbered heading of the same kind as the one looked for, whatever its number: its first word is its number.
@@ -673,6 +694,19 @@ pub fn check_link(pages: Vec<Option<Vec<Line>>>, from: usize, under: &HashSet<us
 /// Whether a link naming `reference` may be redirected: only sections, figures and tables, whose definitions are found reliably.
 pub fn is_redirectable(reference: &Reference) -> bool {
     matches!(reference, Reference::Labelled { kind: Kind::Section | Kind::Figure | Kind::Table, .. })
+}
+
+/// The caption line of the figure, table, algorithm or listing `reference` names, if it is among the `lines` of one page.
+/// `None` for other kinds. The line whose number is followed most like a caption's wins, as a sentence wrapped to start a
+/// line can score as high.
+pub fn caption_on<'a>(reference: &Reference, lines: &'a [Line]) -> Option<&'a Line> {
+    let Reference::Labelled { kind: kind @ (Kind::Figure | Kind::Table | Kind::Algorithm | Kind::Listing), number } = reference else {
+        return None;
+    };
+    let on_page: Vec<(usize, &Line)> = lines.iter().map(|line| (0, line)).collect();
+    let rank = |line: &Line| after_label(line.text.trim(), *kind, number).find_map(caption_rank);
+    let found = definition_lines(reference, &on_page).into_iter().filter_map(|i| lines.get(i));
+    found.filter_map(|line| Some((rank(line)?, line))).min_by_key(|(rank, _)| *rank).map(|(_, line)| line)
 }
 
 /// Everywhere a reference may point, most likely first: a page and the point `[x, y]` on it.
@@ -1484,5 +1518,28 @@ mod tests {
     #[test]
     fn a_page_with_no_such_number_has_no_definitions() {
         assert!(definitions_on(&doc(&[&["x"]]), 5).is_empty());
+    }
+
+    #[test]
+    fn a_caption_wins_over_a_mention_and_only_captioned_things_have_one() {
+        let line = |text: &str, y| Line { text: text.to_owned(), y, x: 72.0, glyphs: Vec::new(), spacing: None };
+        let lines = [line("Figure 1(a) shows the fit.", 100.0), line("Figure 1: a made-up plot", 300.0), line("2 Methods", 400.0)];
+        let named = |kind, number: &str| Reference::Labelled { kind, number: number.to_owned() };
+        let found = |kind, number: &str, lines: &[Line]| caption_on(&named(kind, number), lines).map(|l| l.y);
+        assert_eq!(found(Kind::Figure, "1", &lines), Some(300.0));
+        assert_eq!(found(Kind::Figure, "2", &lines), None);
+        assert_eq!(found(Kind::Section, "2", &lines), None);
+    }
+
+    #[test]
+    fn a_caption_is_told_from_a_panel_of_it_by_what_follows_the_number() {
+        let line = |text: &str, y| Line { text: text.to_owned(), y, x: 72.0, glyphs: Vec::new(), spacing: None };
+        let figure = Reference::Labelled { kind: Kind::Figure, number: "1".to_owned() };
+        let mention = line("Fig. 1(a) shows the fit.", 100.0);
+        for caption in ["Fig. 1. Overview", "Fig. 1 | Overview", "Fig. 1 Overview", "Fig. 1 (a) Overview"] {
+            let lines = [mention.clone(), line(caption, 300.0)];
+            assert_eq!(caption_on(&figure, &lines).map(|l| l.y), Some(300.0), "{caption}");
+        }
+        assert!(caption_on(&figure, std::slice::from_ref(&mention)).is_none());
     }
 }
