@@ -610,10 +610,11 @@ impl App {
             }
         }
         if let Some(search) = &self.search {
-            let from = search.matches.partition_point(|m| m.page < *shown.start());
-            let matches = search.matches[from..].iter().enumerate().take_while(|(_, m)| m.page <= *shown.end());
+            let (found, current) = search.highlights();
+            let from = found.partition_point(|m| m.page < *shown.start());
+            let matches = found[from..].iter().enumerate().take_while(|(_, m)| m.page <= *shown.end());
             for (i, m) in matches {
-                let color = if search.current == Some(from + i) { theme.search_current } else { theme.search };
+                let color = if current == Some(from + i) { theme.search_current } else { theme.search };
                 self.fill_rects(painter, view, m.page, &m.rects, color);
             }
         }

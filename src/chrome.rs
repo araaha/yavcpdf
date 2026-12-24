@@ -1,5 +1,6 @@
 //! What is drawn around the document: status bar, search bar, hotbar and table of contents.
 use std::sync::Arc;
+use std::time::Instant;
 
 use egui::{Align, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Sense, Vec2, pos2, vec2};
 
@@ -162,7 +163,7 @@ impl App {
         let layout = &self.doc.layout;
         let Some(s) = self.search.as_ref() else { return (String::new(), None) };
         // Only the counter: no query, no label, and nothing at all without a match.
-        (s.counter((layout.rotation != 0).then_some(&crate::search::shown_top_left(layout) as _)), None)
+        (s.steady_counter((layout.rotation != 0).then_some(&crate::search::shown_top_left(layout) as _), Instant::now()), None)
     }
 
     /// The message, or while a document is slow to open, that it is loading.
@@ -358,7 +359,7 @@ impl App {
         if let Some(search) = self.search.as_ref().filter(|_| matches!(bar.kind, BarKind::Search { .. })) {
             let layout = &self.doc.layout;
             let shown = crate::search::shown_top_left(layout);
-            let status = search.status((layout.rotation != 0).then_some(&shown as _));
+            let status = search.steady_status((layout.rotation != 0).then_some(&shown as _), Instant::now());
             text_line(painter, &self.config, rect.right_center() - vec2(PADDING, 0.0), Align2::RIGHT_CENTER, status, theme.ui_accent.egui());
         }
     }

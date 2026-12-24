@@ -103,7 +103,8 @@ impl Scanner {
         Self { shared, results, threads, current: None, sent: Vec::new() }
     }
 
-    /// Sends the pages of `text` that `search` still has to look at, nearest first from `first`, and takes in what has been
+    /// Sends the pages of `text` that `search` still has to look at, nearest first from `first`
+    /// (or from where a waiting jump starts, see [`Search::scan_order`]), and takes in what has been
     /// matched, for about `budget`. To be called again until the search is complete.
     pub fn pump(&mut self, search: Option<&mut Search>, text: &[Option<Arc<PageText>>], first: usize, budget: Duration) {
         let id = search.as_ref().map(|s| s.id());
@@ -114,6 +115,7 @@ impl Scanner {
         if search.is_complete() {
             return;
         }
+        let first = search.scan_order(first);
         if self.threads == 0 {
             return match_here(search, text, first, budget);
         }
@@ -129,7 +131,7 @@ impl Scanner {
         self.current = id;
     }
 
-    fn send(&mut self, search: &Search, text: &[Option<Arc<PageText>>], first: usize) {
+    fn send(&mut self, search: &Search, text: &[Option<Arc<PageText>>], first: (usize, bool)) {
         self.sent.resize(text.len(), false);
         let query: Arc<str> = search.query.as_str().into();
         let mut jobs = Vec::new();
@@ -167,13 +169,14 @@ impl Drop for Scanner {
     }
 }
 
-/// The pages from `first` on, wrapping around.
-fn nearest_first(pages: usize, first: usize) -> impl Iterator<Item = usize> {
-    (0..pages).map(move |step| (first + step) % pages)
+/// The pages from `first` on, or back from it, wrapping around.
+fn nearest_first(pages: usize, (first, backwards): (usize, bool)) -> impl Iterator<Item = usize> {
+    let first = first.min(pages.saturating_sub(1));
+    (0..pages).map(move |step| (first + if backwards { pages - step } else { step }) % pages)
 }
 
 /// Matching without threads, for about `budget`.
-fn match_here(search: &mut Search, text: &[Option<Arc<PageText>>], first: usize, budget: Duration) {
+fn match_here(search: &mut Search, text: &[Option<Arc<PageText>>], first: (usize, bool), budget: Duration) {
     let began = Instant::now();
     for page in nearest_first(text.len(), first) {
         if let Some(text) = text[page].as_ref().filter(|_| !search.is_scanned(page)) {

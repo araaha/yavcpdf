@@ -1,9 +1,10 @@
 //! Finding text across the document. Pages are scanned as their text arrives.
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::text::PageText;
 
-use crate::view::Layout;
+use crate::view::{Anchor, Layout};
 
 /// Where a match's top left is as shown, `[x, y]`, when the pages are turned. `None` is for pages
 /// shown upright, where matches stay in the order they were found and are placed by page y.
@@ -42,6 +43,38 @@ pub fn find_matches(page: usize, text: &PageText, query: &str, case_sensitive: b
     text.find_opts(query, case_sensitive, false).into_iter().map(|r| Match { page, start: r.start, end: r.end, rects: text.line_rects(r) }).collect()
 }
 
+/// Where the jump of a search typed in the bar comes from, while it waits.
+#[derive(Clone, Copy, Debug)]
+struct Wait {
+    /// Where the bar was opened.
+    origin: Anchor,
+    /// The view as it was left at the key that started this search.
+    left: Anchor,
+}
+
+/// What to do with the view now that a search has settled its jump: go back to `back`, then show `reveal`.
+#[derive(Debug, Default, PartialEq)]
+pub struct Settled {
+    pub back: Option<Anchor>,
+    pub reveal: Option<(usize, [f32; 4])>,
+}
+
+/// How long a search that is still running shows the texts of the one it replaced, so that they don't flicker at every key.
+const STEADY_FOR: Duration = Duration::from_millis(200);
+
+/// What the bars said of a search when another replaced it.
+#[derive(Clone, Debug)]
+struct Before {
+    at: Instant,
+    status: String,
+    counter: String,
+}
+
+/// Whether the view is still where it was, up to rounding.
+fn unmoved(was: Anchor, is: Anchor) -> bool {
+    was.page == is.page && (was.y - is.y).abs() < 0.5 && (was.x - is.x).abs() < 0.5
+}
+
 #[derive(Clone, Debug)]
 pub struct Search {
     /// Tells apart what is being matched for this search from what was for another. A clone keeps it.
@@ -54,6 +87,11 @@ pub struct Search {
     scanned: Vec<bool>,
     /// A jump waiting for its first match: from this page and y as shown.
     pending_jump: Option<(usize, f32)>,
+    wait: Option<Wait>,
+    /// The matches and current match of the search this one replaces, shown until the jump settles.
+    held: Option<(Vec<Match>, Option<usize>)>,
+    /// The texts shown when this search replaced another.
+    before: Option<Before>,
     /// For a set of references to a thing, what that thing is called. The matches are not a query's.
     pub label: Option<String>,
 }
@@ -70,8 +108,49 @@ impl Search {
             current: None,
             scanned: vec![false; pages],
             pending_jump: Some(from),
+            wait: None,
+            held: None,
+            before: None,
             label: None,
         }
+    }
+
+    /// This search as typed in the bar: it starts from `origin`, where the bar was opened, leaves the view at
+    /// `left` while it waits, and goes on showing what `previous` last settled on.
+    pub fn replacing(mut self, origin: Anchor, left: Anchor, previous: Option<Search>) -> Self {
+        self.wait = Some(Wait { origin, left });
+        self.held = previous.and_then(|p| if p.pending_jump.is_some() { p.held } else { Some((p.matches, p.current)) });
+        self
+    }
+
+    /// This search as typed at `now`, going on from what the bars show of `previous`, or from nothing without one.
+    pub fn following(mut self, previous: Option<&Search>, place: Place, now: Instant) -> Self {
+        let (status, counter) = previous.map(|p| (p.steady_status(place, now), p.steady_counter(place, now))).unwrap_or_default();
+        // Texts already kept from an earlier search have been shown since then.
+        let at = previous.and_then(|p| p.still_before(now)).map_or(now, |b| b.at);
+        self.before = Some(Before { at, status, counter });
+        self
+    }
+
+    /// The texts from before this search, while it is too early to replace them with ones that would soon change.
+    fn still_before(&self, now: Instant) -> Option<&Before> {
+        self.before.as_ref().filter(|b| !self.is_complete() && now.saturating_duration_since(b.at) < STEADY_FOR)
+    }
+
+    /// [`Search::status`] for the bar, steady while typing.
+    pub fn steady_status(&self, place: Place, now: Instant) -> String {
+        self.still_before(now).map_or_else(|| self.status(place), |b| b.status.clone())
+    }
+
+    /// [`Search::counter`] for the status bar, steady while typing.
+    pub fn steady_counter(&self, place: Place, now: Instant) -> String {
+        self.still_before(now).map_or_else(|| self.counter(place), |b| b.counter.clone())
+    }
+
+    /// The matches to highlight, and which of them is current. Not for counting or stepping through: until
+    /// the jump settles these can be another search's.
+    pub fn highlights(&self) -> (&[Match], Option<usize>) {
+        self.held.as_ref().map_or((&self.matches, self.current), |(matches, current)| (matches, *current))
     }
 
     /// The places that refer to `label`, found already, to step through like matches.
@@ -86,13 +165,16 @@ impl Search {
             current: None,
             scanned,
             pending_jump: Some(from),
+            wait: None,
+            held: None,
+            before: None,
             label: Some(label),
         }
     }
 
-    /// The same search over a reloaded document, staying where the view is.
+    /// The same search over a reloaded document. It stays where the view is, unless its jump is still waiting.
     pub fn restarted(&self, pages: usize) -> Self {
-        Self { id: next_id(), matches: Vec::new(), current: None, scanned: vec![false; pages], pending_jump: None, ..self.clone() }
+        Self { id: next_id(), matches: Vec::new(), current: None, scanned: vec![false; pages], held: None, before: None, ..self.clone() }
     }
 
     /// The same search as far as it got, under a new id: for one brought back after it was set aside, as pages
@@ -190,21 +272,52 @@ impl Search {
             }
             None => {
                 if self.is_complete() {
-                    self.pending_jump = None;
+                    self.stop_waiting();
                 }
                 return None;
             }
         };
-        self.pending_jump = None;
+        self.stop_waiting();
         self.current = Some(index);
         self.matches.get(index)
     }
 
-    /// Restarts a waiting jump from `from`, a page and y as shown.
-    pub fn restart_jump(&mut self, from: (usize, f32)) {
-        if self.pending_jump.is_some() {
-            self.pending_jump = Some(from);
+    fn stop_waiting(&mut self) {
+        self.pending_jump = None;
+        self.held = None;
+    }
+
+    /// [`Search::resolve_jump`], with what that means for a view now at `view`. A view that has been moved since
+    /// the search was typed is not sent back to the origin.
+    pub fn settle(&mut self, view: Anchor, place: Place) -> Settled {
+        let waited = self.pending_jump.is_some();
+        let reveal = self.resolve_jump(place).and_then(|m| Some((m.page, *m.rects.first()?)));
+        if !waited || self.pending_jump.is_some() {
+            return Settled::default();
         }
+        let back = self.wait.take().filter(|w| unmoved(w.left, view)).map(|w| w.origin);
+        Settled { back, reveal }
+    }
+
+    /// Follows a view moved from `was` to `is` by a change of its size, if it was still where the waiting jump left it.
+    pub fn refitted(&mut self, was: Anchor, is: Anchor) {
+        if let Some(wait) = self.wait.as_mut().filter(|w| unmoved(w.left, was)) {
+            wait.left = is;
+        }
+    }
+
+    /// Turns the origin of a waiting jump along with the pages.
+    pub fn turn(&mut self, turned: impl Fn(Anchor) -> Anchor) {
+        if let (Some(from), Some(wait)) = (self.pending_jump.as_mut(), self.wait.as_mut()) {
+            wait.origin = turned(wait.origin);
+            *from = (wait.origin.page, wait.origin.y);
+        }
+    }
+
+    /// The page to match first and whether to go backwards from it: from where a waiting jump starts, in its
+    /// direction, else from `current` on.
+    pub fn scan_order(&self, current: usize) -> (usize, bool) {
+        self.pending_jump.map_or((current, false), |(page, _)| (page, !self.forward))
     }
 
     /// Moves to the next match in the direction, or against it with `reverse` (`N`), in the order
@@ -224,7 +337,8 @@ impl Search {
             None => order[len - 1],
         };
         self.current = Some(next);
-        self.pending_jump = None;
+        self.before = None;
+        self.stop_waiting();
         self.matches.get(next)
     }
 
@@ -401,6 +515,83 @@ mod tests {
         again.scan(1, &page(&["x"]));
         assert_eq!(again.matches.len(), 2);
         assert!(again.resolve_jump(None).is_none());
+    }
+
+    fn anchor(page: usize, y: f32) -> Anchor {
+        Anchor { page, y, x: 0.0 }
+    }
+
+    /// A search that has settled on the only `x` of page 0, and one typed in its place from `origin`.
+    fn typed_after_a_search(origin: Anchor) -> (Search, Search) {
+        let mut old = search("x", true, 2, (0, 0.0));
+        old.scan(0, &page(&["x"]));
+        old.resolve_jump(None);
+        let new = search("y", true, 2, (origin.page, origin.y)).replacing(origin, anchor(0, 50.0), Some(old.clone()));
+        (old, new)
+    }
+
+    #[test]
+    fn the_highlights_before_stay_until_the_new_search_settles_and_are_not_counted() {
+        let (old, mut new) = typed_after_a_search(anchor(0, 0.0));
+        assert_eq!(new.settle(anchor(0, 50.0), None), Settled::default());
+        // Typing on before any result keeps those of the last search that settled.
+        new = search("yy", true, 2, (0, 0.0)).replacing(anchor(0, 0.0), anchor(0, 50.0), Some(new));
+        assert_eq!(new.highlights(), (&old.matches[..], old.current));
+        assert!(new.counter(None).is_empty() && new.advance(false, None).is_none());
+        new.scan(0, &page(&["none"]));
+        new.scan(1, &page(&["yy"]));
+        let settled = new.settle(anchor(0, 50.0), None);
+        assert_eq!(settled.back, Some(anchor(0, 0.0)));
+        assert_eq!(settled.reveal.map(|(page, _)| page), Some(1));
+        assert_eq!(new.highlights(), (&new.matches[..], Some(0)));
+    }
+
+    #[test]
+    fn the_texts_change_once_the_search_is_done_or_has_run_for_a_while() {
+        let (old, new) = typed_after_a_search(anchor(0, 0.0));
+        let now = Instant::now();
+        let mut new = new.following(Some(&old), None, now);
+        assert_eq!((new.steady_status(None, now), new.steady_counter(None, now)), (old.status(None), old.counter(None)));
+        // Typing on keeps what is shown, not what the search in between would say.
+        let next = search("yy", true, 2, (0, 0.0)).following(Some(&new), None, now);
+        assert_eq!(next.steady_status(None, now), old.status(None));
+        let half = now + STEADY_FOR / 2;
+        let later = search("yyy", true, 2, (0, 0.0)).following(Some(&new), None, half);
+        assert_eq!(later.steady_status(None, half), old.status(None));
+        assert_eq!(later.steady_status(None, now + STEADY_FOR), later.status(None), "however many keys were typed since");
+        // A search that takes long says so.
+        assert_eq!(new.steady_status(None, now + STEADY_FOR), new.status(None));
+        new.scan(0, &page(&["y", "y"]));
+        new.resolve_jump(None);
+        assert_eq!(new.steady_status(None, now), old.status(None), "a count still going up");
+        new.scan(1, &page(&["y"]));
+        assert_eq!((new.steady_status(None, now), new.steady_counter(None, now)), ("1/3".to_owned(), "1/3".to_owned()));
+    }
+
+    #[test]
+    fn no_match_goes_back_to_the_origin_and_drops_the_highlights_before() {
+        let (_, mut new) = typed_after_a_search(anchor(1, 5.0));
+        new.scan(0, &page(&["none"]));
+        new.scan(1, &page(&["none"]));
+        assert_eq!(new.settle(anchor(0, 50.0), None), Settled { back: Some(anchor(1, 5.0)), reveal: None });
+        assert!(new.highlights().0.is_empty());
+    }
+
+    #[test]
+    fn a_view_scrolled_while_waiting_is_not_sent_back() {
+        let (_, mut new) = typed_after_a_search(anchor(0, 0.0));
+        new.scan(0, &page(&["y"]));
+        let settled = new.settle(anchor(1, 30.0), None);
+        assert!(settled.back.is_none() && settled.reveal.is_some());
+    }
+
+    #[test]
+    fn a_view_moved_by_a_resize_while_waiting_is_still_sent_back() {
+        let (_, mut new) = typed_after_a_search(anchor(0, 0.0));
+        new.refitted(anchor(0, 50.0), anchor(0, 60.0));
+        new.scan(0, &page(&["none"]));
+        new.scan(1, &page(&["none"]));
+        assert_eq!(new.settle(anchor(0, 60.0), None).back, Some(anchor(0, 0.0)));
     }
 
     #[test]

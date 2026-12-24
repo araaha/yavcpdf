@@ -332,11 +332,6 @@ impl App {
         self.view.zoom_hold = None;
         let top = self.doc.layout.row_anchor(page, 0.0);
         self.view.go_to(&self.doc.layout, top);
-        // A search still waiting to jump started from a y in the old rotation.
-        let anchor = self.view.anchor(&self.doc.layout);
-        if let Some(search) = self.search.as_mut() {
-            search.restart_jump((anchor.page, anchor.y));
-        }
         // What was picked out or being drawn is where the page was.
         self.clear_selection();
         self.stroke = None;
@@ -348,6 +343,10 @@ impl App {
     /// Turns what is kept as anchors from the rotation `from` to `to`, so they stay where they were.
     fn turn_stored_anchors(&mut self, from: u16, to: u16) {
         turn_anchors(&self.doc.layout, from, to, &mut self.jumps, &mut self.side, self.pending_portal.as_mut());
+        // A search still waiting to jump starts from a place in the old rotation.
+        if let Some(search) = self.search.as_mut() {
+            search.turn(|a| self.doc.layout.turn_anchor(a, from, to));
+        }
     }
 
     /// `:rotate`: with no argument a quarter turn clockwise, or to 0, 90, 180 or 270 degrees, or

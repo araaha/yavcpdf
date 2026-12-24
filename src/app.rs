@@ -1637,8 +1637,11 @@ impl App {
         let Some(search) = self.search.as_mut() else { return };
         let layout = &self.doc.layout;
         let shown = crate::search::shown_top_left(layout);
-        let target = search.resolve_jump((layout.rotation != 0).then_some(&shown as _)).map(|m| (m.page, m.rects.first().copied()));
-        if let Some((page, Some(rect))) = target {
+        let settled = search.settle(self.view.anchor(layout), (layout.rotation != 0).then_some(&shown as _));
+        if let Some(origin) = settled.back {
+            self.view.go_to(&self.doc.layout, origin);
+        }
+        if let Some((page, rect)) = settled.reveal {
             self.view.reveal(&self.doc.layout, page, rect, self.config.view.follow_centred);
         }
     }
@@ -1777,6 +1780,8 @@ impl App {
             return;
         }
         let bar_toggled = old_bar != self.statusbar_visible;
+        let old_view = View { rect: Rect::from_min_size(self.view.rect.min, old_size), ..self.view };
+        let was = old_view.anchor(&self.doc.layout);
         if needs_refit(self.fit, old_size, size) {
             self.apply_fit();
         } else if bar_toggled || self.fit == Some(Fit::Width) {
@@ -1786,6 +1791,10 @@ impl App {
         // The bar only covers or uncovers the bottom: the page stays, even past the end of the document, until it is moved.
         if !bar_toggled {
             self.view.clamp(&self.doc.layout);
+        }
+        // Moved by the window, not the user: a waiting search still goes back to where it started.
+        if let Some(search) = self.search.as_mut() {
+            search.refitted(was, self.view.anchor(&self.doc.layout));
         }
     }
 
@@ -2841,6 +2850,113 @@ mod render_ahead_tests {
         app.mode = Mode::Block(crate::block::Block::new(0, [612.0, 792.0], [100.0, 100.0], [100.0, 100.0]));
         app.keys(&ctx, &[egui::Event::Text("s".to_owned())]);
         assert!(matches!(&app.mode, Mode::Block(block) if block.second[1] > block.first[1]));
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// A PDF of US letter pages, each with its lines of text as `(x, y, text)` from the bottom left. The first page gets
+    /// `link`, a link annotation's rectangle and its destination's page (from 0) and top.
+    fn text_pdf(pages: &[&[(f32, f32, &str)]], link: Option<([f32; 4], usize, f32)>) -> Arc<Vec<u8>> {
+        // The catalog, the page tree and the font, then a page and its content stream for each page, then the link.
+        let page_id = |i: usize| 4 + 2 * i;
+        let kids: String = (0..pages.len()).map(|i| format!("{} 0 R ", page_id(i))).collect();
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", pages.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
+        ];
+        for (i, lines) in pages.iter().enumerate() {
+            let annots = if i == 0 && link.is_some() { format!("/Annots [{} 0 R]", page_id(pages.len())) } else { String::new() };
+            let content: String = lines.iter().map(|(x, y, text)| format!("BT /F1 12 Tf {x} {y} Td ({text}) Tj ET\n")).collect();
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R {annots} >>",
+                page_id(i) + 1
+            ));
+            objects.push(format!("<< /Length {} >>\nstream\n{content}endstream", content.len()));
+        }
+        if let Some(([x0, y0, x1, y1], to, top)) = link {
+            let to = page_id(to);
+            objects.push(format!("<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}] /Dest [{to} 0 R /XYZ 0 {top} 0] >>"));
+        }
+        let mut out = "%PDF-1.4\n".to_owned();
+        let mut offsets = String::new();
+        for (i, object) in objects.iter().enumerate() {
+            offsets += &format!("{:010} 00000 n \n", out.len());
+            out += &format!("{} 0 obj\n{object}\nendobj\n", i + 1);
+        }
+        let (xref, size) = (out.len(), objects.len() + 1);
+        out += &format!("xref\n0 {size}\n0000000000 65535 f \n{offsets}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        Arc::new(out.into_bytes())
+    }
+
+    /// `framed_app` on a document of its own.
+    fn app_on(name: &str, pdf: Arc<Vec<u8>>) -> (App, egui::Context, PathBuf) {
+        let config = Config::load_str("").unwrap();
+        let data = scratch(name);
+        let opened = Opened::from_bytes_in(data.clone(), Source::Stdin, pdf, None, &config).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), config, opened, None, None, None);
+        frame(&mut app, &ctx, [900.0, 700.0]);
+        (app, ctx, data)
+    }
+
+    /// A frame as the window runs it, taking in what the worker threads have sent, which `frame` leaves out.
+    fn whole_frame(app: &mut App, ctx: &egui::Context) {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))), ..Default::default() };
+        ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())).textures_delta.clear();
+    }
+
+    /// Runs frames until `done`, giving the worker threads time between them, and calls `each` after every frame.
+    fn frames_until(app: &mut App, ctx: &egui::Context, done: impl Fn(&App) -> bool, mut each: impl FnMut(&App)) {
+        let started = std::time::Instant::now();
+        loop {
+            whole_frame(app, ctx);
+            each(app);
+            if done(app) {
+                return;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "it never settled");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn typing_more_of_a_search_does_not_send_the_view_back_to_where_it_started() {
+        let filler: &[(f32, f32, &str)] = &[(72.0, 700.0, "nothing to find here")];
+        let zebra: &[(f32, f32, &str)] = &[(72.0, 400.0, "a zebra")];
+        let zebus: &[(f32, f32, &str)] = &[(72.0, 400.0, "a zebus")];
+        let (mut app, ctx, data) = app_on("search", text_pdf(&[filler, filler, zebra, filler, zebus, filler], None));
+        let origin = app.view.y;
+        app.run(&ctx, Action::SearchForward, None);
+        let shows = |page: usize| move |app: &App| app.view.visible_pages(&app.doc.layout).contains(&page);
+        let type_in = |app: &mut App, text: &str| app.keys(&ctx, &[egui::Event::Text(text.to_owned())]);
+        for letter in ["z", "e", "b"] {
+            type_in(&mut app, letter);
+        }
+        frames_until(&mut app, &ctx, shows(2), |_| {});
+        let at_match = app.view.y;
+        assert!(at_match > origin, "the match is further down");
+
+        // The same match still: the view has nowhere to go.
+        type_in(&mut app, "r");
+        assert_eq!(app.view.y, at_match, "right after a key whose search has no results yet");
+        // Some frames more than the search needs, for one that is not yet the app's.
+        let ran = std::cell::Cell::new(0);
+        let complete = |app: &App| {
+            ran.set(ran.get() + 1);
+            ran.get() % 20 == 0 && app.search.as_ref().is_some_and(crate::search::Search::is_complete)
+        };
+        frames_until(&mut app, &ctx, complete, |app| assert_eq!(app.view.y, at_match, "while and after searching again"));
+
+        // Another match further on: from the one shown straight to it.
+        app.keys(
+            &ctx,
+            &[egui::Event::Key { key: egui::Key::Backspace, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }],
+        );
+        frames_until(&mut app, &ctx, complete, |app| assert_eq!(app.view.y, at_match, "erasing, with the same first match"));
+        type_in(&mut app, "u");
+        assert!(matches!(&app.mode, super::Mode::Bar(bar) if bar.field.text == "zebu"), "typed and erased as meant");
+        assert_eq!(app.view.y, at_match, "right after a key that changes the match");
+        frames_until(&mut app, &ctx, shows(4), |app| assert!(app.view.y >= at_match, "never back to the origin: {}", app.view.y));
         let _ = std::fs::remove_dir_all(data);
     }
 }

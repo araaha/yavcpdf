@@ -324,13 +324,18 @@ impl App {
         let BarKind::Search { forward } = kind else { return };
         let Mode::Bar(bar) = &self.mode else { return };
         let (text, origin) = (bar.field.text.clone(), bar.origin);
-        self.view.go_to(&self.doc.layout, origin);
-        self.search = if text.is_empty() {
-            None
-        } else {
-            let pages = self.doc.layout.len();
-            Some(Search::new(text, forward, self.config.view.smartcase, pages, (origin.page, origin.y)))
-        };
+        // The view stays until the search settles, so that it does not jump back and forth as the text changes.
+        let previous = self.search.take();
+        if text.is_empty() {
+            self.view.go_to(&self.doc.layout, origin);
+            return;
+        }
+        let (pages, left) = (self.doc.layout.len(), self.view.anchor(&self.doc.layout));
+        let search = Search::new(text, forward, self.config.view.smartcase, pages, (origin.page, origin.y));
+        let layout = &self.doc.layout;
+        let shown = crate::search::shown_top_left(layout);
+        let search = search.following(previous.as_ref(), (layout.rotation != 0).then_some(&shown as _), Instant::now());
+        self.search = Some(search.replacing(origin, left, previous));
     }
 
     fn bar_cancel(&mut self, bar: Bar) {
