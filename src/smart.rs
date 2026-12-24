@@ -317,7 +317,7 @@ fn labelled(words: &[Word], i: usize) -> Option<(Found, usize)> {
 
 /// A surname: a capital and then letters, without what hangs on it.
 fn surname(word: &str) -> Option<&str> {
-    let name = bare(word).trim_end_matches("'s").trim_end_matches("’s");
+    let name = bare(word).trim_end_matches(['\'', '’']).trim_end_matches("'s").trim_end_matches("’s");
     let mut chars = name.chars();
     let capital = chars.next().is_some_and(char::is_uppercase);
     let letters = chars.clone().count() > 0 && chars.all(|c| c.is_alphabetic() || c == '-' || c == '\'' || c == '’');
@@ -331,7 +331,15 @@ fn year_of(word: &str) -> Option<&str> {
     shaped.then_some(year)
 }
 
-/// `Smith 2020`, `Smith et al., 2020`, `Smith and Jones (2020)`.
+/// A month as a date writes it: in full, by its first three letters, or `Sept`.
+fn is_month(word: &str) -> bool {
+    const MONTHS: [&str; 12] =
+        ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    let word = word.to_lowercase();
+    word == "sept" || MONTHS.iter().any(|month| word == *month || month.get(..3) == Some(word.as_str()))
+}
+
+/// `Smith 2020`, `Smith et al., 2020`, `Smith and Jones (2020)`. A month and a year, or two months and a year, are a date.
 fn author_year(words: &[Word], i: usize) -> Option<(Found, usize)> {
     let first = words.get(i)?;
     let name = surname(&first.text)?;
@@ -339,8 +347,12 @@ fn author_year(words: &[Word], i: usize) -> Option<(Found, usize)> {
     let next = words.get(at).map(|w| w.text.as_str());
     let after = words.get(at + 1);
     let et_al = next == Some("et") && after.is_some_and(|w| w.text.starts_with("al"));
-    let and = matches!(next, Some("and" | "&")) && after.is_some_and(|w| surname(&w.text).is_some());
-    if et_al || and {
+    let second = after.filter(|_| matches!(next, Some("and" | "&"))).and_then(|w| surname(&w.text));
+    let dated = !et_al && name.split('-').all(is_month) && second.is_none_or(is_month);
+    if dated {
+        return None;
+    }
+    if et_al || second.is_some() {
         at += 2;
     }
     let last = words.get(at)?;
@@ -468,20 +480,36 @@ fn find_citations(key: &str, lines: &[(usize, &Line)]) -> Vec<usize> {
     if listed.is_empty() { (0..lines.len()).rev().filter(entry).collect() } else { listed }
 }
 
+/// Whether `name` is a whole word of `line`, in any case, among the words that start within its first `within` characters.
+/// Hyphens and apostrophes are part of a word, and a possessive is not.
+fn has_word(line: &str, name: &str, within: usize) -> bool {
+    let plain = |text: &str| text.to_lowercase().replace('’', "'").replace('\u{2010}', "-");
+    // Combining marks, which follow the letter they accent.
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '\'' | '’' | '\u{2010}' | '\u{300}'..='\u{36f}');
+    let name = plain(name);
+    let mut start = 0;
+    line.split(|c: char| !part(c)).any(|word| {
+        let inside = start < within;
+        // Every separator is one character.
+        start += word.chars().count() + 1;
+        let word = plain(word);
+        let word = word.trim_matches(['-', '\'']);
+        inside && word.strip_suffix("'s").unwrap_or(word) == name
+    })
+}
+
 fn find_authors(name: &str, year: &str, lines: &[(usize, &Line)]) -> Vec<usize> {
     /// An entry's first author comes this early in its line, and its year in the next few.
     const AUTHOR_WITHIN: usize = 40;
     const ENTRY_LINES: usize = 4;
-    let name = name.to_lowercase();
     let start = bibliography(lines);
     let tail = lines.get(start..).unwrap_or(&[]);
-    let names = |line: &Line| line.text.chars().take(AUTHOR_WITHIN).collect::<String>().to_lowercase().contains(&name);
     let found = (0..tail.len()).filter_map(|i| {
         let (_, line) = tail.get(i)?;
         // The first year after the name is the entry's: one further on belongs to the next entry.
         let has_year = |(_, l): &&(usize, &Line)| words_of(&l.text).iter().any(|w| year_of(&w.text).is_some());
         let dated = tail.iter().skip(i).take(ENTRY_LINES).find(has_year).is_some_and(|(_, l)| l.text.contains(year));
-        (names(line) && dated).then_some(start + i)
+        (has_word(&line.text, name, AUTHOR_WITHIN) && dated).then_some(start + i)
     });
     found.collect()
 }
@@ -1420,6 +1448,55 @@ mod tests {
     fn author_year_entries_are_found_in_the_bibliography() {
         let pages = doc(&[&["References", "Smith, J. A study of", "things. 2020.", "Deep learning for stuff"]]);
         assert_eq!(defined(&pages, 0), [Reference::AuthorYear { name: "Smith".to_owned(), year: "2020".to_owned() }]);
+    }
+
+    #[test]
+    fn an_author_is_a_whole_word_of_an_entry_and_not_a_part_of_one() {
+        let pages = doc(&[&["References", "Wu, A. Better decoding. 2026.", "Roe, B. Reliable systems. 2026."]]);
+        for name in ["Dec", "Li"] {
+            let reference = Reference::AuthorYear { name: name.to_owned(), year: "2026".to_owned() };
+            assert!(find_definitions(&reference, &pages).is_empty(), "{name}");
+        }
+        let pages = doc(&[&["References", "Wu, A. Better decoding. 2026.", "Li, C. A study. 2026."]]);
+        let reference = Reference::AuthorYear { name: "Li".to_owned(), year: "2026".to_owned() };
+        assert_eq!(find_definition(&reference, &pages), Some((0, 20.0)));
+    }
+
+    #[test]
+    fn a_month_and_a_year_are_a_date_and_not_a_reference() {
+        for date in ["on 22 Dec 2026", "in May 2020", "December 2026", "Dec. 2026", "(June 2021)", "since Sept. 2019,"] {
+            assert_eq!(refs(date), [], "{date}");
+        }
+    }
+
+    #[test]
+    fn a_possessive_apostrophe_is_no_part_of_a_surname() {
+        for name in ["Jones’", "Jones'", "Jones's"] {
+            assert_eq!(surname(name), Some("Jones"), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_author_named_like_a_month_is_still_a_reference() {
+        let may = Reference::AuthorYear { name: "May".to_owned(), year: "2020".to_owned() };
+        assert_eq!(refs("May et al., 2020"), std::slice::from_ref(&may));
+        assert_eq!(refs("May and Jones (2020)"), [may]);
+    }
+
+    #[test]
+    fn two_months_and_a_year_are_a_date() {
+        for date in ["March and April 2020", "April & May 2020", "March-April 2020"] {
+            assert_eq!(refs(date), [], "{date}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_matched_as_a_word_that_starts_in_the_window() {
+        assert!(has_word("Smith\u{2019}s, and O\u{2019}Brien", "O'Brien", 40) && has_word("Smith\u{2019}s survey", "Smith", 40));
+        assert!(has_word("A. Smith\u{2010}Jones,", "Smith-Jones", 40) && !has_word("A. Smith-Jones,", "Jones", 40));
+        assert!(!has_word("Go\u{301}mez", "Go", 40));
+        // A word that starts inside the window counts whole, and one that starts after it does not.
+        assert!(has_word("A. Berg", "Berg", 4) && !has_word("A. Bergman", "Berg", 4) && !has_word("A. Berg", "Berg", 3));
     }
 
     #[test]

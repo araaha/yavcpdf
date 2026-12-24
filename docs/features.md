@@ -287,6 +287,8 @@ It knows references such as `Figure 3`, `Table 2`, `Section 3.1`,
 its own for a section. It finds the caption, heading, equation or bibliography
 entry by reading the whole document's text.
 
+A month and a year on their own, such as `May 2020`, are read as a date, not a reference.
+
 An equation is found by its number at the end of a line. The number must be on
 a line of its own, or set clearly further apart than the line's other words. A
 number written right after the equation, as close as a word space, is missed.
