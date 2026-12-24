@@ -42,6 +42,11 @@ lists them all.
 | <kbd>n</kbd> / <kbd>N</kbd> | Next / previous match |
 | <kbd>s</kbd> <kbd>s</kbd> / <kbd>s</kbd> <kbd>g</kbd> / <kbd>s</kbd> <kbd>w</kbd> / <kbd>s</kbd> <kbd>a</kbd> | Search the selected text on Google Scholar / Google / Wikipedia / arXiv ([configurable](configuration.md#searching-the-web)) |
 
+Spaces count. `on ` with a space after it finds the word "on" but not "once",
+and ` on` with a space before it finds words that start with "on".
+Two spaces only match two or more. Many PDFs leave a gap between words instead of
+storing spaces, and a gap counts as one space however wide it is.
+
 ### Marks, bookmarks and portals
 
 | Keys | Action |

@@ -1,7 +1,9 @@
 //! Finding text across the document. Pages are scanned as their text arrives.
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::layout::is_rtl_char;
 use crate::text::PageText;
 
 use crate::view::{Anchor, Layout};
@@ -38,9 +40,231 @@ fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The matches of `query` on a page, in the order of its text.
+/// The matches of `query` on a page, in the order of its text. Its spaces count: each run of them needs at least as many in
+/// the text, where a word gap drawn without glyphs, a line end and the edge of the page are one space each. The spaces at the
+/// ends of the query are part of the boxes to highlight.
 pub fn find_matches(page: usize, text: &PageText, query: &str, case_sensitive: bool) -> Vec<Match> {
-    text.find_opts(query, case_sensitive, false).into_iter().map(|r| Match { page, start: r.start, end: r.end, rects: text.line_rects(r) }).collect()
+    let runs = query.chars().zip(query.chars().skip(1)).any(|(a, b)| a.is_whitespace() && b.is_whitespace());
+    let plain = |r: Range<usize>| Match { page, start: r.start, end: r.end, rects: text.line_rects(r) };
+    // PdfCraft leaves out the spaces at the ends of what it looks for, and takes any run of them as one.
+    if !runs && query.trim() == query {
+        return text.find_opts(query, case_sensitive, false).into_iter().map(plain).collect();
+    }
+    let wanted = Wanted::new(query, case_sensitive);
+    let found = find_spaced(&Letters::of(text, case_sensitive), &wanted);
+    found.into_iter().map(|hit| Match { rects: spaced_rects(text, &hit, &wanted), ..plain(hit.glyphs) }).collect()
+}
+
+/// A letter to find, with how many spaces come before it.
+struct Letter {
+    letter: char,
+    spaces: usize,
+}
+
+/// A query taken apart: its letters, the first without the spaces before it, and the spaces at its ends.
+struct Wanted {
+    letters: Vec<Letter>,
+    before: usize,
+    after: usize,
+}
+
+impl Wanted {
+    fn new(query: &str, case_sensitive: bool) -> Self {
+        let mut letters: Vec<Letter> = Vec::new();
+        let mut spaces = 0;
+        for c in query.chars() {
+            if c.is_whitespace() {
+                spaces += 1;
+            } else if !is_invisible(c) {
+                letters.extend(folded(c, case_sensitive).map(|letter| Letter { letter, spaces: std::mem::take(&mut spaces) }));
+            }
+        }
+        let before = letters.first_mut().map_or(0, |first| std::mem::take(&mut first.spaces));
+        Self { letters, before, after: spaces }
+    }
+}
+
+/// A letter of a page.
+struct PageLetter {
+    letter: char,
+    glyph: usize,
+    /// The spaces before it.
+    spaces: usize,
+    /// Whether those are only a line end that may lie within a word: after a hyphen, or between Chinese or Japanese letters.
+    runs_on: bool,
+    /// Whether it is a hyphen that may only divide a word at a line end.
+    divides: bool,
+}
+
+/// The letters of a page, and the spaces after the last.
+struct Letters {
+    letters: Vec<PageLetter>,
+    after: usize,
+}
+
+impl Letters {
+    /// Spaces drawn as glyphs are counted; a word gap or line end without any is one, as is the edge of the page. PdfCraft's
+    /// rules hold for the rest: ligatures are their letters, and a word divided at a line end is whole as well.
+    fn of(text: &PageText, case_sensitive: bool) -> Self {
+        let mut letters: Vec<PageLetter> = Vec::new();
+        // Since the last letter: the spaces drawn, whether there was a word gap or a line end, and a soft hyphen.
+        let (mut drawn, mut gap, mut line_end, mut soft) = (0, false, false, false);
+        for (i, glyph) in text.glyphs().enumerate() {
+            gap |= text.has_space_before(i);
+            line_end |= i > 0 && text.line_of.get(i - 1) != text.line_of.get(i);
+            for c in glyph.text.chars() {
+                if c.is_whitespace() {
+                    drawn += 1;
+                } else if is_invisible(c) {
+                    soft |= c == '\u{ad}';
+                } else {
+                    let only_line_end = line_end && !gap && drawn == 0;
+                    let last = letters.len().checked_sub(1);
+                    let hyphen = only_line_end && c.is_alphabetic() && ends_in_dividing_hyphen(&letters);
+                    let solid = only_line_end && is_solid(c) && last.is_some_and(|l| is_solid(letters[l].letter));
+                    if let Some(l) = last.filter(|_| hyphen) {
+                        letters[l].divides = true;
+                    }
+                    let parted = gap || line_end && !soft || last.is_none();
+                    let mut spaces = drawn.max(usize::from(parted));
+                    for letter in folded(c, case_sensitive) {
+                        letters.push(PageLetter { letter, glyph: i, spaces: std::mem::take(&mut spaces), runs_on: hyphen || solid, divides: false });
+                    }
+                    (drawn, gap, line_end, soft) = (0, false, false, false);
+                }
+            }
+        }
+        Self { letters, after: drawn.max(1) }
+    }
+}
+
+/// Whether the last of `letters` is a hyphen right after a letter of a word.
+fn ends_in_dividing_hyphen(letters: &[PageLetter]) -> bool {
+    matches!(letters, [.., before, hyphen] if matches!(hyphen.letter, '-' | '\u{2010}') && hyphen.spaces == 0 && before.letter.is_alphabetic())
+}
+
+/// A match of a query with spaces that count.
+struct Hit {
+    glyphs: Range<usize>,
+    /// Whether the spaces before and after it are in the glyphs themselves, as one glyph can hold several words.
+    inside: (bool, bool),
+}
+
+/// Where `wanted` is on a page, no two overlapping.
+fn find_spaced(page: &Letters, wanted: &Wanted) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let mut at = 0;
+    while at < page.letters.len() && !wanted.letters.is_empty() {
+        let end = if page.letters[at].spaces >= wanted.before { match_end(page, wanted, at) } else { None };
+        if let Some(end) = end {
+            let (first, last) = (page.letters[at].glyph, page.letters[end - 1].glyph);
+            let shares = |i: Option<usize>, glyph: usize| i.and_then(|i| page.letters.get(i)).is_some_and(|l| l.glyph == glyph);
+            hits.push(Hit { glyphs: first..last + 1, inside: (shares(at.checked_sub(1), first), shares(Some(end), last)) });
+        }
+        at = end.unwrap_or(at + 1);
+    }
+    hits
+}
+
+/// The end of the match of `wanted` that starts at letter `start` of the page, if there is one.
+fn match_end(page: &Letters, wanted: &Wanted, start: usize) -> Option<usize> {
+    let mut at = start;
+    for (i, want) in wanted.letters.iter().enumerate() {
+        if i > 0 && page.letters.get(at)?.divides && page.letters[at].letter != want.letter {
+            at += 1;
+        }
+        let here = page.letters.get(at)?;
+        let spaced = i == 0 || if want.spaces == 0 { here.spaces == 0 || here.runs_on } else { here.spaces >= want.spaces };
+        if here.letter != want.letter || !spaced {
+            return None;
+        }
+        at += 1;
+    }
+    (page.letters.get(at).map_or(page.after, |next| next.spaces) >= wanted.after).then_some(at)
+}
+
+/// The letters `c` is compared by: a ligature's own, in lower case unless case counts.
+fn folded(c: char, case_sensitive: bool) -> impl Iterator<Item = char> {
+    let mut one = [0; 4];
+    let letters = match c {
+        '\u{fb00}' => "ff",
+        '\u{fb01}' => "fi",
+        '\u{fb02}' => "fl",
+        '\u{fb03}' => "ffi",
+        '\u{fb04}' => "ffl",
+        '\u{fb05}' | '\u{fb06}' => "st",
+        _ => c.encode_utf8(&mut one),
+    };
+    let letters = if case_sensitive { letters.to_owned() } else { pdfcraft_render::text::fold_case(letters) };
+    letters.chars().collect::<Vec<_>>().into_iter()
+}
+
+/// Whether `c` draws nothing and only says where a line may break or letters may join.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')
+}
+
+/// Whether `c` is Chinese or Japanese, which is written without spaces, so that a line end is no word gap.
+fn is_solid(c: char) -> bool {
+    matches!(c as u32, 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF01..=0xFF9F | 0x20000..=0x3FFFD)
+}
+
+/// The spaces drawn as glyphs next to glyph `at`: those after it, or before it, nearest first.
+fn blanks_beside(text: &PageText, at: usize, after: bool) -> Vec<usize> {
+    let blank = |i: &usize| text.glyph(*i).is_some_and(|g| g.text.trim().is_empty());
+    if after { (at + 1..text.len()).take_while(blank).collect() } else { (0..at).rev().take_while(blank).collect() }
+}
+
+/// The boxes of a match, with the spaces wanted at its ends in them.
+fn spaced_rects(text: &PageText, hit: &Hit, wanted: &Wanted) -> Vec<[f32; 4]> {
+    let mut rects = text.line_rects(hit.glyphs.clone());
+    if wanted.before > 0
+        && !hit.inside.0
+        && let Some(rect) = rects.first_mut()
+    {
+        *rect = with_space(text, *rect, hit.glyphs.start, false, wanted.before);
+    }
+    if wanted.after > 0
+        && !hit.inside.1
+        && let Some(rect) = rects.last_mut()
+    {
+        *rect = with_space(text, *rect, hit.glyphs.end - 1, true, wanted.after);
+    }
+    rects
+}
+
+/// `rect` with `count` spaces after glyph `at`, its last, or before it, its first: the glyphs that draw them, or else the gap up to
+/// the next glyph of the line. Where the line ends it is as wide as a space usually is.
+fn with_space(text: &PageText, rect: [f32; 4], at: usize, after: bool, count: usize) -> [f32; 4] {
+    /// A usual space, as a share of the line's height.
+    const SPACE: f32 = 0.25;
+    let union = |a: [f32; 4], b: [f32; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+    let same_line = |i: &usize| text.line_of.get(*i) == text.line_of.get(at);
+    let blanks = blanks_beside(text, at, after);
+    let drawn = blanks.iter().filter(|i| same_line(i)).filter_map(|&i| text.glyph(i)).filter(|g| !g.text.is_empty());
+    if let Some(drawn) = drawn.take(count).map(|g| g.rect).reduce(union) {
+        return union(rect, drawn);
+    }
+    let Some(glyph) = text.glyph(at) else { return rect };
+    let direction = glyph.direction();
+    // Along the writing: 0 for x, 1 for y.
+    let along = usize::from(direction[1].abs() > direction[0].abs());
+    let height = glyph.rect[3 - along] - glyph.rect[1 - along];
+    let beside = if after { at.checked_add(blanks.len() + 1) } else { at.checked_sub(blanks.len() + 1) };
+    let beside = beside.filter(same_line).and_then(|i| text.glyph(i)).map(|g| g.rect);
+    // Right-to-left text may be drawn left to right, so its neighbour on the line says more than its direction does.
+    let backwards = direction[along] < 0.0 || along == 0 && glyph.text.chars().any(is_rtl_char);
+    let onwards = beside.map_or(after != backwards, |b| b[along] + b[along + 2] > glyph.rect[along] + glyph.rect[along + 2]);
+    // The gap, no wider than the line is tall: the next column is not a space away.
+    let gap = beside.map(|b| if onwards { b[along] - glyph.rect[along + 2] } else { glyph.rect[along] - b[along + 2] });
+    let width = gap.filter(|g| *g > 0.0).map_or(SPACE * height, |g| g.min(height));
+    let mut out = rect;
+    if onwards {
+        out[along + 2] += width;
+    } else {
+        out[along] -= width;
+    }
+    out
 }
 
 /// Where the jump of a search typed in the bar comes from, while it waits.
@@ -416,6 +640,143 @@ mod tests {
 
     fn at(m: Option<&Match>) -> Option<(usize, f32)> {
         m.map(|m| (m.page, m.top()))
+    }
+
+    /// A page of one line, a glyph for each character. A "_" is a word gap without a glyph.
+    fn line_drawn(line: &str) -> PageText {
+        let mut text = PageText::default();
+        let mut gap = false;
+        for (i, c) in line.chars().enumerate() {
+            if c == '_' {
+                gap = true;
+                continue;
+            }
+            let x = i as f32 * 5.0;
+            text.push(TextGlyph::new(c.to_string(), [x, 0.0, x + 5.0, 10.0], [[x, 10.0], [x + 5.0, 10.0], [x + 5.0, 0.0], [x, 0.0]], [1.0, 0.0]));
+            text.line_of.push(0);
+            text.space_before.push(std::mem::take(&mut gap));
+        }
+        text
+    }
+
+    #[test]
+    fn as_many_spaces_are_needed_as_are_typed() {
+        // A gap, one space, two and three.
+        let text = line_drawn("on_on on  on   on.");
+        let count = |query: &str| find_matches(0, &text, query, false).len();
+        assert_eq!([count("on"), count("on "), count("on  "), count("on   "), count("on    ")], [5, 4, 2, 1, 0]);
+        assert_eq!([count(" on"), count("  on"), count("   on")], [5, 2, 1]);
+        assert_eq!([count("on on"), count("on  on"), count("on   on"), count("on    on")], [2, 1, 1, 0], "between words too");
+        let text = line_drawn("ab  ab ab");
+        let count = |query: &str| find_matches(0, &text, query, false).len();
+        assert_eq!((count("ab  ab ab"), count("ab ab  ab")), (1, 0), "each where it was typed");
+    }
+
+    /// A page with these glyphs, each a text, the line it is on, and whether a word gap comes before it.
+    fn glyphs_drawn(glyphs: &[(&str, u32, bool)]) -> PageText {
+        let mut text = PageText::default();
+        for (i, &(glyph, line, gap)) in glyphs.iter().enumerate() {
+            let (x, y) = (i as f32 * 5.0, line as f32 * 20.0);
+            text.push(TextGlyph::new(glyph, [x, y, x + 5.0, y + 10.0], [[x, y + 10.0], [x + 5.0, y + 10.0], [x + 5.0, y], [x, y]], [1.0, 0.0]));
+            text.line_of.push(line);
+            text.space_before.push(gap);
+        }
+        text
+    }
+
+    #[test]
+    fn a_word_that_starts_or_ends_with_part_of_a_ligature_is_found_by_that_part() {
+        let text = glyphs_drawn(&[("a", 0, false), ("fi", 0, true), ("n", 0, false), ("o", 0, true), ("ff", 0, false)]);
+        let starts = |query: &str| find_matches(0, &text, query, false).iter().map(|m| m.start).collect::<Vec<_>>();
+        assert_eq!((starts(" f"), starts("f "), starts("i ")), (vec![1], vec![4], vec![]));
+    }
+
+    #[test]
+    fn a_match_with_the_space_is_found_where_one_without_it_overlaps() {
+        let starts = |line: &str, query: &str| find_matches(0, &line_drawn(line), query, false).iter().map(|m| m.start).collect::<Vec<_>>();
+        assert_eq!(starts("banana x", "ana "), [3]);
+        assert_eq!(starts("1000  m", "00  m"), [2]);
+    }
+
+    #[test]
+    fn a_word_divided_at_a_line_end_is_found_with_a_space_after_it() {
+        let count = |glyphs: &[(&str, u32, bool)], query: &str| find_matches(0, &glyphs_drawn(glyphs), query, false).len();
+        for query in ["ab ", "a-b "] {
+            assert_eq!(count(&[("a", 0, false), ("-", 0, false), ("b", 1, false), ("c", 1, true)], query), 1, "{query:?}");
+        }
+        assert_eq!(count(&[("a", 0, false), ("\u{ad}", 0, false), ("b", 1, false)], "ab "), 1);
+        assert_eq!(count(&[("a", 0, false), ("\u{ad}", 0, false), ("b", 1, false)], "a "), 0);
+        assert_eq!(count(&[("検", 0, false), ("知", 1, false)], "検知 "), 1);
+    }
+
+    #[test]
+    fn spaces_in_a_glyph_and_gaps_beside_empty_ones_count() {
+        let count = |glyphs: &[(&str, u32, bool)], query: &str| find_matches(0, &glyphs_drawn(glyphs), query, false).len();
+        assert_eq!((count(&[("on one", 0, false)], "on "), count(&[("on one", 0, false)], " on")), (1, 2));
+        for empty in ["", "\u{200b}"] {
+            assert_eq!(count(&[("on", 0, false), (empty, 0, true), ("x", 0, false)], "on "), 1);
+            assert_eq!(count(&[("on", 0, false), (empty, 0, false), ("x", 0, false)], "on "), 0);
+        }
+    }
+
+    #[test]
+    fn the_space_after_right_to_left_text_is_on_its_left() {
+        // Drawn left to right but kept in the order it is read: the second word is left of the first.
+        let mut text = glyphs_drawn(&[("א", 0, false), ("ב", 0, false), ("ג", 0, true)]);
+        for (i, x) in [(0, 25.0), (1, 20.0), (2, 10.0)] {
+            text.set_rect(i, [x, 0.0, x + 5.0, 10.0]);
+        }
+        let rect = |query: &str| find_matches(0, &text, query, false)[0].rects[0];
+        assert!(rect("אב ")[0] < rect("אב")[0] && rect("אב ")[2] == rect("אב")[2]);
+        assert!(rect(" ג")[2] > rect("ג")[2] && rect(" ג")[0] == rect("ג")[0]);
+        assert!(rect(" אב")[2] > rect("אב")[2], "at the start of the line");
+    }
+
+    #[test]
+    fn the_spaces_typed_are_highlighted() {
+        let boxes = |line: &str, query: &str| find_matches(0, &line_drawn(line), query, false)[0].rects[0];
+        for line in ["a_on_a", "a on a", "a  on  a"] {
+            let (word, after, before) = (boxes(line, "on"), boxes(line, "on "), boxes(line, " on"));
+            assert!(after[2] > word[2] && after[0] == word[0], "{line:?}");
+            assert!(before[0] < word[0] && before[2] == word[2], "{line:?}");
+        }
+        assert!(boxes("on  a", "on  ")[2] > boxes("on  a", "on ")[2], "two are wider than one");
+        assert!(boxes("on", "on ")[2] > boxes("on", "on")[2], "at the end of a line as well");
+        assert!(boxes("on", " on")[0] < boxes("on", "on")[0], "and at its start");
+    }
+
+    #[test]
+    fn a_space_at_an_end_of_the_query_counts() {
+        // One glyph for each entry; "_" starts a word, and every line is drawn without glyphs for its spaces.
+        let drawn = |lines: &[&[&str]]| {
+            let mut text = PageText::default();
+            for (n, line) in lines.iter().enumerate() {
+                for (i, glyph) in line.iter().enumerate() {
+                    let (x, y) = (i as f32 * 5.0, n as f32 * 20.0);
+                    let quad = [[x, y + 10.0], [x + 5.0, y + 10.0], [x + 5.0, y], [x, y]];
+                    text.push(TextGlyph::new(glyph.trim_start_matches('_'), [x, y, x + 5.0, y + 10.0], quad, [1.0, 0.0]));
+                    text.line_of.push(n as u32);
+                    text.space_before.push(glyph.starts_with('_'));
+                }
+            }
+            text
+        };
+        let starts = |text: &PageText, query: &str| find_matches(0, text, query, false).iter().map(|m| m.start).collect::<Vec<_>>();
+        // "on one", "once" and, at the end of the page, "on".
+        let text = drawn(&[&["o", "n", "_o", "n", "e"], &["o", "n", "c", "e", "_o", "n"]]);
+        assert_eq!(starts(&text, "on"), [0, 2, 5, 9]);
+        assert_eq!(starts(&text, "on "), [0, 9]);
+        assert_eq!(starts(&text, " on"), [0, 2, 5, 9]);
+        assert_eq!(starts(&text, "e "), [4, 8], "a line end is a space");
+        assert!(starts(&text, " n").is_empty());
+        // Spaces that are glyphs of their own.
+        assert_eq!(starts(&drawn(&[&["o", "n", " ", "o", "n", "e"]]), "on "), [0]);
+        // "off of", with a ligature in either form.
+        for ff in ["ff", "\u{fb00}"] {
+            let text = drawn(&[&["o", ff, "_o", "f"]]);
+            assert_eq!(starts(&text, "of "), [2], "{ff:?}");
+            assert_eq!(starts(&text, "off "), [0], "{ff:?}");
+        }
     }
 
     #[test]

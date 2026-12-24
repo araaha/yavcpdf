@@ -300,7 +300,7 @@ fn blank(g: &Glyph) -> bool {
 }
 
 /// Whether `c` is a letter of a script written right to left.
-fn is_rtl_char(c: char) -> bool {
+pub fn is_rtl_char(c: char) -> bool {
     matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
 }
 
