@@ -34,6 +34,7 @@ mod present;
 mod protect;
 mod recent;
 mod reflow;
+mod repeat;
 mod scanner;
 mod search;
 mod select;

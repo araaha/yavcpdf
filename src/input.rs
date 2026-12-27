@@ -12,6 +12,7 @@ use crate::hint::{HintState, Purpose};
 use crate::keymap::{Action, Sequence, Stroke};
 use crate::menu::{Menu, Outcome};
 use crate::panel::Picker;
+use crate::repeat;
 use crate::search::Search;
 use crate::select::Shape;
 use crate::store::HighlightStyle;
@@ -71,7 +72,7 @@ fn visual_object(action: Action) -> Option<Object> {
 }
 
 /// The actions that mean something in visual mode.
-const VISUAL_ACTIONS: [Action; 32] = [
+const VISUAL_ACTIONS: [Action; 33] = [
     Action::VisualLeft,
     Action::VisualRight,
     Action::VisualDown,
@@ -105,6 +106,7 @@ const VISUAL_ACTIONS: [Action; 32] = [
     Action::VisualAroundBrackets,
     Action::VisualAroundSquareBrackets,
     Action::VisualAroundQuotes,
+    Action::Repeat,
 ];
 
 /// The keys that move the active corner of a block, the way on screen (x right, y down) and how far.
@@ -574,7 +576,7 @@ impl App {
     }
 
     pub fn enter_visual(&mut self, anchor: Pos, caret: Pos, shape: Shape) {
-        self.mode = Mode::Visual(VisualState { anchor, caret, shape, goal_x: None, count: None, pending: Vec::new(), made: None });
+        self.mode = Mode::Visual(VisualState { anchor, caret, shape, goal_x: None, count: None, pending: Vec::new(), made: None, grown: None });
         self.sync_visual();
     }
 
@@ -656,6 +658,7 @@ impl App {
             Ok(Some(to)) => {
                 (state.anchor, state.caret, state.shape) = (to.anchor, to.caret, to.shape);
                 state.made = Some((object, to));
+                state.grown = Some(repeat::grown(state.grown, at, object, count, to));
                 self.sync_visual();
             }
             Ok(None) => {}
@@ -669,17 +672,18 @@ impl App {
         }
         let Mode::Visual(state) = &mut self.mode else { return };
         match action {
-            Action::Yank => self.run(ctx, Action::Yank, None),
+            Action::Yank | Action::Repeat => self.run(ctx, action, None),
             Action::VisualYankImage => self.yank_image(ctx),
             Action::VisualSaveImage => self.save_image(),
-            Action::VisualHighlight => self.highlight_selection(HighlightStyle::Highlight),
-            Action::VisualUnderline => self.highlight_selection(HighlightStyle::Underline),
-            Action::VisualStrike => self.highlight_selection(HighlightStyle::StrikeOut),
+            Action::VisualHighlight => self.mark_and_keep(HighlightStyle::Highlight),
+            Action::VisualUnderline => self.mark_and_keep(HighlightStyle::Underline),
+            Action::VisualStrike => self.mark_and_keep(HighlightStyle::StrikeOut),
             Action::VisualComment => self.comment_selection(),
             Action::Visual if state.shape == Shape::Stream => self.leave_visual(),
             Action::VisualLine if state.shape == Shape::Lines => self.leave_visual(),
             Action::Visual | Action::VisualLine => {
                 state.shape = if action == Action::Visual { Shape::Stream } else { Shape::Lines };
+                state.grown = None;
                 self.update_selection();
             }
             Action::VisualHint => {
@@ -690,10 +694,12 @@ impl App {
             Action::VisualSwap => {
                 (state.anchor, state.caret) = (state.caret, state.anchor);
                 state.goal_x = None;
+                state.grown = None;
                 self.sync_visual();
             }
             _ => {
                 let Some(motion) = visual_motion(action) else { return };
+                state.grown = None;
                 let caret = (state.caret, state.goal_x);
                 (state.caret, state.goal_x) = visual::step_n(&self.doc.text, self.layouts.get_mut(), caret.0, motion, caret.1, count.unwrap_or(1));
                 self.sync_visual();

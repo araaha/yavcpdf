@@ -85,6 +85,7 @@ from standard input. `yavcpdf --help` lists the options, and
 | <kbd>t</kbd> <kbd>h</kbd> / <kbd>t</kbd> <kbd>u</kbd> / <kbd>t</kbd> <kbd>s</kbd> / <kbd>t</kbd> <kbd>n</kbd> / <kbd>t</kbd> <kbd>f</kbd> | Highlight, underline, strike-through, sticky note, fill & sign tool |
 | <kbd>g</kbd> <kbd>h</kbd> / <kbd>g</kbd> <kbd>u</kbd> / <kbd>g</kbd> <kbd>s</kbd> | Highlight / underline / strike through the selection |
 | <kbd>g</kbd> <kbd>c</kbd> | Comment on the selection |
+| <kbd>.</kbd> | Repeat the last highlight, underline, strike-through or copy |
 | <kbd>u</kbd> / <kbd>Ctrl</kbd>+<kbd>R</kbd> | Undo / redo |
 | <kbd>:</kbd> / <kbd>q</kbd> | Command menu / quit |
 

@@ -169,6 +169,8 @@ pub struct VisualState {
     pub pending: Vec<crate::keymap::Stroke>,
     /// What the last text object made.
     pub made: crate::textobj::Made,
+    /// The text object that shaped the selection last, for `repeat`.
+    pub grown: Option<crate::repeat::Grown>,
 }
 
 /// An item being placed with the keys. `at` is the place chosen, in page points; the preview is at
@@ -790,6 +792,8 @@ pub struct App {
     pub selection: Option<Selection>,
     /// What the comment bar being open puts the comment on if the text had no mark; an existing mark is the bar's `Entry::editing`.
     pub comment_on: Option<NewMarks>,
+    /// What `repeat` does again. Kept while the viewer runs.
+    pub last_repeat: Option<crate::repeat::Repeat>,
     /// The number of characters copying a selection gives, with what it was found for: the selection, `copy_reflow`, and the number of
     /// pages whose text had arrived.
     pub copied: std::cell::Cell<Option<(Selection, bool, usize, usize)>>,
@@ -1091,6 +1095,7 @@ impl App {
             scanner: Scanner::new(),
             selection: None,
             comment_on: None,
+            last_repeat: None,
             copied: Default::default(),
             layouts: Default::default(),
             fractions: Default::default(),
@@ -3033,6 +3038,91 @@ mod render_ahead_tests {
             app.enter_visual((0, end), (0, end), Shape::Stream);
             assert!(typed(&mut app, &ctx, back).0 < end, "{back}");
         }
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// Types `.`, then the hint of the first word of the second paragraph.
+    fn repeat_on_the_second_paragraph(app: &mut App, ctx: &egui::Context) {
+        app.keys(ctx, &[egui::Event::Text(".".to_owned())]);
+        frames_until(app, ctx, |app| matches!(&app.mode, super::Mode::Hint(h) if h.ready), |_| {});
+        let super::Mode::Hint(hints) = &app.mode else { panic!("no hints") };
+        let mut words: Vec<_> = hints.targets.iter().collect();
+        words.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]).then(a.rect[0].total_cmp(&b.rect[0])));
+        let second = words.iter().find(|t| t.rect[1] > words[0].rect[3]).map(|t| t.label.clone()).unwrap();
+        app.keys(ctx, &[egui::Event::Text(second)]);
+    }
+
+    /// The text of each highlight, in the order they were made.
+    fn highlighted(app: &App) -> Vec<&str> {
+        app.side
+            .annotations
+            .iter()
+            .filter_map(|a| match a {
+                crate::store::Annotation::Highlight { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn repeat_marks_what_the_last_text_object_would_take_at_the_word_picked() {
+        let (mut app, ctx, data) = visual_app("repeat", 0);
+        app.keys(&ctx, &[egui::Event::Text("isH".to_owned())]);
+        assert!(matches!(app.mode, super::Mode::Normal));
+        repeat_on_the_second_paragraph(&mut app, &ctx);
+        assert!(matches!(app.mode, super::Mode::Normal) && app.selection.is_none());
+        let marked = highlighted(&app);
+        assert!(marked.len() == 2 && marked[1] == "Second paragraph here.", "{marked:?}");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn repeat_takes_the_text_object_with_its_count_from_the_word_picked() {
+        let (mut app, ctx, data) = visual_app("repeat-count", 0);
+        app.keys(&ctx, &[egui::Event::Text("2ipH".to_owned())]);
+        repeat_on_the_second_paragraph(&mut app, &ctx);
+        let marked = highlighted(&app);
+        assert!(marked.len() == 2 && marked[1].contains("Second") && marked[1].contains("Third"), "{marked:?}");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_text_object_is_repeated_only_if_nothing_shaped_the_selection_after_it() {
+        let (mut app, ctx, data) = visual_app("repeat-shaped", 0);
+        // Each of these after `is` can leave the very glyphs the sentence took: a motion and back, swapping ends, V and v.
+        for keys in ["islhH", "isoH", "isVvH"] {
+            app.enter_visual((0, 0), (0, 0), Shape::Stream);
+            app.keys(&ctx, &[egui::Event::Text(keys.to_owned())]);
+            assert!(app.last_repeat.is_some_and(|last| last.object.is_none()), "{keys}: {:?}", app.last_repeat);
+        }
+        repeat_on_the_second_paragraph(&mut app, &ctx);
+        assert_eq!(highlighted(&app).last(), Some(&"Second"), "without an object, the word alone");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn repeat_in_visual_mode_marks_the_selection_there_is_and_a_copy_of_nothing_is_not_kept() {
+        let (mut app, ctx, data) = visual_app("repeat-selected", 0);
+        app.keys(&ctx, &[egui::Event::Text("isH".to_owned())]);
+        let kept = app.last_repeat;
+        app.keys(&ctx, &[egui::Event::Text("y".to_owned())]);
+        assert_eq!(app.last_repeat, kept, "there was nothing to copy");
+        app.enter_visual((0, 0), (0, 2), Shape::Stream);
+        app.keys(&ctx, &[egui::Event::Text(".".to_owned())]);
+        assert!(matches!(app.mode, super::Mode::Normal) && app.selection.is_none(), "no hints, and nothing left selected");
+        assert_eq!(highlighted(&app).last(), Some(&"One"));
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn repeat_marks_nothing_where_its_text_object_finds_nothing() {
+        // On the "w" of "(two)"; the second paragraph has no brackets.
+        let (mut app, ctx, data) = visual_app("repeat-none", 6);
+        app.keys(&ctx, &[egui::Event::Text("i(H".to_owned())]);
+        let before = highlighted(&app).len();
+        repeat_on_the_second_paragraph(&mut app, &ctx);
+        assert_eq!(highlighted(&app).len(), before);
+        assert!(matches!(app.mode, super::Mode::Normal) && app.selection.is_none());
         let _ = std::fs::remove_dir_all(data);
     }
 }

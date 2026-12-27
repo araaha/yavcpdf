@@ -193,11 +193,13 @@ pub enum Action {
     AnnotationWordBack,
     AnnotationWordEnd,
     AnnotationSwapEnd,
+    /// Last, so that a key the user bound to another action keeps doing that.
+    Repeat,
 }
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 180] = [
+    pub const ALL: [Self; 181] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -378,6 +380,7 @@ impl Action {
         Self::AnnotationWordBack,
         Self::AnnotationWordEnd,
         Self::AnnotationSwapEnd,
+        Self::Repeat,
     ];
 
     /// The internal name, which is also what `:name` runs; `config::key_name` gives the spelling under `[keys]`. The match has no catch-all, so a
@@ -564,6 +567,7 @@ impl Action {
             Self::AnnotationWordBack => "annotation_word_back",
             Self::AnnotationWordEnd => "annotation_word_end",
             Self::AnnotationSwapEnd => "annotation_swap_end",
+            Self::Repeat => "repeat",
         }
     }
 
@@ -1381,7 +1385,7 @@ mod tests {
         }
         // The last variant's discriminant is the number of variants less one, and `name` has no
         // catch-all, so the compiler makes sure that the variant is named.
-        assert_eq!(Action::AnnotationSwapEnd as usize + 1, Action::ALL.len());
+        assert_eq!(Action::Repeat as usize + 1, Action::ALL.len());
         let source = include_str!("keymap.rs");
         let body = source.split_once("pub enum Action {").and_then(|(_, rest)| rest.split_once("\n}")).map_or("", |(body, _)| body);
         let declared = body.lines().map(str::trim).filter(|l| l.ends_with(',') && !l.starts_with(['#', '/'])).count();

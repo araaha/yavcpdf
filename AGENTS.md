@@ -116,6 +116,7 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
 - `image.rs`: the image of a box of a page for the clipboard or a PNG file: the pixels to render, turned as the page is shown, which request a
   rendered image answers, and the file with its name
 - `fraction.rs`: stacked fractions, found from the rules the page draws and copied inline as `numerator/denominator`
+- `repeat.rs`: what `repeat` does again: the last action on a selection and its text object
 - `text.rs`: a page's text as it is kept: PdfCraft's, made compact when it arrives, with what selection, search and copy ask of it
 - `search.rs`, `hint.rs`, `smart.rs`, `overview.rs`, `contents.rs`, `bookmarks.rs`, `recent.rs`,
   `present.rs`, `reflow.rs`, `info.rs`, `history.rs`: one feature each

@@ -240,6 +240,7 @@ toggle_hotbar = ["tt"]
 highlight_selection = ["gh"]  # mark the selection (from `f`, say) at once in the hotbar colour
 underline_selection = ["gu"]
 strike_selection = ["gs"]
+repeat = ["."]                # the last highlight, underline, strike-through or copy again, on a word picked by hint if nothing is selected
 comment_selection = ["gc"]    # write a comment on the selection: on the mark there is, else on a new highlight in the hotbar colour
 delete_annotation = ["da"]
 edit_annotation = ["ea"]       # hints over the annotations here; the one picked is edited: moved, resized, recoloured, its text changed

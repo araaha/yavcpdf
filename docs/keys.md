@@ -70,6 +70,7 @@ In the bookmark list, <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd>,
 | --- | --- |
 | <kbd>f</kbd> | Select text by [hint](features.md#hints) |
 | <kbd>y</kbd> | Copy the selection, with its lines joined and hyphenation undone (`view.copy_reflow = false` keeps the lines) |
+| <kbd>.</kbd> | [Repeat](features.md#repeat) the last highlight, underline, strike-through or copy, on a word picked by hint if nothing is selected |
 | <kbd>F</kbd> | Follow a link by hint; your notes and the PDF's comments are among the hints |
 | <kbd>g</kbd> <kbd>d</kbd>, <kbd>Ctrl</kbd>+<kbd>]</kbd>, middle click | [Smart jump](features.md#smart-jump) |
 | <kbd>g</kbd> <kbd>o</kbd>, <kbd>Alt</kbd>+<kbd>C</kbd>, right click | [Overview](features.md#overview) |
@@ -103,6 +104,7 @@ character or by line. These keys work only inside it, and are set under
 | <kbd>y</kbd> | Copy and leave |
 | <kbd>Y</kbd> | Copy an [image](features.md#copying-an-image) of the box round the selection, and leave |
 | <kbd>D</kbd> | Save that image as a PNG file in `view.image_dir`, and leave |
+| <kbd>.</kbd> | [Repeat](features.md#repeat) the last highlight, underline, strike-through or copy on the selection |
 | <kbd>v</kbd> / <kbd>V</kbd> | Switch to character-wise (stream) / line-wise (whole lines inside the lane), or leave if already in it |
 | <kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Leave and clear the selection |
 

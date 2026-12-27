@@ -226,6 +226,8 @@ pub enum Purpose {
     VisualLine,
     /// A word to move the caret of visual mode to.
     VisualCaret,
+    /// A word to repeat the last action on.
+    Repeat(crate::repeat::Repeat),
     Link,
     DeleteAnnotation,
     /// An annotation to edit.
@@ -255,6 +257,7 @@ impl Purpose {
                 | Purpose::Visual
                 | Purpose::VisualLine
                 | Purpose::VisualCaret
+                | Purpose::Repeat(_)
                 | Purpose::Place
                 | Purpose::Smart
                 | Purpose::Overview

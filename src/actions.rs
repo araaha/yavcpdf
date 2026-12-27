@@ -25,6 +25,7 @@ use crate::image::{self, Goal, Source};
 use crate::keymap::{Action, Bound};
 use crate::overview::{Band, line_place};
 use crate::protect::{Job, Security};
+use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
@@ -32,6 +33,7 @@ use crate::smart::{
     line_boxes, lines_of, mentioned, places_of, reference_under, references_in, snap_line, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
+use crate::textobj::{self, Selected};
 use crate::view::{Anchor, Layout, normalize_rotation};
 
 /// What picking a place to sign comes to.
@@ -734,17 +736,19 @@ impl App {
         crate::select::copy(&pages, self.config.view.copy_reflow)
     }
 
-    fn yank(&mut self, ctx: &egui::Context) {
+    /// Copies the selected text, and says whether there was any.
+    fn yank(&mut self, ctx: &egui::Context) -> bool {
         let text = self.copied_selection();
         if text.is_empty() {
             self.clear_selection();
             self.say("nothing selected");
-            return;
+            return false;
         }
         let chars = text.chars().count();
         ctx.copy_text(text);
         self.clear_selection();
         self.say(format!("copied {chars} characters"));
+        true
     }
 
     /// Runs what a key sequence is bound to. A web search takes no count.
@@ -790,13 +794,15 @@ impl App {
         marks
     }
 
-    /// Turns the selection into highlights, underlines or strike-throughs.
-    pub fn highlight_selection(&mut self, style: HighlightStyle) {
+    /// Turns the selection into highlights, underlines or strike-throughs, and says whether there was anything to mark.
+    pub fn highlight_selection(&mut self, style: HighlightStyle) -> bool {
         let color = self.current_color();
         let marks = self.run_marks(&self.selection_runs(|_| true));
         self.clear_selection();
         let added = self.new_marks(marks, color, style, "");
+        let marked = !added.is_empty();
         self.add_annotations(added);
+        marked
     }
 
     /// Highlights, underlines or strike-throughs of `marks`, with `comment` on the first.
@@ -864,12 +870,80 @@ impl App {
         self.replace_annotation(before, after, merge);
     }
 
+    /// `deed`, to be kept for `repeat` once it is done to the selection: with visual mode's text object, if that made it.
+    fn to_repeat(&self, deed: Deed) -> Repeat {
+        let object = match &self.mode {
+            Mode::Visual(state) => repeat::object_of(state.grown, self.selection),
+            _ => None,
+        };
+        Repeat { deed, object }
+    }
+
+    /// Marks the selection, and keeps that for `repeat` if it marked anything.
+    pub fn mark_and_keep(&mut self, style: HighlightStyle) {
+        let done = self.to_repeat(Deed::Mark(style));
+        if self.highlight_selection(style) {
+            self.last_repeat = Some(done);
+        }
+    }
+
+    /// Copies the selection, and keeps that for `repeat` if there was text.
+    fn yank_and_keep(&mut self, ctx: &egui::Context) {
+        let done = self.to_repeat(Deed::Copy);
+        if self.yank(ctx) {
+            self.last_repeat = Some(done);
+        }
+    }
+
+    /// `repeat`: the last action again, on the selection there is, else on a word picked with hints.
+    fn repeat(&mut self, ctx: &egui::Context) {
+        match repeat::plan(self.last_repeat, self.selection.is_some()) {
+            Plan::Nothing => self.say("nothing to repeat yet"),
+            Plan::Selection(deed) => self.redo_deed(ctx, deed),
+            Plan::Pick(last) => self.mode = Mode::Hint(HintState::new(Purpose::Repeat(last))),
+        }
+    }
+
+    fn redo_deed(&mut self, ctx: &egui::Context, deed: Deed) {
+        match deed {
+            Deed::Mark(style) => {
+                self.highlight_selection(style);
+            }
+            Deed::Copy => {
+                self.yank(ctx);
+            }
+        }
+    }
+
+    /// The repeat on the word picked: its text object is applied from a bare caret on the word, else the word is what is selected.
+    fn repeat_on_word(&mut self, ctx: &egui::Context, last: Repeat, word: (usize, usize, usize)) {
+        self.mode = Mode::Normal;
+        let (anchor, caret) = crate::visual::word_ends(&self.doc.text, self.layouts.get_mut(), word, word);
+        let selected = match last.object {
+            None => Some(Selected { anchor, caret, shape: Shape::Stream }),
+            Some((object, count, shape)) => {
+                let mut from = |glyph| {
+                    let at = Selected { anchor: glyph, caret: glyph, shape };
+                    textobj::select(&self.doc.text, self.layouts.get_mut(), at, object, Some(count), None)
+                };
+                // A bracket may be glued to the word, as in "shown[4]": its last glyph is tried as well.
+                match from(anchor).or_else(|why| from(caret).map_err(|_| why)) {
+                    Ok(selected) => selected,
+                    Err(why) => return self.say(why),
+                }
+            }
+        };
+        let Some(to) = selected else { return self.say("nothing selected") };
+        self.selection = Some(Selection::new(to.anchor, to.caret, to.shape));
+        self.redo_deed(ctx, last.deed);
+    }
+
     /// Marks the selection made in normal mode, or says there is none.
     fn mark_selection(&mut self, style: HighlightStyle) {
         if self.selection.is_none() {
             return self.say("nothing selected");
         }
-        self.highlight_selection(style);
+        self.mark_and_keep(style);
     }
 
     pub fn commit_stroke(&mut self) {
@@ -1885,7 +1959,8 @@ impl App {
                 };
                 self.open(ctx, &path, After::Reload);
             }
-            Action::Yank => self.yank(ctx),
+            Action::Yank => self.yank_and_keep(ctx),
+            Action::Repeat => self.repeat(ctx),
             _ => {}
         }
     }
@@ -2123,7 +2198,7 @@ impl App {
         }
         let read = !matches!(purpose, Purpose::Link | Purpose::Smart | Purpose::Overview) || self.finish_structure();
         let targets = match purpose {
-            Purpose::Select | Purpose::Visual | Purpose::VisualCaret => self.word_targets(&areas),
+            Purpose::Select | Purpose::Visual | Purpose::VisualCaret | Purpose::Repeat(_) => self.word_targets(&areas),
             Purpose::VisualLine => self.line_targets(&areas),
             Purpose::Place => self.place_targets(&areas),
             Purpose::Grid(_) | Purpose::Block => self.grid_targets(&areas),
@@ -2147,7 +2222,9 @@ impl App {
                 return;
             }
             self.say(match purpose {
-                Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::VisualCaret | Purpose::Place => "no text here",
+                Purpose::Select | Purpose::Visual | Purpose::VisualLine | Purpose::VisualCaret | Purpose::Repeat(_) | Purpose::Place => {
+                    "no text here"
+                }
                 Purpose::Link => "no links or notes here",
                 Purpose::Form => "no form fields here",
                 Purpose::DeleteAnnotation | Purpose::EditAnnotation => "no annotations here",
@@ -2183,6 +2260,7 @@ impl App {
             self.selection = None;
             return;
         };
+        state.grown = None;
         state.caret = crate::visual::caret_for_word(&self.doc.text, self.layouts.get_mut(), state.anchor, page, first, last);
         state.goal_x = None;
         self.mode = Mode::Visual(state);
@@ -2513,6 +2591,10 @@ impl App {
             let word = (target.page, first, last);
             let (anchor, caret) = crate::visual::word_ends(&self.doc.text, self.layouts.get_mut(), word, word);
             self.enter_visual(anchor, caret, if purpose == Purpose::VisualLine { Shape::Lines } else { Shape::Stream });
+            return;
+        }
+        if let (Purpose::Repeat(last_done), TargetKind::Word(first, last)) = (purpose, target.kind) {
+            self.repeat_on_word(ctx, last_done, (target.page, first, last));
             return;
         }
         if let (Purpose::VisualCaret, TargetKind::Word(first, last)) = (purpose, target.kind) {

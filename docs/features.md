@@ -155,6 +155,24 @@ A few limits:
 - Brackets and quotes are only looked for inside the caret's paragraph.
 - Quotes means double quotes, not single ones.
 
+### Repeat
+
+<kbd>.</kbd> does your last highlight, underline, strike-through or copy again.
+
+- With nothing selected, pick a word from the hints. If you made the last
+  selection with a text object, it is used again from that word, with the same
+  count. After <kbd>i</kbd> <kbd>s</kbd> <kbd>H</kbd>, <kbd>.</kbd> highlights
+  the sentence you pick. Otherwise only the word is taken.
+- With text selected, it acts on that selection.
+- Marks take the current hotbar colour, and <kbd>u</kbd> undoes one repeat.
+
+The text object counts only if it was the last thing to change the selection.
+Pressing it again adds up, so <kbd>i</kbd> <kbd>p</kbd> <kbd>i</kbd>
+<kbd>p</kbd> repeats as <kbd>2</kbd> <kbd>i</kbd> <kbd>p</kbd>.
+
+Comments, deleting, images and marks made with the <kbd>t</kbd> tools are not
+repeated. What can be repeated is forgotten when you quit.
+
 ## Visual block
 
 <kbd>Ctrl</kbd>+<kbd>Q</kbd> copies the text inside a box you mark on the
