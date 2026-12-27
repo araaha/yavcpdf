@@ -196,6 +196,8 @@ fn height_differs(a: f32, b: f32) -> bool {
 /// A non-blank line, with the block it is in.
 struct Line<'a> {
     row: &'a Row,
+    /// The index of its row among all the rows.
+    index: usize,
     text: String,
     new_page: bool,
     height: f32,
@@ -271,7 +273,7 @@ fn leading(lines: &[Line]) -> f32 {
     ratios.get((ratios.len().saturating_sub(1) as f32 * LEADING_QUANTILE) as usize).copied().unwrap_or(0.0)
 }
 
-/// Whether a paragraph ends between `prev` and `line` (`next` is the line after `line`), where `before` is the text so far, `item`
+/// Whether a paragraph ends between `prev` and `line` (`next` is the line after `line`), where `before` is the text just before `line`, `item`
 /// whether `line` starts a list item and `hanging` whether `prev` is a list item or its hanging continuation.
 fn paragraph_break(layout: &Layout, line: &Line, prev: &Line, next: Option<&Line>, item: bool, hanging: bool, before: &str) -> bool {
     let block = &layout.blocks[prev.block];
@@ -289,21 +291,32 @@ fn paragraph_break(layout: &Layout, line: &Line, prev: &Line, next: Option<&Line
         || (short && before.chars().last().is_some_and(char::is_alphanumeric) && spaced(HEADING_GAP))
 }
 
-/// The lines joined into paragraphs: a space between lines of one, a hyphenated word made whole, `\n` before a list item and `\n\n`
-/// between paragraphs.
-pub fn reflow(rows: &[Row]) -> String {
-    let rotated = rows.iter().filter(|r| r.rotated).count() * 2 > rows.len();
+/// How a row joins the non-blank row before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Join {
+    /// A smaller row inside the text around it.
+    Attached,
+    /// The same paragraph.
+    Line,
+    /// The start of a list item, without a paragraph break.
+    Item,
+    /// A new paragraph, which also covers a list item with a paragraph break.
+    Paragraph,
+}
 
+/// The text of a row without soft hyphens and with single spaces. It is empty for a blank row.
+fn clean(text: &str) -> String {
+    let text = text.trim_end().replace('\u{ad}', "");
+    text.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// The non-blank rows as lines, not yet placed in blocks.
+fn lines_of(rows: &[Row]) -> Vec<Line<'_>> {
     let mut lines: Vec<Line> = Vec::new();
-    let mut soft_after = Vec::new();
-    let mut soft = false;
     let mut carry = false;
     let mut blank_top = None;
-    for row in rows {
-        let trimmed = row.text.trim_end();
-        let ends_soft = trimmed.ends_with('\u{ad}');
-        let text = trimmed.replace('\u{ad}', "");
-        let text = text.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    for (index, row) in rows.iter().enumerate() {
+        let text = clean(&row.text);
         let new_page = row.new_page || carry;
         if text.is_empty() {
             carry = new_page;
@@ -311,17 +324,14 @@ pub fn reflow(rows: &[Row]) -> String {
             continue;
         }
         carry = false;
-        soft_after.push(soft);
-        soft = ends_soft;
-        lines.push(Line { row, text, new_page, height: (row.bottom - row.top).abs(), block: 0, blank_top: blank_top.take(), attached: false });
+        let height = (row.bottom - row.top).abs();
+        lines.push(Line { row, index, text, new_page, height, block: 0, blank_top: blank_top.take(), attached: false });
     }
+    lines
+}
 
-    attach(&mut lines, 0.0);
-    let ratio = leading(&lines);
-    attach(&mut lines, ratio);
-    let usual = if rotated { 0.0 } else { leading(&lines) };
-    let usual = if usual > MEANINGFUL { usual } else { 0.0 };
-
+/// Groups the lines into blocks, setting the block of each line.
+fn blocks_of(lines: &mut [Line]) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut anchor: Option<usize> = None;
     for i in 0..lines.len() {
@@ -360,46 +370,85 @@ pub fn reflow(rows: &[Row]) -> String {
     for (block, (all, near)) in blocks.iter_mut().zip(counts) {
         block.justified = near as f32 >= JUSTIFIED_SHARE * all as f32;
     }
+    blocks
+}
+
+/// How each row joins the non-blank row before it, or `None` for a blank row. The first non-blank row is an `Item` if it starts one,
+/// else a `Paragraph`.
+pub fn joins(rows: &[Row]) -> Vec<Option<Join>> {
+    let rotated = rows.iter().filter(|r| r.rotated).count() * 2 > rows.len();
+    let mut lines = lines_of(rows);
+
+    attach(&mut lines, 0.0);
+    let ratio = leading(&lines);
+    attach(&mut lines, ratio);
+    let usual = if rotated { 0.0 } else { leading(&lines) };
+    let usual = if usual > MEANINGFUL { usual } else { 0.0 };
+
+    let blocks = blocks_of(&mut lines);
     let layout = Layout { blocks: &blocks, usual };
 
-    let mut out = String::new();
+    let mut joins = vec![None; rows.len()];
     let mut item_before = false;
     let mut hanging = false;
     let mut prev: Option<&Line> = None;
     for (i, line) in lines.iter().enumerate() {
-        let text = &line.text;
         if line.attached {
-            out.push(' ');
-            out.push_str(text);
+            joins[line.index] = Some(Join::Attached);
             continue;
         }
-        let item = starts_item(text, i == 0 || item_before || ends_sentence(&out));
+        // The text of the line just above, attached or not: empty for the first line.
+        let above = i.checked_sub(1).map_or("", |a| lines[a].text.as_str());
+        let item = starts_item(&line.text, i == 0 || item_before || ends_sentence(above));
+        item_before = item;
         let Some(before) = prev.replace(line) else {
-            out.push_str(text);
-            item_before = item;
+            joins[line.index] = Some(if item { Join::Item } else { Join::Paragraph });
             hanging = item;
             continue;
         };
         let next = lines[i + 1..].iter().find(|l| !l.attached);
-        let paragraph = !rotated && paragraph_break(&layout, line, before, next, item, hanging, &out);
+        let paragraph = !rotated && paragraph_break(&layout, line, before, next, item, hanging, above);
         hanging = item || (!paragraph && hanging && layout.indented(line));
+        joins[line.index] = Some(match (paragraph, item) {
+            (true, _) => Join::Paragraph,
+            (false, true) => Join::Item,
+            (false, false) => Join::Line,
+        });
+    }
+    joins
+}
+
+/// The lines joined into paragraphs: a space between lines of one, a hyphenated word made whole, `\n` before a list item and `\n\n`
+/// between paragraphs.
+pub fn reflow(rows: &[Row]) -> String {
+    let mut out = String::new();
+    let mut soft = false;
+    for (row, join) in rows.iter().zip(joins(rows)) {
+        let Some(join) = join else { continue };
+        let text = clean(&row.text);
+        let soft_before = std::mem::replace(&mut soft, row.text.trim_end().ends_with('\u{ad}'));
+        if out.is_empty() {
+            out.push_str(&text);
+            continue;
+        }
         let last = out.chars().last();
         let first = text.chars().next();
         let hyphen = last.is_some_and(|l| matches!(l, '-' | '\u{2010}'));
         let dash = hyphen || last == Some('\u{2013}');
         let back = || out.chars().rev().skip(1).find(|c| !is_combining(*c));
-        if paragraph {
+        if join == Join::Attached {
+            out.push(' ');
+        } else if join == Join::Paragraph {
             out.push_str("\n\n");
-        } else if item {
+        } else if join == Join::Item {
             out.push('\n');
-        } else if soft_after[i] || (dash && first.is_some_and(|f| f.is_ascii_digit()) && back().is_some_and(|c| c.is_ascii_digit())) {
-        } else if hyphen && first.is_some_and(char::is_lowercase) && back().is_some_and(char::is_alphabetic) && !suspended(text) {
+        } else if soft_before || (dash && first.is_some_and(|f| f.is_ascii_digit()) && back().is_some_and(|c| c.is_ascii_digit())) {
+        } else if hyphen && first.is_some_and(char::is_lowercase) && back().is_some_and(char::is_alphabetic) && !suspended(&text) {
             out.pop();
         } else if !last.zip(first).is_some_and(|(l, f)| is_cjk(l) && is_cjk(f)) {
             out.push(' ');
         }
-        out.push_str(text);
-        item_before = item;
+        out.push_str(&text);
     }
     out.trim().to_owned()
 }
