@@ -165,8 +165,10 @@ pub struct VisualState {
     pub goal_x: Option<f32>,
     /// The count typed so far.
     pub count: Option<u32>,
-    /// The keys typed so far of a web search.
+    /// The keys typed so far of a text object or a web search.
     pub pending: Vec<crate::keymap::Stroke>,
+    /// What the last text object made.
+    pub made: crate::textobj::Made,
 }
 
 /// An item being placed with the keys. `at` is the place chosen, in page points; the preview is at
@@ -2597,6 +2599,7 @@ mod render_ahead_tests {
     use crate::config::Config;
     use crate::doc::Source;
     use crate::keymap::Action;
+    use crate::select::Shape;
     use crate::store::{self, Sidecar, Store, Window};
     use crate::view::Anchor;
     use egui::{Pos2, Rect, vec2};
@@ -2976,6 +2979,60 @@ mod render_ahead_tests {
         // As shown, y runs down from the top of the page: below the legend's baseline, and not below the caption's.
         // The boxes of the caption and the line above it overlap, and the caption's starts the lower.
         assert!(y > 792.0 - 315.0 && y < 792.0 - 300.0, "the caption is marked, not the line at {y}");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// An app in visual mode with the caret on glyph `at` of a page of three paragraphs of one line each.
+    fn visual_app(name: &str, at: usize) -> (App, egui::Context, PathBuf) {
+        let lines: &[(f32, f32, &str)] =
+            &[(72.0, 700.0, "One (two) [six] \"ten\". And more."), (72.0, 640.0, "Second paragraph here."), (72.0, 580.0, "Third one.")];
+        let (mut app, ctx, data) = app_on(name, text_pdf(&[lines], None));
+        frames_until(&mut app, &ctx, |app| app.doc.text.iter().all(Option::is_some), |_| {});
+        app.enter_visual((0, at), (0, at), Shape::Stream);
+        (app, ctx, data)
+    }
+
+    /// Types `keys` and gives the selected glyphs, from the first to the last.
+    fn typed(app: &mut App, ctx: &egui::Context, keys: &str) -> (usize, usize) {
+        app.keys(ctx, &[egui::Event::Text(keys.to_owned())]);
+        let super::Mode::Visual(state) = &app.mode else { panic!("{keys} left visual mode") };
+        (state.anchor.1.min(state.caret.1), state.anchor.1.max(state.caret.1))
+    }
+
+    #[test]
+    fn a_count_lasts_to_the_end_of_a_text_objects_keys_and_not_past_keys_that_are_none() {
+        let (mut app, ctx, data) = visual_app("count", 0);
+        let one = typed(&mut app, &ctx, "ip");
+        app.enter_visual((0, 0), (0, 0), Shape::Stream);
+        let two = typed(&mut app, &ctx, "2ip");
+        assert!(two.0 == one.0 && two.1 > one.1, "{one:?} {two:?}");
+        app.enter_visual((0, 0), (0, 0), Shape::Stream);
+        assert_eq!(typed(&mut app, &ctx, "2ix"), (0, 0));
+        assert_eq!(typed(&mut app, &ctx, "ip"), one, "the count went with the keys that did nothing");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn the_keys_of_each_text_object_select_it_though_their_second_key_is_a_motion_alone() {
+        // On the "w" of "two", the "i" of "six" and the "e" of "ten".
+        let (mut app, ctx, data) = visual_app("objects", 0);
+        let inside = [("i(", 6, 3), ("i)", 6, 3), ("i[", 12, 3), ("i]", 12, 3), ("i\"", 18, 3)];
+        let around = [("a(", 6, 5), ("a)", 6, 5), ("a[", 12, 5), ("a]", 12, 5), ("a\"", 18, 5)];
+        for (keys, at, length) in inside.into_iter().chain(around) {
+            app.enter_visual((0, at), (0, at), Shape::Stream);
+            let (first, last) = typed(&mut app, &ctx, keys);
+            assert!((first..=last).contains(&at) && last - first + 1 == length, "{keys}: {first}..{last}");
+        }
+        app.enter_visual((0, 0), (0, 0), Shape::Stream);
+        let sentence = typed(&mut app, &ctx, "is");
+        assert!(sentence.1 < typed(&mut app, &ctx, "ip").1, "a sentence is part of the paragraph");
+        for (forward, back) in [(")", "("), ("}", "{")] {
+            app.enter_visual((0, 0), (0, 0), Shape::Stream);
+            let end = typed(&mut app, &ctx, forward).1;
+            assert!(end > 0, "{forward}");
+            app.enter_visual((0, end), (0, end), Shape::Stream);
+            assert!(typed(&mut app, &ctx, back).0 < end, "{back}");
+        }
         let _ = std::fs::remove_dir_all(data);
     }
 }

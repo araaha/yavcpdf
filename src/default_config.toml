@@ -336,6 +336,18 @@ comment = ["C"]       # write a comment on the selection, as `comment_selection`
 yank_image = ["Y"]    # an image of the box round the selection to the clipboard, in the PDF's own colours, at `view.image_dpi`
 save_image = ["D"]    # the same image as a PNG file in `view.image_dir`
 hint = ["f"]          # hints on the words in view: the caret goes to the one picked
+inside_paragraph = ["ip"]    # the whole paragraph; again, one more
+paragraph_end = ["}"]
+paragraph_start = ["{"]
+inside_sentence = ["is"]     # the whole sentence; again, one more
+sentence_end = [")"]
+sentence_start = ["("]
+inside_brackets = ["i(", "i)"]           # the text inside the brackets around the caret
+inside_square_brackets = ["i[", "i]"]
+inside_quotes = ["i\""]                  # inside double quotes
+around_brackets = ["a(", "a)"]           # the brackets too
+around_square_brackets = ["a[", "a]"]
+around_quotes = ["a\""]                  # the double quotes too
 
 # These work only while an annotation is edited (edit_annotation). Digits recolour it from the hotbar,
 # or count the move keys when it has no colour; the key that cancels leaves, keeping the changes.

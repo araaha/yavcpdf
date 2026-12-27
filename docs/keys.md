@@ -87,6 +87,15 @@ character or by line. These keys work only inside it, and are set under
 | <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | One character along the reading order / one line up or down in the lane, on to the next lane or page at its end |
 | <kbd>w</kbd> / <kbd>b</kbd> / <kbd>e</kbd> | Next word / start of word / end of word; take a count, e.g. <kbd>3</kbd> <kbd>w</kbd> |
 | <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> | First / last glyph of the line the caret is on |
+| <kbd>}</kbd> / <kbd>{</kbd> | End / start of the paragraph, then of the next / previous one; take a count |
+| <kbd>)</kbd> / <kbd>(</kbd> | End / start of the sentence, then of the next / previous one; take a count |
+| <kbd>i</kbd> <kbd>p</kbd> / <kbd>i</kbd> <kbd>s</kbd> | Select the whole [paragraph / sentence](features.md#visual-mode); again for one more, or <kbd>2</kbd> <kbd>i</kbd> <kbd>p</kbd> for two |
+| <kbd>i</kbd> <kbd>(</kbd> or <kbd>i</kbd> <kbd>)</kbd> | Select the text inside the brackets around the caret |
+| <kbd>i</kbd> <kbd>[</kbd> or <kbd>i</kbd> <kbd>]</kbd> | Select the text inside the square brackets around the caret |
+| <kbd>i</kbd> <kbd>"</kbd> | Select the text inside the double quotes around the caret |
+| <kbd>a</kbd> <kbd>(</kbd> or <kbd>a</kbd> <kbd>)</kbd> | Select the brackets around the caret and the text inside them |
+| <kbd>a</kbd> <kbd>[</kbd> or <kbd>a</kbd> <kbd>]</kbd> | Select the square brackets around the caret and the text inside them |
+| <kbd>a</kbd> <kbd>"</kbd> | Select the double quotes around the caret and the text inside them |
 | <kbd>f</kbd> | Move the caret to a word by hint |
 | <kbd>o</kbd> | Move the caret to the other end |
 | <kbd>H</kbd> / <kbd>U</kbd> / <kbd>S</kbd> | Highlight / underline / strike through, and leave |

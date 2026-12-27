@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::hint::{Target, TargetKind, intersects, union};
 use crate::layout::{Layout, Layouts};
 use crate::text::PageText;
+use crate::textobj::{self, Units};
 
 /// A glyph of the document: its page and its index in that page's text.
 pub type Pos = (usize, usize);
@@ -22,6 +23,10 @@ pub enum Motion {
     WordEnd,
     LineStart,
     LineEnd,
+    ParagraphEnd,
+    ParagraphStart,
+    SentenceEnd,
+    SentenceStart,
 }
 
 /// The most steps one counted motion takes.
@@ -35,13 +40,13 @@ fn loaded(texts: &Texts, page: usize) -> Option<&Arc<PageText>> {
 }
 
 /// The text and the layout of `page`, when its text has arrived and has glyphs.
-fn laid_out<'a>(texts: &'a Texts, layouts: &mut Layouts, page: usize) -> Option<(&'a PageText, Rc<Layout>)> {
+pub fn laid_out<'a>(texts: &'a Texts, layouts: &mut Layouts, page: usize) -> Option<(&'a PageText, Rc<Layout>)> {
     let text = loaded(texts, page)?;
     Some((text, layouts.get(page, text)))
 }
 
 /// The pages after (or before) `page` that have glyphs, nearest first, up to the first page whose text has not arrived.
-fn pages_from(texts: &Texts, page: usize, forward: bool) -> Vec<usize> {
+pub fn pages_from(texts: &Texts, page: usize, forward: bool) -> Vec<usize> {
     let arrived = |p: &usize| texts.get(*p).is_some_and(Option::is_some);
     if forward {
         (page.saturating_add(1)..texts.len()).take_while(arrived).filter(|&p| loaded(texts, p).is_some()).collect()
@@ -140,34 +145,32 @@ fn vertical(texts: &Texts, layouts: &mut Layouts, (page, i): Pos, down: bool, x:
     edge.and_then(|&k| on_line(other, &layout, k, x)).map_or((page, i), |g| (p, g))
 }
 
-/// `w`, `b` and `e`: to the start of the next word, the start of this or the previous one, or the end of this or the next one, in
-/// layout order.
-fn word_motion(texts: &Texts, layouts: &mut Layouts, (page, i): Pos, motion: Motion) -> Pos {
-    let Some((text, layout)) = laid_out(texts, layouts, page) else { return (page, i) };
-    let slot = layout.slot_of(i).unwrap_or(0);
-    let all = word_slots(text, &layout);
-    let found = match motion {
-        Motion::WordForward => all.iter().map(|w| w.0).find(|&s| s > slot),
-        Motion::WordEnd => all.iter().map(|w| w.1).filter(|&s| s > slot).min(),
-        _ => all.iter().map(|w| w.0).rfind(|&s| s < slot),
-    };
-    if let Some(&g) = found.and_then(|s| layout.order.get(s)) {
-        return (page, g);
+/// `w`, `b`, `e`, `}`, `{`, `)` and `(`: to the next start or end of a unit (a word, a paragraph, a sentence) of the units `units`
+/// gives, `at_end` for their ends, or back to the previous one, in layout order. It goes `n` edges on, or as far as there are any,
+/// and asks for the units of each page once.
+fn unit_motion(texts: &Texts, layouts: &mut Layouts, (page, i): Pos, units: Units, forward: bool, at_end: bool, n: usize) -> Pos {
+    let Some((_, layout)) = laid_out(texts, layouts, page) else { return (page, i) };
+    let mut from = Some(layout.slot_of(i).unwrap_or(0));
+    let (mut to, mut left) = ((page, i), n);
+    let further = std::iter::once_with(|| pages_from(texts, page, forward)).flatten();
+    for p in std::iter::once(page).chain(further) {
+        let Some((text, layout)) = laid_out(texts, layouts, p) else { continue };
+        let mut edges: Vec<usize> = units(text, &layout).into_iter().map(|u| if at_end { u.1 } else { u.0 }).collect();
+        edges.retain(|&s| from.is_none_or(|from| if forward { s > from } else { s < from }));
+        edges.sort_unstable();
+        edges.dedup();
+        if !forward {
+            edges.reverse();
+        }
+        for &g in edges.into_iter().filter_map(|s| layout.order.get(s)).take(left) {
+            (to, left) = ((p, g), left - 1);
+        }
+        if left == 0 {
+            break;
+        }
+        from = None;
     }
-    let forward = motion != Motion::WordBack;
-    pages_from(texts, page, forward)
-        .into_iter()
-        .find_map(|p| {
-            let (text, layout) = laid_out(texts, layouts, p)?;
-            let all = word_slots(text, &layout);
-            let slot = match motion {
-                Motion::WordForward => all.first()?.0,
-                Motion::WordEnd => all.first()?.1,
-                _ => all.last()?.0,
-            };
-            Some((p, *layout.order.get(slot)?))
-        })
-        .unwrap_or((page, i))
+    to
 }
 
 /// The first (last) glyph of the line the caret is on.
@@ -179,7 +182,8 @@ fn line_edge(texts: &Texts, layouts: &mut Layouts, (page, i): Pos, last: bool) -
 
 /// Moves the caret one step. Returns the new position and the column (`goal_x`) up and down aim for: they keep it, taking it from the
 /// caret when it is `None`, and every other motion forgets it. Motions cross pages that have text; with nowhere to go the caret stays.
-fn step(texts: &Texts, layouts: &mut Layouts, at: Pos, motion: Motion, goal_x: Option<f32>) -> (Pos, Option<f32>) {
+/// The paragraph and sentence motions go `n` edges at once.
+fn step(texts: &Texts, layouts: &mut Layouts, at: Pos, motion: Motion, goal_x: Option<f32>, n: usize) -> (Pos, Option<f32>) {
     let Some(text) = loaded(texts, at.0) else { return (at, None) };
     let at = (at.0, at.1.min(text.len() - 1));
     let to = match motion {
@@ -189,7 +193,13 @@ fn step(texts: &Texts, layouts: &mut Layouts, at: Pos, motion: Motion, goal_x: O
             let x = goal_x.unwrap_or_else(|| x_centre(text, at.1));
             return (vertical(texts, layouts, at, motion == Motion::Down, x), Some(x));
         }
-        Motion::WordForward | Motion::WordBack | Motion::WordEnd => word_motion(texts, layouts, at, motion),
+        Motion::WordForward => unit_motion(texts, layouts, at, word_slots, true, false, 1),
+        Motion::WordBack => unit_motion(texts, layouts, at, word_slots, false, false, 1),
+        Motion::WordEnd => unit_motion(texts, layouts, at, word_slots, true, true, 1),
+        Motion::ParagraphEnd => unit_motion(texts, layouts, at, textobj::paragraphs, true, true, n),
+        Motion::ParagraphStart => unit_motion(texts, layouts, at, textobj::paragraphs, false, false, n),
+        Motion::SentenceEnd => unit_motion(texts, layouts, at, textobj::sentences, true, true, n),
+        Motion::SentenceStart => unit_motion(texts, layouts, at, textobj::sentences, false, false, n),
         Motion::LineStart => line_edge(texts, layouts, at, false),
         Motion::LineEnd => line_edge(texts, layouts, at, true),
     };
@@ -230,9 +240,13 @@ pub fn word_ends(texts: &Texts, layouts: &mut Layouts, a: (usize, usize, usize),
 
 /// `step` applied `count` times (0 counts as 1, at most `MAX_COUNT`), stopping when a step leaves the caret where it was.
 pub fn step_n(texts: &Texts, layouts: &mut Layouts, at: Pos, motion: Motion, goal_x: Option<f32>, count: u32) -> (Pos, Option<f32>) {
+    let count = count.clamp(1, MAX_COUNT) as usize;
+    // Paragraphs and sentences take their count in one step, so that no page is analysed twice.
+    let counted = matches!(motion, Motion::ParagraphEnd | Motion::ParagraphStart | Motion::SentenceEnd | Motion::SentenceStart);
+    let (steps, edges) = if counted { (1, count) } else { (count, 1) };
     let mut now = (at, goal_x);
-    for _ in 0..count.clamp(1, MAX_COUNT) {
-        let next = step(texts, layouts, now.0, motion, now.1);
+    for _ in 0..steps {
+        let next = step(texts, layouts, now.0, motion, now.1, edges);
         let stuck = next.0 == now.0;
         now = next;
         if stuck {
@@ -392,6 +406,24 @@ mod tests {
         assert_eq!(step(&texts, (0, 3), Motion::WordForward, None).0, (0, 3));
         assert_eq!(step(&texts, (2, 0), Motion::WordBack, None).0, (2, 0));
         assert_eq!(step(&texts, (0, 4), Motion::Right, None).0, (0, 4));
+    }
+
+    #[test]
+    fn paragraph_and_sentence_motions_go_to_the_near_edge_then_on_across_pages() {
+        let texts = vec![page(&["Ab cd. Ef gh."]), page(&["Ij kl."]), None, page(&["Mn."])];
+        for (forward, back) in [(Motion::SentenceEnd, Motion::SentenceStart), (Motion::ParagraphEnd, Motion::ParagraphStart)] {
+            let go = |at, m, n| step_n(&texts, &mut Layouts::default(), at, m, None, n).0;
+            let first = go((0, 1), forward, 1);
+            assert!(first > (0, 1) && first.0 == 0, "{forward:?}: {first:?}");
+            assert_eq!(go((0, 1), back, 1), (0, 0), "{back:?} from inside goes to the start");
+            let next = go(first, forward, 1);
+            assert!(next > first, "{forward:?} from an end goes to the next one");
+            assert_eq!(go((0, 1), forward, 2), next, "a count repeats");
+            let last = go((0, 1), forward, u32::MAX);
+            assert_eq!(last, (1, 5), "{forward:?} stops before the page that has not arrived");
+            assert_eq!(go((3, 0), back, 1), (3, 0), "{back:?} stops there too");
+            assert_eq!(go((1, 0), back, 1).0, 0, "{back:?} crosses to the page before");
+        }
     }
 
     #[test]

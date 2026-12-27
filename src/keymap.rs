@@ -152,6 +152,18 @@ pub enum Action {
     VisualHint,
     VisualYankImage,
     VisualSaveImage,
+    VisualInsideParagraph,
+    VisualParagraphEnd,
+    VisualParagraphStart,
+    VisualInsideSentence,
+    VisualSentenceEnd,
+    VisualSentenceStart,
+    VisualInsideBrackets,
+    VisualInsideSquareBrackets,
+    VisualInsideQuotes,
+    VisualAroundBrackets,
+    VisualAroundSquareBrackets,
+    VisualAroundQuotes,
     BlockLeft,
     BlockRight,
     BlockUp,
@@ -185,7 +197,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 168] = [
+    pub const ALL: [Self; 180] = [
         Self::Cancel,
         Self::ScrollDown,
         Self::ScrollUp,
@@ -325,6 +337,18 @@ impl Action {
         Self::VisualHint,
         Self::VisualYankImage,
         Self::VisualSaveImage,
+        Self::VisualInsideParagraph,
+        Self::VisualParagraphEnd,
+        Self::VisualParagraphStart,
+        Self::VisualInsideSentence,
+        Self::VisualSentenceEnd,
+        Self::VisualSentenceStart,
+        Self::VisualInsideBrackets,
+        Self::VisualInsideSquareBrackets,
+        Self::VisualInsideQuotes,
+        Self::VisualAroundBrackets,
+        Self::VisualAroundSquareBrackets,
+        Self::VisualAroundQuotes,
         Self::BlockLeft,
         Self::BlockRight,
         Self::BlockUp,
@@ -499,6 +523,18 @@ impl Action {
             Self::VisualHint => "visual_hint",
             Self::VisualYankImage => "visual_yank_image",
             Self::VisualSaveImage => "visual_save_image",
+            Self::VisualInsideParagraph => "visual_inside_paragraph",
+            Self::VisualParagraphEnd => "visual_paragraph_end",
+            Self::VisualParagraphStart => "visual_paragraph_start",
+            Self::VisualInsideSentence => "visual_inside_sentence",
+            Self::VisualSentenceEnd => "visual_sentence_end",
+            Self::VisualSentenceStart => "visual_sentence_start",
+            Self::VisualInsideBrackets => "visual_inside_brackets",
+            Self::VisualInsideSquareBrackets => "visual_inside_square_brackets",
+            Self::VisualInsideQuotes => "visual_inside_quotes",
+            Self::VisualAroundBrackets => "visual_around_brackets",
+            Self::VisualAroundSquareBrackets => "visual_around_square_brackets",
+            Self::VisualAroundQuotes => "visual_around_quotes",
             Self::BlockLeft => "block_left",
             Self::BlockRight => "block_right",
             Self::BlockUp => "block_up",
@@ -616,6 +652,18 @@ impl Action {
                 | Self::VisualHint
                 | Self::VisualYankImage
                 | Self::VisualSaveImage
+                | Self::VisualInsideParagraph
+                | Self::VisualParagraphEnd
+                | Self::VisualParagraphStart
+                | Self::VisualInsideSentence
+                | Self::VisualSentenceEnd
+                | Self::VisualSentenceStart
+                | Self::VisualInsideBrackets
+                | Self::VisualInsideSquareBrackets
+                | Self::VisualInsideQuotes
+                | Self::VisualAroundBrackets
+                | Self::VisualAroundSquareBrackets
+                | Self::VisualAroundQuotes
         )
     }
 
@@ -1346,7 +1394,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 17 + 4 + 16 + 17 + 12);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 17 + 4 + 28 + 17 + 12);
     }
 
     #[test]
@@ -1570,9 +1618,16 @@ mod tests {
             ("C", Action::VisualComment),
             ("Y", Action::VisualYankImage),
             ("D", Action::VisualSaveImage),
+            ("}", Action::VisualParagraphEnd),
+            ("{", Action::VisualParagraphStart),
+            (")", Action::VisualSentenceEnd),
+            ("(", Action::VisualSentenceStart),
         ] {
             assert!(map.is(&stroke(key), visual), "{key}");
             assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == visual), "{key} leaks into normal mode");
+        }
+        for keys in ["ip", "is", "i(", "i)", "i[", "i]", "i\"", "a(", "a)", "a[", "a]", "a\""] {
+            assert_eq!(map.exact(&parse_sequence(keys).unwrap()), None, "{keys} leaks into normal mode");
         }
     }
 

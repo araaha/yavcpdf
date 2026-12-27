@@ -15,6 +15,7 @@ use crate::panel::Picker;
 use crate::search::Search;
 use crate::select::Shape;
 use crate::store::HighlightStyle;
+use crate::textobj::{self, Object, Selected};
 use crate::view::Anchor;
 use crate::visual::{self, Motion, Pos};
 
@@ -46,12 +47,31 @@ fn visual_motion(action: Action) -> Option<Motion> {
         Action::VisualEnd => Motion::WordEnd,
         Action::VisualLineStart => Motion::LineStart,
         Action::VisualLineEnd => Motion::LineEnd,
+        Action::VisualParagraphEnd => Motion::ParagraphEnd,
+        Action::VisualParagraphStart => Motion::ParagraphStart,
+        Action::VisualSentenceEnd => Motion::SentenceEnd,
+        Action::VisualSentenceStart => Motion::SentenceStart,
+        _ => return None,
+    })
+}
+
+/// The text object of a visual-mode action.
+fn visual_object(action: Action) -> Option<Object> {
+    Some(match action {
+        Action::VisualInsideParagraph => Object::Paragraph,
+        Action::VisualInsideSentence => Object::Sentence,
+        Action::VisualInsideBrackets => Object::Brackets,
+        Action::VisualInsideSquareBrackets => Object::SquareBrackets,
+        Action::VisualInsideQuotes => Object::Quotes,
+        Action::VisualAroundBrackets => Object::AroundBrackets,
+        Action::VisualAroundSquareBrackets => Object::AroundSquareBrackets,
+        Action::VisualAroundQuotes => Object::AroundQuotes,
         _ => return None,
     })
 }
 
 /// The actions that mean something in visual mode.
-const VISUAL_ACTIONS: [Action; 20] = [
+const VISUAL_ACTIONS: [Action; 32] = [
     Action::VisualLeft,
     Action::VisualRight,
     Action::VisualDown,
@@ -72,6 +92,19 @@ const VISUAL_ACTIONS: [Action; 20] = [
     Action::Yank,
     Action::Visual,
     Action::VisualLine,
+    // Last, so that a key the user bound to an older action keeps doing that.
+    Action::VisualInsideParagraph,
+    Action::VisualParagraphEnd,
+    Action::VisualParagraphStart,
+    Action::VisualInsideSentence,
+    Action::VisualSentenceEnd,
+    Action::VisualSentenceStart,
+    Action::VisualInsideBrackets,
+    Action::VisualInsideSquareBrackets,
+    Action::VisualInsideQuotes,
+    Action::VisualAroundBrackets,
+    Action::VisualAroundSquareBrackets,
+    Action::VisualAroundQuotes,
 ];
 
 /// The keys that move the active corner of a block, the way on screen (x right, y down) and how far.
@@ -541,7 +574,7 @@ impl App {
     }
 
     pub fn enter_visual(&mut self, anchor: Pos, caret: Pos, shape: Shape) {
-        self.mode = Mode::Visual(VisualState { anchor, caret, shape, goal_x: None, count: None, pending: Vec::new() });
+        self.mode = Mode::Visual(VisualState { anchor, caret, shape, goal_x: None, count: None, pending: Vec::new(), made: None });
         self.sync_visual();
     }
 
@@ -572,36 +605,68 @@ impl App {
         if self.keymap.cancels(stroke) {
             self.leave_visual();
         } else if !state.pending.is_empty() {
-            self.visual_web(stroke);
+            self.visual_sequence(ctx, stroke);
         } else if let Some(count) = counted(state.count, stroke) {
             state.count = Some(count);
         } else {
-            let count = state.count.take();
             match VISUAL_ACTIONS.into_iter().find(|a| self.keymap.is(stroke, *a)) {
-                Some(action) => self.visual_act(ctx, action, count),
-                None => self.visual_web(stroke),
+                Some(action) => {
+                    let count = state.count.take();
+                    self.visual_act(ctx, action, count);
+                }
+                None => self.visual_sequence(ctx, stroke),
             }
         }
     }
 
-    /// A key of a web search's sequence: the search runs on the selection, which stays.
-    fn visual_web(&mut self, stroke: &Stroke) {
+    /// A key of a sequence: a text object, or a web search, which runs on the selection, which stays. The count typed before the
+    /// sequence is kept until it ends.
+    fn visual_sequence(&mut self, ctx: &egui::Context, stroke: &Stroke) {
         let Mode::Visual(state) = &mut self.mode else { return };
         state.pending.push(stroke.clone());
+        let objects = VISUAL_ACTIONS.into_iter().filter(|a| visual_object(*a).is_some());
+        let (mut object, mut waits) = (None, false);
+        for action in objects {
+            match self.keymap.sequence(&state.pending, action) {
+                Sequence::Exact => object = Some(action),
+                Sequence::Prefix => waits = true,
+                Sequence::Unbound => {}
+            }
+        }
         let (found, site) = self.keymap.web_sequence(&state.pending);
         let site = site.map(str::to_owned);
-        if found == Sequence::Prefix {
+        if object.is_none() && (waits || found == Sequence::Prefix) {
             return;
         }
         let typed = crate::keymap::notation_of(&state.pending);
         state.pending.clear();
-        match site {
-            Some(site) => self.web_search(&site),
-            None => self.say(format!("{typed} is not a visual-mode key")),
+        let count = state.count.take();
+        match (object, site) {
+            (Some(action), _) => self.visual_act(ctx, action, count),
+            (None, Some(site)) => self.web_search(&site),
+            (None, None) => self.say(format!("{typed} is not a visual-mode key")),
+        }
+    }
+
+    fn visual_select(&mut self, object: Object, count: Option<u32>) {
+        let Mode::Visual(state) = &mut self.mode else { return };
+        state.goal_x = None;
+        let at = Selected { anchor: state.anchor, caret: state.caret, shape: state.shape };
+        match textobj::select(&self.doc.text, self.layouts.get_mut(), at, object, count, state.made) {
+            Ok(Some(to)) => {
+                (state.anchor, state.caret, state.shape) = (to.anchor, to.caret, to.shape);
+                state.made = Some((object, to));
+                self.sync_visual();
+            }
+            Ok(None) => {}
+            Err(why) => self.say(why),
         }
     }
 
     fn visual_act(&mut self, ctx: &egui::Context, action: Action, count: Option<u32>) {
+        if let Some(object) = visual_object(action) {
+            return self.visual_select(object, count);
+        }
         let Mode::Visual(state) = &mut self.mode else { return };
         match action {
             Action::Yank => self.run(ctx, Action::Yank, None),

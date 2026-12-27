@@ -62,6 +62,33 @@ then the next, then on to the next page.
 The view scrolls to keep the caret in sight; `view.follow_centred` keeps it
 vertically centred. The full list of motions is in [Keys](keys.md#keys).
 
+- <kbd>}</kbd> and <kbd>{</kbd> go to the end and start of the paragraph. Press
+  again for the next or previous one.
+- <kbd>)</kbd> and <kbd>(</kbd> do the same for sentences.
+
+**Selecting whole pieces.** These keys work like Vim's text objects.
+
+- <kbd>i</kbd> <kbd>p</kbd> selects the whole paragraph, and <kbd>i</kbd>
+  <kbd>s</kbd> the whole sentence.
+  - A selection that touches several of them grows to take each one in full.
+  - Press again to add one more, on the side the caret is on.
+  - A count takes several, such as <kbd>2</kbd> <kbd>i</kbd> <kbd>p</kbd>.
+- <kbd>i</kbd> <kbd>(</kbd>, <kbd>i</kbd> <kbd>[</kbd> and <kbd>i</kbd>
+  <kbd>"</kbd> select the text inside the brackets, square brackets or double
+  quotes around the caret.
+  - With <kbd>a</kbd> in place of <kbd>i</kbd>, such as <kbd>a</kbd>
+    <kbd>(</kbd>, the brackets or quotes are selected too. No space beside them
+    is.
+  - <kbd>a</kbd> <kbd>(</kbd> right after <kbd>i</kbd> <kbd>(</kbd> adds the
+    brackets of the same pair, and <kbd>i</kbd> <kbd>(</kbd> right after
+    <kbd>a</kbd> <kbd>(</kbd> takes them off. The other keys work the same way.
+  - Press again, or type a count, to go one pair further out. If what you have
+    selected is already all that is inside a pair, the first press goes further
+    out too. The caret alone does not count, so <kbd>i</kbd> <kbd>[</kbd> on the
+    1 of [1] selects the 1.
+  - <kbd>V</kbd> selection turns into selection by character.
+  - If there is no such pair, the status bar says so.
+
 **What gets selected.** Everything between the two ends, in reading order. This
 is the same with the mouse, <kbd>f</kbd> or visual mode, and it doesn't matter
 which end you started from. <kbd>o</kbd> moves the caret to the other end.
@@ -117,9 +144,16 @@ A few limits:
 - A figure set into a paragraph is read as a column of its own.
 - A short caption or margin note, or one very close to the main text, can get
   mixed in with the lines beside it.
-- Keys are read one at a time here, so a multi-key binding (such as `yy`) does
-  nothing.
-- A web search whose keys start with a visual-mode key can't be used here.
+- Only text objects and web searches can have multi-key bindings here. Another
+  multi-key binding (such as `yy`) does nothing.
+- A web search whose keys start with a visual-mode key can't be used here. Nor
+  can one with the same keys as a text object, such as `ip`, or keys that start
+  one, such as `i` or `a`.
+- Paragraphs and sentences are a guess from how the page looks. A displayed
+  equation or a stacked fraction can split one.
+- A paragraph stops at the end of its page.
+- Brackets and quotes are only looked for inside the caret's paragraph.
+- Quotes means double quotes, not single ones.
 
 ## Visual block
 

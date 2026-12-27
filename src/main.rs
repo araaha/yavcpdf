@@ -41,6 +41,7 @@ mod smart;
 mod status;
 mod store;
 mod text;
+mod textobj;
 mod view;
 mod visual;
 mod websearch;
