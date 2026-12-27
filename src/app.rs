@@ -302,13 +302,6 @@ pub struct Bar {
     pub menu: Option<Box<crate::menu::Menu>>,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct TocState {
-    pub selected: usize,
-    pub filter: Field,
-    pub filtering: bool,
-}
-
 /// The panel for choosing in a combo or list box, laid out like the table of contents.
 #[derive(Clone, Debug)]
 pub struct ChoiceState {
@@ -353,7 +346,8 @@ pub enum Mode {
     Block(crate::block::Block),
     /// An annotation being edited, which only the edit keys act on.
     Edit(crate::edit::EditState),
-    Toc(TocState),
+    /// The table of contents, which shares `PickerState` with the bookmarks.
+    Toc(crate::panel::PickerState),
     Bookmarks(crate::panel::PickerState),
     /// The list of annotations, which shares `PickerState` with the bookmarks.
     Annotations(crate::panel::PickerState),
@@ -370,8 +364,7 @@ pub enum Mode {
 fn holds_load(mode: &Mode) -> bool {
     match mode {
         Mode::Normal | Mode::Recent(_) | Mode::Info(_) => false,
-        Mode::Toc(state) => state.filtering,
-        Mode::Bookmarks(state) | Mode::Annotations(state) => state.filtering,
+        Mode::Toc(state) | Mode::Bookmarks(state) | Mode::Annotations(state) => state.filtering,
         Mode::Password(state) => state.purpose != Purpose::Open,
         Mode::Bar(_)
         | Mode::Hint(_)
@@ -2604,8 +2597,9 @@ mod tests {
 mod render_ahead_tests {
     use super::{After, App, Fit, Opened};
     use crate::config::Config;
-    use crate::doc::Source;
+    use crate::doc::{Source, TocEntry};
     use crate::keymap::Action;
+    use crate::panel::PickerState;
     use crate::select::Shape;
     use crate::store::{self, Sidecar, Store, Window};
     use crate::view::Anchor;
@@ -2927,6 +2921,78 @@ mod render_ahead_tests {
             assert!(started.elapsed() < std::time::Duration::from_secs(20), "it never settled");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+
+    /// `framed_app` on the middle page of three, with the contents open: a hundred entries, a third to each page.
+    fn contents_app(name: &str) -> (App, egui::Context, PathBuf) {
+        let (mut app, ctx, data) = framed_app(name);
+        app.finish_structure();
+        app.doc.toc = (0..100)
+            .map(|i| TocEntry { title: format!("Entry {i}"), depth: 0, page: i * 3 / 100, x: None, y: 0.0, rect: None, point: false })
+            .collect();
+        app.view.y = app.doc.layout.tops[1];
+        app.run(&ctx, Action::ToggleToc, None);
+        frame(&mut app, &ctx, [900.0, 700.0]);
+        (app, ctx, data)
+    }
+
+    fn contents(app: &App) -> &PickerState {
+        let super::Mode::Toc(state) = &app.mode else { panic!("the contents are not open") };
+        state
+    }
+
+    #[test]
+    fn the_contents_open_centred_on_the_current_entry_and_tab_closes_them() {
+        let (mut app, ctx, data) = contents_app("contents-tab");
+        let state = contents(&app);
+        assert_eq!(app.doc.toc[state.selected].page, 1);
+        assert!(state.selected + 1 < app.doc.toc.len() && app.doc.toc[state.selected + 1].page == 2, "the last entry of the page");
+        let above = state.selected - state.first;
+        let below = app.picker_layout(state, app.doc.toc.len()).fits - 1 - above;
+        assert!(above > 0 && above.abs_diff(below) <= 1, "{above} rows above and {below} below");
+        let tab = egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        app.keys(&ctx, &[tab]);
+        assert!(matches!(app.mode, super::Mode::Normal));
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn the_wheel_and_a_click_on_the_contents_do_not_reach_the_page() {
+        use egui::{Event, MouseWheelUnit, PointerButton};
+
+        let (mut app, ctx, data) = contents_app("contents-pointer");
+        let pointer = |app: &mut App, events: Vec<Event>| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0)));
+            ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                let events = ui.input(|i| i.events.clone());
+                app.frame(ui);
+                app.wheel(ui.ctx(), &events);
+            })
+            .textures_delta
+            .clear();
+        };
+        let middle = app.view.rect.center();
+        let (y, first) = (app.view.y, contents(&app).first);
+        pointer(&mut app, vec![Event::PointerMoved(middle)]);
+        let wheel = Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: vec2(0.0, -3.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Default::default(),
+        };
+        pointer(&mut app, vec![wheel]);
+        assert!(contents(&app).first > first, "the list scrolled");
+        assert_eq!(app.view.y, y, "the page did not");
+
+        let button = |pressed| Event::PointerButton { pos: middle, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        let layout = app.picker_layout(contents(&app), app.doc.toc.len());
+        let row = (layout.first..).find(|&i| App::list_row_rect(&layout, i).contains(middle)).unwrap();
+        pointer(&mut app, vec![button(true)]);
+        pointer(&mut app, vec![button(false)]);
+        assert!(matches!(app.mode, super::Mode::Normal), "a click on a row goes there and closes");
+        assert_eq!(app.view.current_page(&app.doc.layout), app.doc.toc[row].page);
+        let _ = std::fs::remove_dir_all(data);
     }
 
     #[test]

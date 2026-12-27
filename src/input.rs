@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use egui::{CursorIcon, Event, MouseWheelUnit, PointerButton, Pos2, Response, Sense};
 
-use crate::app::{App, Bar, BarKind, ChoiceState, Landing, Mode, Selection, TocState, Tool, VisualState, markup_style};
+use crate::app::{App, Bar, BarKind, ChoiceState, Landing, Mode, Selection, Tool, VisualState, markup_style};
 use crate::block::Reach;
 use crate::chrome::ListLayout;
 use crate::field::{Edit, Field};
@@ -226,7 +226,7 @@ impl App {
             Mode::Visual(_) => self.visual_key(ctx, &stroke),
             Mode::Block(_) => self.block_key(ctx, &stroke),
             Mode::Edit(_) => self.edit_key(&stroke),
-            Mode::Toc(_) => self.toc_key(&stroke),
+            Mode::Toc(_) => self.picker_key(Picker::Contents, &stroke),
             Mode::Bookmarks(_) => self.picker_key(Picker::Bookmarks, &stroke),
             Mode::Annotations(_) => self.picker_key(Picker::Annotations, &stroke),
             Mode::Recent(_) => self.recent_key(ctx, &stroke),
@@ -744,82 +744,17 @@ impl App {
     // The table of contents.
 
     /// The entries the filter lets through, as indices.
-    pub fn toc_rows(&self, state: &TocState) -> Vec<usize> {
-        let filter = state.filter.text.to_lowercase();
+    pub fn toc_rows(&self, filter: &str) -> Vec<usize> {
+        let filter = filter.to_lowercase();
         let shown = |(_, e): &(usize, &crate::doc::TocEntry)| e.title.to_lowercase().contains(&filter);
         self.doc.toc.iter().enumerate().filter(shown).map(|(i, _)| i).collect()
     }
 
-    fn toc_go(&mut self, entry: usize) {
-        self.mode = Mode::Normal;
+    pub fn toc_go(&mut self, entry: usize) {
         if let Some(e) = self.doc.toc.get(entry) {
             let anchor = Anchor { page: e.page, y: self.doc.layout.shown_spot_y(e.page, e.x, e.point.then_some(e.y), e.rect), x: self.view.x };
             if e.point { self.jump_to_point(anchor) } else { self.jump_to(anchor) }
         }
-    }
-
-    fn toc_key(&mut self, stroke: &Stroke) {
-        let Mode::Toc(state) = &self.mode else { return };
-        let mut state = state.clone();
-        let rows = self.toc_rows(&state);
-        let at = rows.iter().position(|r| *r >= state.selected).unwrap_or(0);
-        let last = rows.len().saturating_sub(1);
-        let mut moved = None;
-        if self.keymap.cancels(stroke) {
-            if state.filtering {
-                state.filtering = false;
-                state.filter = Field::default();
-            } else {
-                self.mode = Mode::Normal;
-                return;
-            }
-        } else if stroke.is("cr") {
-            if let Some(row) = rows.get(at) {
-                self.toc_go(*row);
-            }
-            return;
-        } else if stroke.is_ctrl("n") || stroke.is("down") {
-            moved = Some((at + 1).min(last));
-        } else if stroke.is_ctrl("p") || stroke.is("up") {
-            moved = Some(at.saturating_sub(1));
-        } else if stroke.is_ctrl("d") {
-            moved = Some((at + 10).min(last));
-        } else if stroke.is_ctrl("u") {
-            moved = Some(at.saturating_sub(10));
-        } else if state.filtering {
-            if let Some(edit) = self.keymap.edit(stroke) {
-                state.filter.apply(edit);
-            } else if let Some(c) = stroke.text() {
-                state.filter.insert(c.encode_utf8(&mut [0; 4]));
-            }
-        } else {
-            match stroke.text() {
-                Some('j') => moved = Some((at + 1).min(last)),
-                Some('k') => moved = Some(at.saturating_sub(1)),
-                Some('g') => moved = Some(0),
-                Some('G') => moved = Some(last),
-                Some('/') => state.filtering = true,
-                Some('l') => {
-                    if let Some(row) = rows.get(at) {
-                        self.toc_go(*row);
-                    }
-                    return;
-                }
-                Some('q') => {
-                    self.mode = Mode::Normal;
-                    return;
-                }
-                None if stroke.is("tab") => {
-                    self.mode = Mode::Normal;
-                    return;
-                }
-                _ => {}
-            }
-        }
-        if let Some(row) = moved.and_then(|m| rows.get(m)) {
-            state.selected = *row;
-        }
-        self.mode = Mode::Toc(state);
     }
 
     // The choice panel of a combo or list box.
@@ -1007,6 +942,8 @@ impl App {
                 self.info_wheel(pixels.y);
             } else if matches!(self.mode, Mode::Choice(_)) {
                 self.wheel_choice(pixels.y, at);
+            } else if matches!(self.mode, Mode::Toc(_)) {
+                self.picker_wheel(Picker::Contents, pixels.y, at);
             } else if matches!(self.mode, Mode::Bookmarks(_)) {
                 self.picker_wheel(Picker::Bookmarks, pixels.y, at);
             } else if matches!(self.mode, Mode::Annotations(_)) {
@@ -1134,6 +1071,11 @@ impl App {
         }
         if matches!(self.mode, Mode::Choice(_)) {
             self.pointer_choice(ui.ctx(), &response);
+            return;
+        }
+        if matches!(self.mode, Mode::Toc(_)) {
+            self.hover = None;
+            self.picker_pointer(Picker::Contents, ui.ctx(), &response);
             return;
         }
         if matches!(self.mode, Mode::Bookmarks(_)) {

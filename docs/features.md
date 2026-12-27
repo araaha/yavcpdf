@@ -434,7 +434,12 @@ While it's open:
 ## Table of contents
 
 <kbd>Tab</kbd> opens the table of contents, which comes from the PDF's
-bookmarks.
+bookmarks. It opens with the entry you are in highlighted, in the middle.
+
+- <kbd>j</kbd> / <kbd>k</kbd> move, and <kbd>/</kbd> filters by title.
+- <kbd>Enter</kbd>, <kbd>l</kbd> or a click goes to the entry.
+- The wheel scrolls the list.
+- <kbd>Tab</kbd>, <kbd>q</kbd>, <kbd>Esc</kbd> or a click outside closes it.
 
 A PDF without bookmarks, such as a Google Docs export, gets one from its printed
 contents pages, as long as their entries are links. A PDF with neither has no

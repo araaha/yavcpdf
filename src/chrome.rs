@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use egui::{Align, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Sense, Vec2, pos2, vec2};
 
-use crate::app::{App, Bar, BarKind, ChoiceState, EntryKind, FillItem, Mode, PasswordState, Severity, SignPad, TocState, Tool};
+use crate::app::{App, Bar, BarKind, ChoiceState, EntryKind, FillItem, Mode, PasswordState, Severity, SignPad, Tool};
 use crate::config::{Config, Side};
 use crate::field::Field;
 use crate::keymap::Action;
@@ -502,11 +502,9 @@ impl App {
         }
     }
 
-    fn draw_toc(&self, painter: &Painter, state: &TocState) {
-        let rows = self.toc_rows(state);
-        let at = rows.iter().position(|r| *r >= state.selected).unwrap_or(0);
-        let filter = (state.filtering || !state.filter.is_empty()).then_some(&state.filter);
-        self.draw_list(painter, &ListView { header: None, filter, len: rows.len(), at, first: None }, |i| {
+    fn draw_toc(&self, painter: &Painter, state: &PickerState) {
+        let rows = self.toc_rows(&state.filter.text);
+        self.draw_list(painter, &state.view(&rows), |i| {
             let entry = &self.doc.toc[rows[i]];
             ListRow { indent: entry.depth as f32 * 14.0, text: entry.title.clone(), mark: (entry.page + 1).to_string(), ticked: false, swatch: None }
         });

@@ -13,7 +13,7 @@ use pdfcraft_render::{Link, LinkTarget};
 
 use crate::app::{
     After, App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, MarkedText, Mode, NewMarks, PasswordState,
-    PendingPortal, PlaceItem, PlaceState, Selection, SignPad, SignPlace, TocState, Tool, markup_style,
+    PendingPortal, PlaceItem, PlaceState, Selection, SignPad, SignPlace, Tool, markup_style,
 };
 use crate::block::{self, Block, Reach};
 use crate::config::{Theme, expand_home};
@@ -24,6 +24,7 @@ use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::image::{self, Goal, Source};
 use crate::keymap::{Action, Bound};
 use crate::overview::{Band, line_place};
+use crate::panel::Picker;
 use crate::protect::{Job, Security};
 use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
@@ -653,13 +654,7 @@ impl App {
             self.say("reading the contents pages");
             return;
         }
-        if self.doc.toc.is_empty() {
-            self.say("this document has no table of contents");
-            return;
-        }
-        let page = self.view.current_page(&self.doc.layout);
-        let selected = self.doc.toc.iter().rposition(|e| e.page <= page).unwrap_or(0);
-        self.mode = Mode::Toc(TocState { selected, ..Default::default() });
+        self.open_picker(Picker::Contents);
     }
 
     /// Reads the printed contents once their text has arrived.

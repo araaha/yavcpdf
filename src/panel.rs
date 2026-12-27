@@ -1,4 +1,4 @@
-//! The list panels: the pickers of the bookmarks and the annotations, and the keys, wheel and clicks they share with `:info`.
+//! The list panels: the pickers of the contents, the bookmarks and the annotations, and the keys, wheel and clicks they share with `:info`.
 use std::ops::Range;
 
 use egui::{CursorIcon, Pos2, Response};
@@ -12,7 +12,7 @@ use crate::keymap::{Action, Keymap, Sequence, Stroke};
 use crate::store;
 use crate::view::Anchor;
 
-/// The state of a picker, shared by the bookmarks and the annotations.
+/// The state of a picker, shared by the contents, the bookmarks and the annotations.
 #[derive(Clone, Debug, Default)]
 pub struct PickerState {
     /// The highlighted row, as an index into the list the picker shows.
@@ -266,9 +266,10 @@ pub fn click(layout: &ListLayout, len: usize, at: Pos2) -> Click {
     hit.map_or(Click::Inside, Click::Row)
 }
 
-/// The two pickers, which differ in the list they show and what they do with a row.
+/// The three pickers, which differ in the list they show and what they do with a row.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Picker {
+    Contents,
     Bookmarks,
     Annotations,
 }
@@ -276,20 +277,25 @@ pub enum Picker {
 impl Picker {
     fn state(self, mode: &Mode) -> Option<&PickerState> {
         match (self, mode) {
-            (Picker::Bookmarks, Mode::Bookmarks(state)) | (Picker::Annotations, Mode::Annotations(state)) => Some(state),
+            (Picker::Contents, Mode::Toc(state)) | (Picker::Bookmarks, Mode::Bookmarks(state)) | (Picker::Annotations, Mode::Annotations(state)) => {
+                Some(state)
+            }
             _ => None,
         }
     }
 
     fn state_mut(self, mode: &mut Mode) -> Option<&mut PickerState> {
         match (self, mode) {
-            (Picker::Bookmarks, Mode::Bookmarks(state)) | (Picker::Annotations, Mode::Annotations(state)) => Some(state),
+            (Picker::Contents, Mode::Toc(state)) | (Picker::Bookmarks, Mode::Bookmarks(state)) | (Picker::Annotations, Mode::Annotations(state)) => {
+                Some(state)
+            }
             _ => None,
         }
     }
 
     fn mode(self, state: PickerState) -> Mode {
         match self {
+            Picker::Contents => Mode::Toc(state),
             Picker::Bookmarks => Mode::Bookmarks(state),
             Picker::Annotations => Mode::Annotations(state),
         }
@@ -298,6 +304,7 @@ impl Picker {
     /// The rows the filter lets through, as indices.
     fn rows(self, app: &App, filter: &str) -> Vec<usize> {
         match self {
+            Picker::Contents => app.toc_rows(filter),
             Picker::Bookmarks => store::bookmark_rows(&app.side.bookmarks, filter),
             Picker::Annotations => crate::annotations::rows(&crate::annotations::items(&app.side.annotations), filter),
         }
@@ -305,6 +312,7 @@ impl Picker {
 
     fn len(self, app: &App) -> usize {
         match self {
+            Picker::Contents => app.doc.toc.len(),
             Picker::Bookmarks => app.side.bookmarks.len(),
             Picker::Annotations => app.side.annotations.len(),
         }
@@ -313,6 +321,7 @@ impl Picker {
     /// The row to highlight on opening: the last at or before `page`.
     fn initial(self, app: &App, page: usize) -> usize {
         match self {
+            Picker::Contents => app.doc.toc.iter().rposition(|e| e.page <= page).unwrap_or(0),
             Picker::Bookmarks => app.side.bookmarks.iter().rposition(|b| b.anchor.page <= page).unwrap_or(0),
             Picker::Annotations => crate::annotations::items(&app.side.annotations).iter().rposition(|i| i.page <= page).unwrap_or(0),
         }
@@ -320,6 +329,7 @@ impl Picker {
 
     fn nothing(self) -> &'static str {
         match self {
+            Picker::Contents => "this document has no table of contents",
             Picker::Bookmarks => "no bookmarks",
             Picker::Annotations => "no annotations",
         }
@@ -328,6 +338,7 @@ impl Picker {
     fn go(self, app: &mut App, index: usize) {
         app.mode = Mode::Normal;
         match self {
+            Picker::Contents => app.toc_go(index),
             Picker::Bookmarks => {
                 if let Some(b) = app.side.bookmarks.get(index) {
                     app.jump_to(b.anchor);
@@ -341,7 +352,7 @@ impl Picker {
         }
     }
 
-    /// Edits the annotation of the row at `index`, which closes the list; the bookmarks have nothing to edit.
+    /// Edits the annotation of the row at `index`, which closes the list; the other lists have nothing to edit.
     fn edit(self, app: &mut App, index: usize) {
         if self != Picker::Annotations {
             return;
@@ -356,6 +367,7 @@ impl Picker {
     /// Deletes the row at `index`, saying so. Whether anything was deleted.
     fn delete(self, app: &mut App, index: usize) -> bool {
         match self {
+            Picker::Contents => return false,
             Picker::Bookmarks => {
                 let Some(gone) = store::remove_bookmark(&mut app.side.bookmarks, index) else { return false };
                 app.mark_dirty();
@@ -383,7 +395,11 @@ impl App {
         let page = self.view.current_page(&self.doc.layout);
         let selected = picker.initial(self, page);
         let mut state = PickerState { selected, ..Default::default() };
-        state.first = keep_visible(0, selected, self.picker_layout(&state, len).fits, len);
+        state.first = match picker {
+            // The contents open with the current entry in the middle.
+            Picker::Contents => self.list_layout(false, false, len, selected, None).first,
+            _ => keep_visible(0, selected, self.picker_layout(&state, len).fits, len),
+        };
         self.mode = picker.mode(state);
     }
 
@@ -394,6 +410,11 @@ impl App {
 
     pub fn picker_key(&mut self, picker: Picker, stroke: &Stroke) {
         let Some(state) = picker.state(&self.mode) else { return };
+        // Tab, which opens the contents, closes them too.
+        if picker == Picker::Contents && !state.filtering && stroke.is("tab") {
+            self.mode = Mode::Normal;
+            return;
+        }
         let mut state = state.clone();
         let rows = match key_step(&|filter| picker.rows(self, filter), &mut state, stroke, &self.keymap) {
             Outcome::Close => {

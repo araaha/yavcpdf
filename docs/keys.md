@@ -30,7 +30,7 @@ lists them all.
 | <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> / <kbd>z</kbd> <kbd>z</kbd> | Left edge / right edge / centre |
 | <kbd>=</kbd>, <kbd>+</kbd> / <kbd>-</kbd> | Zoom in / out |
 | <kbd>W</kbd> / <kbd>H</kbd> | Fit width / fit height |
-| <kbd>Tab</kbd> | [Table of contents](features.md#table-of-contents): <kbd>j</kbd> <kbd>k</kbd> move, <kbd>/</kbd> filters, <kbd>Enter</kbd> goes |
+| <kbd>Tab</kbd> | [Table of contents](features.md#table-of-contents): <kbd>j</kbd> <kbd>k</kbd> move, <kbd>/</kbd> filters, <kbd>Enter</kbd> or a click goes, <kbd>Tab</kbd> closes |
 | <kbd>Alt</kbd>+<kbd>O</kbd> / <kbd>Alt</kbd>+<kbd>I</kbd> | Jump back / forward; the last 100 places are kept per document |
 | <kbd>Ctrl</kbd>+<kbd>6</kbd> (<kbd>Ctrl</kbd>+<kbd>^</kbd>) | Switch to the [previous document](features.md#opening-files), and back |
 
