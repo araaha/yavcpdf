@@ -1466,6 +1466,8 @@ impl App {
             let (side, warning) = self.store.load(source.path());
             self.side = side;
             self.search = None;
+            // A portal half made starts in the document left.
+            self.pending_portal = None;
             (self.jumps, self.jump_index) = store::restored_jumps(&self.side.jumps, self.side.jump_index, doc.layout.len());
             self.undo = std::mem::take(&mut self.side.undo);
             self.redo = std::mem::take(&mut self.side.redo);
@@ -2600,7 +2602,7 @@ mod tests {
 
 #[cfg(test)]
 mod render_ahead_tests {
-    use super::{App, Fit, Opened};
+    use super::{After, App, Fit, Opened};
     use crate::config::Config;
     use crate::doc::Source;
     use crate::keymap::Action;
@@ -3038,6 +3040,25 @@ mod render_ahead_tests {
             app.enter_visual((0, end), (0, end), Shape::Stream);
             assert!(typed(&mut app, &ctx, back).0 < end, "{back}");
         }
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_half_made_portal_stays_over_a_reload_and_is_dropped_with_another_document() {
+        let pdf = text_pdf(&[&[(72.0, 700.0, "a page")]], None);
+        let (mut app, ctx, data) = app_on("portal", pdf.clone());
+        let open = |app: &mut App, name: &str, after: After| {
+            let path = data.join(name);
+            std::fs::write(&path, pdf.as_slice()).unwrap();
+            app.open(&ctx, &path, after);
+            frames_until(app, &ctx, |app| app.loading.is_none() && app.doc.path() == Some(path.as_path()), |_| {});
+        };
+        open(&mut app, "a.pdf", After::Command);
+        app.run(&ctx, Action::Portal, None);
+        open(&mut app, "a.pdf", After::Reload);
+        assert!(app.pending_portal.is_some(), "a reload keeps it");
+        open(&mut app, "b.pdf", After::Command);
+        assert!(app.pending_portal.is_none(), "it was started in the document left");
         let _ = std::fs::remove_dir_all(data);
     }
 
