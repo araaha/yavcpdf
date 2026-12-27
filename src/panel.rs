@@ -467,12 +467,12 @@ impl App {
         match click(&layout, rows.len(), at) {
             Click::Outside => {
                 self.mode = Mode::Normal;
-                self.choice_closed = Some((ctx.input(|i| i.time), at));
+                self.transient.choice_closed = Some((ctx.input(|i| i.time), at));
             }
             Click::Row(i) => {
                 picker.go(self, rows[i]);
                 // Jumped by a click: its double click must not land on the page.
-                self.choice_closed = Some((ctx.input(|i| i.time), at));
+                self.transient.choice_closed = Some((ctx.input(|i| i.time), at));
             }
             Click::Inside => {}
         }
@@ -529,7 +529,7 @@ impl App {
         match click(&layout, state.lines.len(), at) {
             Click::Outside => {
                 self.mode = Mode::Normal;
-                self.choice_closed = Some((ctx.input(|i| i.time), at));
+                self.transient.choice_closed = Some((ctx.input(|i| i.time), at));
             }
             Click::Row(i) => {
                 if let Mode::Info(state) = &mut self.mode {

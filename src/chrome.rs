@@ -252,7 +252,7 @@ impl App {
             return "visual block: pick where it starts".to_owned();
         }
         let keys = self.pending.display();
-        if keys.is_empty() && self.pending_portal.is_some() { "portal: go to the target, press p".to_owned() } else { keys }
+        if keys.is_empty() && self.transient.pending_portal.is_some() { "portal: go to the target, press p".to_owned() } else { keys }
     }
 
     fn selection_status(&self) -> String {

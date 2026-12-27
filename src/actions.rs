@@ -337,7 +337,7 @@ impl App {
         self.view.go_to(&self.doc.layout, top);
         // What was picked out or being drawn is where the page was.
         self.clear_selection();
-        self.stroke = None;
+        self.transient.stroke = None;
         self.hover = None;
         self.overview = None;
         self.mark_dirty();
@@ -345,7 +345,7 @@ impl App {
 
     /// Turns what is kept as anchors from the rotation `from` to `to`, so they stay where they were.
     fn turn_stored_anchors(&mut self, from: u16, to: u16) {
-        turn_anchors(&self.doc.layout, from, to, &mut self.jumps, &mut self.side, self.pending_portal.as_mut());
+        turn_anchors(&self.doc.layout, from, to, &mut self.jumps, &mut self.side, self.transient.pending_portal.as_mut());
         // A search still waiting to jump starts from a place in the old rotation.
         if let Some(search) = self.search.as_mut() {
             search.turn(|a| self.doc.layout.turn_anchor(a, from, to));
@@ -424,7 +424,7 @@ impl App {
         self.view.go_to(&self.doc.layout, Anchor { x: self.view.x, ..anchor });
         // What was picked out or being drawn is where the page was.
         self.clear_selection();
-        self.stroke = None;
+        self.transient.stroke = None;
         self.hover = None;
         self.overview = None;
         self.mark_dirty();
@@ -650,7 +650,7 @@ impl App {
             return;
         }
         if !self.doc.contents.is_empty() {
-            self.toc_waiting = true;
+            self.transient.toc_waiting = true;
             self.say("reading the contents pages");
             return;
         }
@@ -661,7 +661,7 @@ impl App {
     pub fn pump_contents(&mut self) {
         if self.doc.contents_ready() {
             self.doc.read_contents();
-            if std::mem::take(&mut self.toc_waiting) && !matches!(self.mode, Mode::Password(_)) {
+            if std::mem::take(&mut self.transient.toc_waiting) && !matches!(self.mode, Mode::Password(_)) {
                 self.open_toc();
             }
         }
@@ -837,7 +837,7 @@ impl App {
             }
             _ => {
                 let Some(page) = new.first().map(|m| m.0) else { return self.say("nothing selected") };
-                self.comment_on = Some(NewMarks { color: self.current_color(), marks: new });
+                self.transient.comment_on = Some(NewMarks { color: self.current_color(), marks: new });
                 (Entry { kind: EntryKind::Comment, page, at: [0.0; 2], editing: None, merge: false }, String::new())
             }
         };
@@ -848,7 +848,7 @@ impl App {
     /// Puts the comment typed in the bar on the mark it was opened for, or on new highlights; an empty one takes a comment away
     /// and makes no highlight.
     fn comment_done(&mut self, entry: Entry, text: String) {
-        let new = self.comment_on.take();
+        let new = self.transient.comment_on.take();
         match (entry.editing, new) {
             (Some(id), _) => self.replace_comment(id, text, entry.merge),
             (None, Some(new)) if !text.is_empty() => {
@@ -942,7 +942,7 @@ impl App {
     }
 
     pub fn commit_stroke(&mut self) {
-        let Some((page, points)) = self.stroke.take() else { return };
+        let Some((page, points)) = self.transient.stroke.take() else { return };
         let stroke = Annotation::Stroke { id: self.side.take_id(), page, points, color: self.current_color(), width: self.stroke_width };
         self.add_annotations(vec![stroke]);
     }
@@ -983,8 +983,8 @@ impl App {
 
     /// Unpins the note shown by `F` once it no longer exists.
     fn forget_gone_note(&mut self) {
-        if self.shown_own_note.is_some_and(|id| !self.side.annotations.iter().any(|a| a.id() == id)) {
-            self.shown_own_note = None;
+        if self.transient.shown_own_note.is_some_and(|id| !self.side.annotations.iter().any(|a| a.id() == id)) {
+            self.transient.shown_own_note = None;
         }
     }
 
@@ -1017,7 +1017,7 @@ impl App {
             self.hotbar.tool_dropped();
         }
         self.tool = tool;
-        self.stroke = None;
+        self.transient.stroke = None;
     }
 
     fn pick_tool(&mut self, tool: Tool) {
@@ -1652,15 +1652,15 @@ impl App {
     /// Follows a reference, once the text of every page is in.
     pub fn smart_follow(&mut self, reference: Reference, landing: Landing) {
         self.say(format!("looking for {}", reference.describe()));
-        self.smart = Some((reference, landing));
+        self.transient.smart = Some((reference, landing));
     }
 
     /// Looks up the waiting reference if the text has arrived.
     pub fn pump_smart(&mut self) {
-        if self.smart.is_none() || self.doc.text.iter().any(Option::is_none) {
+        if self.transient.smart.is_none() || self.doc.text.iter().any(Option::is_none) {
             return;
         }
-        let Some((reference, landing)) = self.smart.take() else { return };
+        let Some((reference, landing)) = self.transient.smart.take() else { return };
         let pages: Vec<Vec<Line>> = self.doc.text.iter().map(|t| t.as_ref().map(|t| lines_of(t)).unwrap_or_default()).collect();
         let places = find_definitions(&reference, &pages);
         if places.is_empty() {
@@ -1849,9 +1849,9 @@ impl App {
     /// The first press starts a portal here; the second ends it at the place reached, and goes
     /// back to the source with the target showing beside it.
     fn portal_key(&mut self) {
-        let Some(pending) = self.pending_portal.take() else {
+        let Some(pending) = self.transient.pending_portal.take() else {
             let source = self.portal_anchor();
-            self.pending_portal = Some(PendingPortal { source, replacing: None });
+            self.transient.pending_portal = Some(PendingPortal { source, replacing: None });
             return;
         };
         let target = self.portal_anchor();
@@ -1866,9 +1866,9 @@ impl App {
         let middle = self.doc.layout.rect_anchor(page, rect);
         // A box with no size, two corners at one point, is that point.
         let sized = (rect[2] - rect[0]).min(rect[3] - rect[1]) >= MIN_PORTAL_BOX;
-        let Some(pending) = self.pending_portal.take() else {
+        let Some(pending) = self.transient.pending_portal.take() else {
             // It starts at the middle of the box.
-            self.pending_portal = Some(PendingPortal { source: middle, replacing: None });
+            self.transient.pending_portal = Some(PendingPortal { source: middle, replacing: None });
             self.say("portal started at the box: go to the target, press p");
             return;
         };
@@ -1914,7 +1914,7 @@ impl App {
             // From either end the target is re-aimed from the current view; the source stays.
             Action::EditPortal => match self.closest_portal().map(|(p, _)| p.clone()) {
                 Some(portal) => {
-                    self.pending_portal = Some(PendingPortal { source: portal.source, replacing: Some(portal.id) });
+                    self.transient.pending_portal = Some(PendingPortal { source: portal.source, replacing: Some(portal.id) });
                     let top = top_of_view(self, portal.target);
                     self.view.go_to(&self.doc.layout, top);
                 }
@@ -2652,11 +2652,11 @@ impl App {
             }
             TargetKind::PdfNote(index) => {
                 self.mode = Mode::Normal;
-                self.shown_note = Some(index);
+                self.transient.shown_note = Some(index);
             }
             TargetKind::Note(id) => {
                 self.mode = Mode::Normal;
-                self.shown_own_note = Some(id);
+                self.transient.shown_own_note = Some(id);
             }
             TargetKind::Cell => self.mode = Mode::Normal,
             TargetKind::Widget(field, widget) => {

@@ -635,7 +635,7 @@ impl App {
         }
         self.draw_note_texts(painter, view);
         self.draw_pdf_note_texts(painter, view);
-        if let Some((page, points)) = &self.stroke {
+        if let Some((page, points)) = &self.transient.stroke {
             let color = self.config.hotbar.colors[self.color.min(self.config.hotbar.colors.len() - 1)].rgb();
             self.draw_stroke(painter, view, *page, points, color, self.stroke_width);
         }
@@ -746,7 +746,7 @@ impl App {
         for annotation in self.side.annotations.iter().filter(|a| shown.contains(&a.page())) {
             let Annotation::Note { page, text, .. } = annotation else { continue };
             let icon = view.transform(&self.doc.layout, *page).rect(self.annotation_bounds(annotation));
-            let pinned = self.shown_own_note == Some(annotation.id());
+            let pinned = self.transient.shown_own_note == Some(annotation.id());
             if pinned || self.tool == Some(Tool::Note) || self.hover.is_some_and(|p| icon.contains(p)) {
                 self.draw_note_text(painter, view, icon, text);
             }
@@ -772,7 +772,7 @@ impl App {
                     painter.rect_stroke(t.rect(*r), 0.0, accent, egui::StrokeKind::Outside);
                 }
             }
-            if on_icon || on_text || self.shown_own_note == Some(id) || self.tool == Some(Tool::Note) {
+            if on_icon || on_text || self.transient.shown_own_note == Some(id) || self.tool == Some(Tool::Note) {
                 self.draw_note_text(painter, view, icon, comment);
             }
         }
@@ -788,7 +788,7 @@ impl App {
             .filter(|_| !tooling)
             .and_then(|p| view.page_under(&self.doc.layout, p))
             .and_then(|(page, at)| crate::doc::note_at(&self.doc.notes, page, at));
-        let picked = self.shown_note.filter(|i| Some(*i) != hovered);
+        let picked = self.transient.shown_note.filter(|i| Some(*i) != hovered);
         for index in [picked, hovered].into_iter().flatten() {
             let Some(note) = self.doc.notes.get(index).filter(|n| shown.contains(&n.page)) else { continue };
             let icon = view.transform(&self.doc.layout, note.page).rect(note.rect);

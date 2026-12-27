@@ -213,8 +213,8 @@ impl App {
         self.set_tool(None);
         self.portal_window = false;
         self.pending.clear();
-        self.smart = None;
-        self.toc_waiting = false;
+        self.transient.smart = None;
+        self.transient.toc_waiting = false;
         self.mode = Mode::Normal;
         self.selection = None;
         self.overview = None;

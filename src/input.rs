@@ -266,16 +266,16 @@ impl App {
     pub fn escape(&mut self) {
         if !self.pending.display().is_empty() {
             self.pending.clear();
-        } else if self.overview.take().is_some() || self.shown_note.take().is_some() || self.shown_own_note.take().is_some() {
+        } else if self.overview.take().is_some() || self.transient.shown_note.take().is_some() || self.transient.shown_own_note.take().is_some() {
             // That is all it takes back.
-        } else if self.smart.take().is_some() {
+        } else if self.transient.smart.take().is_some() {
             self.say("jump cancelled");
-        } else if std::mem::take(&mut self.toc_waiting) {
+        } else if std::mem::take(&mut self.transient.toc_waiting) {
             // The contents are still read, for `{chapter}`, but don't open.
-        } else if self.pending_portal.take().is_some() {
+        } else if self.transient.pending_portal.take().is_some() {
             self.say("portal cancelled");
-        } else if self.stroke.is_some() || self.selection.is_some() {
-            self.stroke = None;
+        } else if self.transient.stroke.is_some() || self.selection.is_some() {
+            self.transient.stroke = None;
             self.selection = None;
         } else if self.tool.is_some() {
             self.set_tool(None);
@@ -340,7 +340,7 @@ impl App {
             self.view.go_to(&self.doc.layout, bar.origin);
             self.search = bar.previous.map(Search::renewed);
         }
-        self.comment_on = None;
+        self.transient.comment_on = None;
         self.mode = Mode::Normal;
     }
 
@@ -883,15 +883,16 @@ impl App {
         let layout = self.choice_layout(&state);
         let closed = Some((ctx.input(|i| i.time), at));
         let guarded = self
+            .transient
             .choice_opened
             .is_some_and(|(time, from)| ctx.input(|i| i.time) - time <= DOUBLE_CLICK_DELAY && at.distance(from) <= DOUBLE_CLICK_DISTANCE);
         if guarded {
             return;
         }
-        self.choice_opened = None;
+        self.transient.choice_opened = None;
         if !layout.rect.contains(at) {
             self.mode = Mode::Normal;
-            self.choice_closed = closed;
+            self.transient.choice_closed = closed;
             return;
         }
         let hit = (layout.first..len).take(layout.fits).find(|&i| Self::list_row_rect(&layout, i).contains(at));
@@ -901,21 +902,21 @@ impl App {
         self.mode = Mode::Choice(state);
         if !multi {
             self.choice_done(value);
-            self.choice_closed = closed;
+            self.transient.choice_closed = closed;
         }
     }
 
     /// Whether this click is the second of a double click whose first closed the panel: it
     /// must not land on the form widget that was under the panel.
     fn swallowed_after_choice(&mut self, ctx: &egui::Context, response: &Response) -> bool {
-        let Some((time, at)) = self.choice_closed else { return false };
+        let Some((time, at)) = self.transient.choice_closed else { return false };
         let Some(now) = response.interact_pointer_pos().filter(|_| response.clicked()) else {
             if ctx.input(|i| i.time) - time > DOUBLE_CLICK_DELAY {
-                self.choice_closed = None;
+                self.transient.choice_closed = None;
             }
             return false;
         };
-        self.choice_closed = None;
+        self.transient.choice_closed = None;
         ctx.input(|i| i.time) - time <= DOUBLE_CLICK_DELAY && now.distance(at) <= DOUBLE_CLICK_DISTANCE
     }
 
@@ -1040,7 +1041,7 @@ impl App {
         self.pointer_view(ui);
         if !was_choice && matches!(self.mode, Mode::Choice(_)) {
             // Opened by a click: its double click must not pick a row.
-            self.choice_opened = ui.input(|i| i.pointer.interact_pos()).map(|at| (ui.input(|i| i.time), at));
+            self.transient.choice_opened = ui.input(|i| i.pointer.interact_pos()).map(|at| (ui.input(|i| i.time), at));
         }
     }
 
@@ -1165,16 +1166,16 @@ impl App {
             if self.grab_annotation(origin) {
                 return;
             }
-            self.drag_anchor = origin.and_then(|p| self.glyph_at(p));
+            self.transient.drag_anchor = origin.and_then(|p| self.glyph_at(p));
         }
         if response.dragged()
-            && let (Some(anchor), Some(p)) = (self.drag_anchor, response.interact_pointer_pos())
+            && let (Some(anchor), Some(p)) = (self.transient.drag_anchor, response.interact_pointer_pos())
             && let Some(glyph) = self.glyph_at(p)
         {
             self.selection = Some(Selection::new(anchor, glyph, Shape::Stream));
         }
         if response.drag_stopped() {
-            self.drag_anchor = None;
+            self.transient.drag_anchor = None;
             if let Some(style) = self.tool.and_then(markup_style) {
                 self.highlight_selection(style);
             }
@@ -1185,8 +1186,8 @@ impl App {
             self.finish_structure();
             let under = response.interact_pointer_pos().and_then(|p| self.view.page_under(&self.doc.layout, p));
             let field = under.filter(|_| matches!(self.mode, Mode::Normal)).and_then(|(page, at)| self.widget_at(page, at));
-            self.shown_note = None;
-            self.shown_own_note = None;
+            self.transient.shown_note = None;
+            self.transient.shown_own_note = None;
             // A comment's icon is drawn over the page, so with no tool in hand it wins over a link or a note under it.
             let icon = under
                 .filter(|_| self.tool.is_none() && matches!(self.mode, Mode::Normal))
@@ -1199,7 +1200,7 @@ impl App {
             match click_target(field, link, note) {
                 Some(ClickTarget::Widget(field, widget)) => self.form_activate(field, widget),
                 Some(ClickTarget::Link(link)) => self.follow_link(ctx, link),
-                Some(ClickTarget::Note(note)) => self.shown_note = Some(note),
+                Some(ClickTarget::Note(note)) => self.transient.shown_note = Some(note),
                 None => self.click_annotation(under),
             }
         }
@@ -1264,7 +1265,7 @@ impl App {
             return;
         }
         for p in pointer_path(ctx, response) {
-            match &mut self.stroke {
+            match &mut self.transient.stroke {
                 Some((page, points)) => {
                     let at = crate::view::clamp_to_page(self.view.transform(&self.doc.layout, *page).to_page(p), self.doc.layout.page_sizes[*page]);
                     if points.last() != Some(&at) {
@@ -1273,7 +1274,7 @@ impl App {
                 }
                 None => {
                     if let Some((page, at)) = self.view.page_under(&self.doc.layout, p) {
-                        self.stroke = Some((page, vec![at]));
+                        self.transient.stroke = Some((page, vec![at]));
                     }
                 }
             }

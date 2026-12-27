@@ -253,7 +253,7 @@ impl App {
         } else {
             target.x = self.band_x(&overview, target.x, width);
         }
-        let pending = self.pending_portal.take().unwrap_or_else(|| PendingPortal { source: self.portal_anchor(), replacing: None });
+        let pending = self.transient.pending_portal.take().unwrap_or_else(|| PendingPortal { source: self.portal_anchor(), replacing: None });
         self.end_portal(pending, target, None);
     }
 

@@ -708,6 +708,31 @@ impl HotbarState {
     }
 }
 
+/// What is under way or showing in the document on screen, all dropped when it is switched or reloaded.
+#[derive(Default)]
+pub struct Transient {
+    /// A reference waiting for the text of every page, to look up what it points at.
+    pub smart: Option<(Reference, Landing)>,
+    /// The table of contents was asked for while its printed pages were still being read.
+    pub toc_waiting: bool,
+    /// The PDF's own note (an index into `doc.notes`) picked by hint or click, shown until cancelled.
+    pub shown_note: Option<usize>,
+    /// The user's own sticky note (an id) picked by hint, shown until cancelled.
+    pub shown_own_note: Option<u64>,
+    /// What the comment bar being open puts the comment on if the text had no mark; an existing mark is the bar's `Entry::editing`.
+    pub comment_on: Option<NewMarks>,
+    pub stroke: Option<(usize, Vec<[f32; 2]>)>,
+    pub drag_anchor: Option<(usize, usize)>,
+    /// When and where a click closed the choice panel, to swallow the second click of a double click.
+    pub choice_closed: Option<(f64, Pos2)>,
+    /// When and where a click opened the choice panel, to ignore the second click of a double click.
+    pub choice_opened: Option<(f64, Pos2)>,
+    /// Whether the file being opened was picked from the recent list, which a cancelled password returns to.
+    pub recent_return: bool,
+    /// A portal waiting for its target. A reload keeps it.
+    pub pending_portal: Option<PendingPortal>,
+}
+
 /// What asked for a document being opened, which says what to do once it is read.
 #[derive(Clone, Copy, Debug)]
 pub enum After {
@@ -783,8 +808,7 @@ pub struct App {
     /// The threads that match the pages of `search`.
     scanner: Scanner,
     pub selection: Option<Selection>,
-    /// What the comment bar being open puts the comment on if the text had no mark; an existing mark is the bar's `Entry::editing`.
-    pub comment_on: Option<NewMarks>,
+    pub transient: Transient,
     /// What `repeat` does again. Kept while the viewer runs.
     pub last_repeat: Option<crate::repeat::Repeat>,
     /// The number of characters copying a selection gives, with what it was found for: the selection, `copy_reflow`, and the number of
@@ -794,38 +818,22 @@ pub struct App {
     pub layouts: std::cell::RefCell<crate::layout::Layouts>,
     /// The stacked fractions of the pages copied from (see `fraction::Cache`).
     pub fractions: std::cell::RefCell<crate::fraction::Cache>,
-    pub drag_anchor: Option<(usize, usize)>,
     pub tool: Option<Tool>,
     pub hotbar: HotbarState,
     pub color: usize,
     pub stroke_width: f32,
-    pub stroke: Option<(usize, Vec<[f32; 2]>)>,
     pub fill: FillItem,
     pub fill_size: f32,
     /// The signature kept for every document, at a width of 1.
     pub signature: Option<Strokes>,
     /// Where the pointer is over the view.
     pub hover: Option<Pos2>,
-    /// The PDF's own note (an index into `doc.notes`) picked by hint or click, shown until cancelled.
-    pub shown_note: Option<usize>,
-    /// The user's own sticky note (an id) picked by hint, shown until cancelled.
-    pub shown_own_note: Option<u64>,
-    /// When and where a click closed the choice panel, to swallow the second click of a double click.
-    pub choice_closed: Option<(f64, Pos2)>,
-    /// When and where a click opened the choice panel, to ignore the second click of a double click.
-    pub choice_opened: Option<(f64, Pos2)>,
-    /// Whether the file being opened was picked from the recent list, which a cancelled password returns to.
-    pub recent_return: bool,
     /// The document that was open before this one, for `alternate_file`. Not saved.
     pub previous: Option<PathBuf>,
     /// That document as it was left, with its rendered pages, so going back to it needs no reopening.
     pub parked: Option<Parked>,
     pub links_shown: bool,
     pub fields_shown: bool,
-    /// A reference waiting for the text of every page, to look up what it points at.
-    pub smart: Option<(Reference, Landing)>,
-    /// The table of contents was asked for while its printed pages were still being read.
-    pub toc_waiting: bool,
     /// What the file chooser picks arrives here, while it is open.
     pub chooser: Option<Receiver<Option<PathBuf>>>,
     /// The document being opened.
@@ -841,7 +849,6 @@ pub struct App {
 
     pub jumps: Vec<Anchor>,
     pub jump_index: usize,
-    pub pending_portal: Option<PendingPortal>,
     pub portal_window: bool,
 
     /// The keys held down to glide the active corner of a visual block.
@@ -1087,28 +1094,19 @@ impl App {
             search: None,
             scanner: Scanner::new(),
             selection: None,
-            comment_on: None,
+            transient: Transient::default(),
             last_repeat: None,
             copied: Default::default(),
             layouts: Default::default(),
             fractions: Default::default(),
-            drag_anchor: None,
             tool: None,
             hotbar: HotbarState::default(),
             color: 0,
-            stroke: None,
             fill: FillItem::Text,
             signature: store::load_signature(&store::data_dir()),
             hover: None,
-            shown_note: None,
-            shown_own_note: None,
-            choice_closed: None,
-            choice_opened: None,
-            recent_return: false,
             previous: None,
             parked: None,
-            smart: None,
-            toc_waiting: false,
             chooser: None,
             loading: None,
             overview: None,
@@ -1119,7 +1117,6 @@ impl App {
             image: crate::image::State::default(),
             jumps,
             jump_index,
-            pending_portal: None,
             portal_window: false,
             fullscreen: config.view.fullscreen,
             presentation: None,
@@ -1264,7 +1261,7 @@ impl App {
 
     /// Whether something is unfinished that switching documents would lose: a mode's, or a line being drawn.
     fn holds_load(&self) -> bool {
-        holds_load(&self.mode) || self.stroke.is_some()
+        holds_load(&self.mode) || self.transient.stroke.is_some()
     }
 
     /// Gives up the read still going on. A reload given up is still owed.
@@ -1328,7 +1325,7 @@ impl App {
         }
         match request.after {
             After::Reload => self.say("reloaded"),
-            After::Recent { clicked } => self.choice_closed = clicked,
+            After::Recent { clicked } => self.transient.choice_closed = clicked,
             After::Command | After::Watched | After::Password => {}
         }
     }
@@ -1339,7 +1336,7 @@ impl App {
             return self.password_notice("wrong password".to_owned());
         }
         let Some(path) = request.source.path() else { return };
-        self.recent_return = matches!(request.after, After::Recent { .. });
+        self.transient.recent_return = matches!(request.after, After::Recent { .. });
         self.ask_password(path, notice);
     }
 
@@ -1361,7 +1358,7 @@ impl App {
     /// Opens the password menu for `path`, over what is open.
     fn ask_password(&mut self, path: &Path, notice: Option<&str>) {
         self.pending.clear();
-        self.toc_waiting = false;
+        self.transient.toc_waiting = false;
         self.mode = Mode::Password(PasswordState::new(path.to_owned(), notice));
     }
 
@@ -1409,7 +1406,7 @@ impl App {
     /// document stays, and with none the window closes, unless it shows the blank page.
     pub fn password_cancel(&mut self, ctx: &egui::Context) {
         let opening = matches!(&self.mode, Mode::Password(s) if s.purpose == Purpose::Open);
-        if opening && std::mem::take(&mut self.recent_return) {
+        if opening && std::mem::take(&mut self.transient.recent_return) {
             self.mode = Mode::Normal;
             self.open_recent();
         } else if self.locked && !self.blank && opening {
@@ -1459,8 +1456,6 @@ impl App {
             let (side, warning) = self.store.load(source.path());
             self.side = side;
             self.search = None;
-            // A portal half made starts in the document left.
-            self.pending_portal = None;
             (self.jumps, self.jump_index) = store::restored_jumps(&self.side.jumps, self.side.jump_index, doc.layout.len());
             self.undo = std::mem::take(&mut self.side.undo);
             self.redo = std::mem::take(&mut self.side.redo);
@@ -1482,20 +1477,12 @@ impl App {
         // A reload keeps the rotation it had, even if it was not saved yet.
         let rotation = if same_file { self.doc.layout.rotation } else { self.side.rotation };
         self.clear_selection();
-        self.comment_on = None;
-        self.smart = None;
-        self.shown_note = None;
-        self.shown_own_note = None;
-        self.toc_waiting = false;
+        // A portal half made starts in the document left, so only a reload keeps it.
+        let pending_portal = self.transient.pending_portal.take().filter(|_| same_file);
+        self.transient = Transient { pending_portal, ..Transient::default() };
         self.overview = None;
         self.view.zoom_hold = None;
-        // A stroke or a drag under way belongs to the document left.
-        self.stroke = None;
-        self.drag_anchor = None;
         self.mode = Mode::Normal;
-        self.choice_closed = None;
-        self.choice_opened = None;
-        self.recent_return = false;
         self.pending.clear();
         self.previous = alternate_after(self.previous.take(), self.doc.path(), doc.path(), same_file);
         let mut left = std::mem::replace(&mut self.doc, doc);
@@ -1651,7 +1638,7 @@ impl App {
     /// Whether a search or a reference jump waits for the text of the whole document.
     fn waiting_for_text(&self) -> bool {
         self.search.as_ref().is_some_and(|s| !s.is_complete())
-            || self.smart.is_some()
+            || self.transient.smart.is_some()
             || matches!(&self.mode, Mode::Hint(h) if h.purpose == crate::hint::Purpose::References)
     }
 
@@ -1745,8 +1732,8 @@ impl App {
         let searching = self.search.as_ref().is_some_and(|s| !s.is_complete());
         // Reading the rest of the text ahead of time is not urgent, so it is looked at less often.
         let urgent = searching
-            || self.smart.is_some()
-            || self.toc_waiting
+            || self.transient.smart.is_some()
+            || self.transient.toc_waiting
             || matches!(&self.mode, Mode::Hint(state) if !state.ready && state.purpose.needs_text())
             || self.view.visible_pages(&self.doc.layout).any(|page| self.doc.text[page].is_none());
         let prefetch = self.config.view.prefetch_text;
@@ -3122,9 +3109,9 @@ mod render_ahead_tests {
         open(&mut app, "a.pdf", After::Command);
         app.run(&ctx, Action::Portal, None);
         open(&mut app, "a.pdf", After::Reload);
-        assert!(app.pending_portal.is_some(), "a reload keeps it");
+        assert!(app.transient.pending_portal.is_some(), "a reload keeps it");
         open(&mut app, "b.pdf", After::Command);
-        assert!(app.pending_portal.is_none(), "it was started in the document left");
+        assert!(app.transient.pending_portal.is_none(), "it was started in the document left");
         let _ = std::fs::remove_dir_all(data);
     }
 

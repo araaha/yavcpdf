@@ -86,7 +86,7 @@ impl App {
         let Some(path) = state.files.get(row).cloned() else { return };
         state.selected = row;
         state.typed.clear();
-        self.recent_return = false;
+        self.transient.recent_return = false;
         self.open(ctx, &path, After::Recent { clicked });
     }
 
@@ -131,7 +131,7 @@ impl App {
         let layout = self.list_layout(true, false, state.files.len(), state.selected, None);
         if !layout.rect.contains(at) {
             self.mode = Mode::Normal;
-            self.choice_closed = Some((ctx.input(|i| i.time), at));
+            self.transient.choice_closed = Some((ctx.input(|i| i.time), at));
             return;
         }
         let hit = (layout.first..state.files.len()).take(layout.fits).find(|&i| Self::list_row_rect(&layout, i).contains(at));
