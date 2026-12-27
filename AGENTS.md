@@ -123,6 +123,7 @@ Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is n
 - `loading.rs`: work on a thread whose result is picked up later: a document being opened
 - `scanner.rs`: the threads that match a search's pages, off the UI thread
 - `form.rs`, `export.rs`, `protect.rs`: forms, and writing copies of the PDF
+- `print.rs`: `:print`: the pages asked for, and the PDF handed to the print command on its standard input
 
 Packaging is in `packaging/` (AUR, macOS, Nix) and `flake.nix`; releases are built by
 `.github/workflows/release.yml`.

@@ -838,6 +838,8 @@ pub struct App {
     pub chooser: Option<Receiver<Option<PathBuf>>>,
     /// The document being opened.
     loading: Option<Task<Loaded, Request>>,
+    /// The print job being sent. It has its own copy of everything, so it outlives its document.
+    pub printing: Option<Task<crate::print::Outcome, Arc<crate::print::Control>>>,
     pub overview: Option<Overview>,
     /// The references the hints showing stand for.
     pub hint_references: Vec<Reference>,
@@ -1109,6 +1111,7 @@ impl App {
             parked: None,
             chooser: None,
             loading: None,
+            printing: None,
             overview: None,
             hint_references: Vec::new(),
             undo,
@@ -1853,6 +1856,7 @@ impl eframe::App for App {
     /// Runs while the window is hidden too, where `ui` does not: an image that is to be saved is saved there as well.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pump_image(ctx);
+        self.pump_print();
         // Here too, so that a hidden window's workers are released.
         self.release_idle_workers(ctx);
     }
@@ -1894,6 +1898,7 @@ impl eframe::App for App {
         self.leave_edit();
         self.save();
         self.finish_image();
+        self.finish_print();
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

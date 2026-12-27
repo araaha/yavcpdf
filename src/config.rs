@@ -381,6 +381,8 @@ pub struct Config {
     pub font_size: f32,
     /// How many steps each of the undo and redo stacks keeps between sessions.
     pub undo_history: usize,
+    /// The program `:print` hands the document to, then its arguments. No shell reads it.
+    pub print_command: Vec<String>,
     pub view: ViewConfig,
     pub statusbar: StatusConfig,
     pub hints: HintConfig,
@@ -500,6 +502,9 @@ impl Config {
             return Err("hints.alphabet needs at least two different characters".to_owned());
         }
         self.validate_hint_sizes()?;
+        if self.print_command.first().is_none_or(|program| program.is_empty()) {
+            return Err("print_command needs the program to run first, such as [\"lp\"]".to_owned());
+        }
         if self.hotbar.colors.is_empty() {
             return Err("hotbar.colors needs at least one colour".to_owned());
         }
@@ -1210,6 +1215,13 @@ mod port_tests {
         let full = format!("config: {}", Config::load_str("[view]\n\"a`b\" = 1").unwrap_err().trim());
         let short = short_problem(&full);
         assert!(short.contains("a`b") && short.contains("view"), "{short}");
+    }
+
+    #[test]
+    fn a_print_command_without_a_program_is_an_error() {
+        for bad in ["print_command = []", "print_command = [\"\"]", "print_command = \"lp\""] {
+            assert!(Config::load_str(bad).unwrap_err().contains("print_command"), "{bad}");
+        }
     }
 
     #[test]

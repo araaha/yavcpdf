@@ -35,6 +35,8 @@ Highlights
   beside the PDF and written into a copy on demand
 - **Forms** Fill in the text fields, check boxes, radio buttons and drop-downs
   of a PDF form by hint or click, and write the answers into a copy on demand
+- **Printing** `:print` sends the document, or some of its pages, to your printer
+  through `lp`
 - **Live reload** The PDF reloads when the file changes, and so does the
   configuration
 
@@ -122,7 +124,7 @@ Not supported
 - JavaScript in PDFs (form scripts, formatting and validation), submitting a
   form, password and signature fields
 - More than one document per window
-- Printing
+- A print dialog or a print preview; [`:print`](docs/features.md#printing) takes its printer and options from the settings
 - Panning the overview sideways on its own: in `"view"` it follows the main view's x, and with a numeric `overview.zoom` above 1 the page's edges are hidden
 - Reloading a document read from standard input
 - Rectangular (block) selection with the mouse; a [visual block](docs/features.md#visual-block) (<kbd>Ctrl</kbd>+<kbd>Q</kbd>) is marked with the keys, stays on one page and copies plain lines; vertical writing (turned text is read column by column from left to right, so Japanese columns come out in the opposite order); a figure set into a paragraph is read where it stands, beside the paragraph; a caption or margin note that is only a few lines long, or very close to the text beside it, can be read together with that text, line by line

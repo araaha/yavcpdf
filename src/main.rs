@@ -31,6 +31,7 @@ mod menu;
 mod overview;
 mod panel;
 mod present;
+mod print;
 mod protect;
 mod recent;
 mod reflow;

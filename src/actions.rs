@@ -4,6 +4,7 @@ use std::fmt::Write;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
@@ -23,6 +24,7 @@ use crate::form::Report;
 use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::image::{self, Goal, Source};
 use crate::keymap::{Action, Bound};
+use crate::loading::Task;
 use crate::overview::{Band, line_place};
 use crate::panel::Picker;
 use crate::protect::{Job, Security};
@@ -1570,6 +1572,85 @@ impl App {
         }
     }
 
+    /// Sends the document, or the pages `argument` names, to the print command on a thread.
+    fn command_print(&mut self, ctx: &egui::Context, argument: &str, original: bool) {
+        if self.blank {
+            return self.say("no document open");
+        }
+        debug_assert!(!self.locked);
+        if self.printing.is_some() {
+            return self.say("still sending the last print job");
+        }
+        let pages = match crate::print::parse_pages(argument, self.doc.info.pages.len()) {
+            Ok(pages) => pages,
+            Err(refusal) => return self.say(refusal),
+        };
+        let job = crate::print::Job {
+            command: self.config.print_command.clone(),
+            pages,
+            original,
+            name: self.doc.source.name(),
+            bytes: self.doc.bytes.clone(),
+            password: self.doc.password().map(str::to_owned),
+            geometry: self.doc.info.pages.clone(),
+            annotations: self.side.annotations.clone(),
+            note_side: self.config.view.note_icon_size,
+            form: self.side.form.clone(),
+            hidden: self.side.hidden.clone(),
+        };
+        let repaint = ctx.clone();
+        let control = Arc::new(crate::print::Control::default());
+        let shared = control.clone();
+        match Task::spawn(control, Instant::now(), move || job.run(&shared), move || repaint.request_repaint()) {
+            Ok(task) => {
+                self.printing = Some(task);
+                self.say("sending to the printer...");
+            }
+            Err(e) => self.error(format!("print failed: {e}")),
+        }
+    }
+
+    /// Says how the print job went, once it has, and returns why when it failed.
+    pub fn pump_print(&mut self) -> Option<String> {
+        let (_, outcome) = Task::poll(&mut self.printing)?;
+        match outcome.unwrap_or_else(|_| Err("print failed: the printing thread stopped".to_owned())) {
+            Ok(sent) => {
+                let what = sent.pages.map_or_else(String::new, |pages| format!("pages {pages} of "));
+                let notes = sent.report.map_or_else(String::new, report_notes);
+                self.say(format!("sent {what}{} to the printer{notes}", sent.name));
+                None
+            }
+            Err(e) => {
+                self.error(e.clone());
+                Some(e)
+            }
+        }
+    }
+
+    /// On quitting: gives a print job a few seconds to be handed over, then stops it, as a command
+    /// whose input ends in the middle may print part of the document. Says on standard error when
+    /// the job is lost.
+    pub fn finish_print(&mut self) {
+        self.await_print(std::time::Duration::from_secs(5));
+        match &self.printing {
+            Some(task) if task.data.cancel() => eprintln!("yavcpdf: stopped the print job: it was still being sent on quitting"),
+            // The command has ended, and what it left behind is waited for briefly.
+            Some(_) => self.await_print(std::time::Duration::from_secs(2)),
+            None => {}
+        }
+    }
+
+    /// Waits up to `limit` for the print job to end.
+    fn await_print(&mut self, limit: std::time::Duration) {
+        let began = Instant::now();
+        while self.printing.is_some() && began.elapsed() < limit {
+            if let Some(why) = self.pump_print() {
+                eprintln!("yavcpdf: {why}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// Starts a protected or unprotected copy of the document: asks for what is needed first.
     fn command_protect(&mut self, job: Job, argument: &str, force: bool) {
         if self.blank {
@@ -2750,6 +2831,8 @@ impl App {
             "annotations" => self.open_annotations(),
             "hotbar" => self.hotbar.toggle(self.tool.is_some()),
             "present" => self.toggle_presentation(ctx),
+            "print" => self.command_print(ctx, argument, false),
+            "print!" => self.command_print(ctx, argument, true),
             "export" => self.command_export(argument, false),
             "export!" => self.command_export(argument, true),
             "export-notes" => self.command_export_notes(argument, false),
@@ -2913,9 +2996,14 @@ fn copy_message(job: Job, path: &Path, signed: bool, unkept: Option<String>) -> 
 /// What an export says for itself.
 fn exported_message(annotations: usize, report: Report, path: &Path) -> String {
     let filled = if report.filled > 0 { format!(" and {} filled-in fields", report.filled) } else { String::new() };
+    format!("exported {annotations} annotations{filled} to {}{}", path.display(), report_notes(report))
+}
+
+/// What could not be done to the form in a copy, to follow the message about the copy.
+fn report_notes(report: Report) -> String {
     let skipped = if report.skipped > 0 { format!(" ({} fields couldn't be filled in)", report.skipped) } else { String::new() };
     let recalc = report.recalc.map_or_else(String::new, |why| format!(" (the calculated fields couldn't be recalculated: {why})"));
-    format!("exported {annotations} annotations{filled} to {}{skipped}{recalc}", path.display())
+    format!("{skipped}{recalc}")
 }
 
 /// Which end of a portal is meant.

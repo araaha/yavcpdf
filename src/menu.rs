@@ -242,6 +242,8 @@ fn is_irreversible(name: &str) -> bool {
             | "q!"
             | "wq"
             | "x"
+            | "print"
+            | "print!"
             | "export"
             | "export!"
             | "export-notes"

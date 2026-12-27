@@ -242,6 +242,22 @@ pub fn write_atomic(path: &Path, bytes: &[u8], replace: bool, mode: Option<u32>)
     Ok(())
 }
 
+/// The bytes of the document with `annotations`, the filled-in `form` and the widgets `hidden`
+/// shows or hides in it, and what became of the form values.
+pub fn annotated(
+    bytes: Arc<Vec<u8>>,
+    password: Option<&str>,
+    pages: &[PageInfo],
+    annotations: &[Annotation],
+    note_side: f32,
+    form: &BTreeMap<String, FormValue>,
+    hidden: &Hidden,
+) -> Result<(Vec<u8>, Report), String> {
+    // The document came from a stranger, and a panic here must not cost the user their work.
+    let written = catch_unwind(AssertUnwindSafe(|| with_annotations(bytes, password, pages, annotations, note_side, form, hidden)));
+    written.map_err(|_| "the document could not be written".to_owned())?
+}
+
 /// Writes the document with `annotations`, the filled-in `form` and the widgets `hidden` shows or
 /// hides to `path`, whole or not at all.
 #[allow(clippy::too_many_arguments)]
@@ -256,9 +272,7 @@ pub fn export(
     path: &Path,
     replace: bool,
 ) -> Result<Report, String> {
-    // The document came from a stranger, and a panic here must not cost the user their work.
-    let written = catch_unwind(AssertUnwindSafe(|| with_annotations(bytes, password, pages, annotations, note_side, form, hidden)));
-    let (written, report) = written.map_err(|_| "the document could not be written".to_owned())??;
+    let (written, report) = annotated(bytes, password, pages, annotations, note_side, form, hidden)?;
     write_atomic(path, &written, replace, None)?;
     Ok(report)
 }

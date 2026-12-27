@@ -232,6 +232,8 @@ its keys on the right. Type to filter it.
 | `:annotations` | List your annotations, as <kbd>g</kbd> <kbd>a</kbd> does |
 | `:sign` | Draw a new signature |
 | `:clearform` | Clear everything filled into the form (undo brings it back) |
+| `:print [PAGES]` | [Print](features.md#printing) with your annotations and form values |
+| `:print! [PAGES]` | Print the file without your annotations and form values |
 | `:export [FILE]` | Write a copy with your annotations and form values |
 | `:export-notes [FILE]` | Write your highlights and notes to a Markdown file |
 | `:protect [FILE]` | Write a copy with a password |
@@ -281,7 +283,7 @@ tags. Empty rows are left out.
 - **What runs.** <kbd>Enter</kbd> runs the highlighted entry, or what you typed
   if nothing is highlighted.
 - **Automatic choice.** When what you typed matches only one command, it's
-  highlighted for you. Commands that quit, export or protect, and the
+  highlighted for you. Commands that quit, print, export or protect, and the
   `delete_*` actions, are never picked this way: type them in full.
 - **Arguments.** After a command and a space, the menu lists its arguments:
   theme names, folders and PDFs for `:e` and `:open`, and files for `:export`.

@@ -15,6 +15,7 @@ theme_pair = ["dark", "light"]  # the two themes `swap_theme` switches between
 font = ""      # any fontconfig name; "" keeps the built-in interface font
 font_size = 20.0
 undo_history = 100        # undo and redo steps each kept per document between sessions; 0 keeps none
+print_command = ["lp"]    # what `:print` runs: the program, then one string per argument, as ["lp", "-d", "office"]
 
 [view]
 page_gap = 6.0            # points between pages

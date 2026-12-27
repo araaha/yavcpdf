@@ -70,6 +70,20 @@ near the edge of the page is moved in so that it shows whole.
 line at the edge of the character; `"block"`, which fills the character; or
 `"outline"`, its box.
 
+**`print_command`** (default `["lp"]`) is what [`:print`](features.md#printing)
+runs. Give the program first, then each argument as its own string:
+
+```toml
+print_command = ["lp", "-d", "office", "-o", "sides=two-sided-long-edge"]
+```
+
+It isn't run through a shell, so `~`, `$VARIABLES` and pipes don't work. The PDF
+arrives on the command's standard input. When you name pages, `-P 3-7,12` is
+added at the end, so `-P` must mean pages to your command. `lpr` doesn't qualify,
+as its `-P` names the printer. For such a command, set a wrapper script that
+reads `-P` and passes the pages on in the command's own way. Start the command
+in the script with `exec`, so that yavcpdf can stop it.
+
 **`view.follow_centred`** (default false) keeps what you're moving vertically
 centred in the window. That covers visual mode, search, editing an annotation,
 the place preview and the active corner of a visual block. When it's off, the view

@@ -75,6 +75,8 @@ pub const COMMANDS: &[Command] = &[
     plain("annotations"),
     plain("hotbar"),
     plain("present"),
+    takes("print", Of::Number, "[pages]", false),
+    takes("print!", Of::Number, "[pages]", false),
     takes("export", Of::Path, "[file]", false),
     takes("export!", Of::Path, "[file]", false),
     takes("export-notes", Of::Path, "[file]", false),

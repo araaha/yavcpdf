@@ -874,3 +874,32 @@ text.
 
 Ink and fill & sign items are left out. With nothing to export, no file is
 written.
+
+## Printing
+
+`:print` sends the document to your default printer, with your highlights,
+notes, other annotations and form values, as `:export` writes them. It uses
+`lp`, so you need a working print system (CUPS), or
+[another command](configuration.md#common-settings). Windows has no `lp`, so
+you have to set one there.
+
+- `:print 3-7,12` prints only those pages. Count pages from 1 at the start of
+  the file. These aren't the [page labels](#opening-files) printed on the pages.
+  Pages print in order, each once.
+- `:print!` prints the file without your annotations and form values. It takes
+  pages too.
+
+The status bar says when the job has been sent, or what went wrong. "Sent"
+means the command accepted it, not that it has printed. You can keep reading
+meanwhile, but only one job is sent at a time.
+
+A print command that is still running after 5 minutes is stopped, and the status
+bar says so. If you quit while a job is being sent, yavcpdf waits up to 5 seconds
+and then stops the command.
+
+A password-protected PDF prints only if you opened it with its owner password.
+The printer then gets a copy without the password, and your print system may
+keep that copy for a while. With only the user password, it isn't printed: start
+yavcpdf again with `--password` and the owner password.
+
+There's no print dialog, and no key for printing.
