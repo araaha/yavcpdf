@@ -9,568 +9,240 @@ use serde::Deserialize;
 /// How long a sequence that is both complete and the start of a longer one waits for more keys.
 const AMBIGUOUS_WAIT: Duration = Duration::from_millis(800);
 
-/// Everything a key can be bound to. The snake_case names are the internal and `:` command names; `config::key_name` gives the spelling under `[keys]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Action {
-    Cancel,
-    ScrollDown,
-    ScrollUp,
-    ScrollLeft,
-    ScrollRight,
-    HalfDown,
-    HalfUp,
-    ScreenDown,
-    ScreenUp,
-    NextPage,
-    PrevPage,
-    GotoFirst,
-    GotoLast,
-    EdgeLeft,
-    EdgeRight,
-    Center,
-    ZoomIn,
-    ZoomOut,
-    FitWidth,
-    FitHeight,
-    RotateCw,
-    RotateCcw,
-    ToggleTwoPage,
-    ToggleCover,
-    ToggleRecolor,
-    SearchForward,
-    SearchBackward,
-    SearchNext,
-    SearchPrev,
-    SetMark,
-    GotoMark,
-    AlternateFile,
-    JumpBack,
-    JumpForward,
-    Command,
-    HintSelect,
+/// The one table of the actions, a row each: the variant, its name and its scope. It makes `Action`, `Action::ALL`, `name` and `scope`,
+/// so they cannot disagree. The rows are in declaration order, which is the order of `Action` and of the lists taken from it.
+macro_rules! actions {
+    ($($(#[$doc:meta])* $variant:ident => $name:literal, $scope:ident;)+) => {
+        /// Everything a key can be bound to. The snake_case names are the internal and `:` command names; `config::key_name` gives the spelling under `[keys]`.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Action {
+            $($(#[$doc])* $variant,)+
+        }
+
+        impl Action {
+            /// Every action, in declaration order.
+            pub const ALL: [Self; [$($name),+].len()] = [$(Self::$variant),+];
+
+            /// The internal name, which is also what `:name` runs; `config::key_name` gives the spelling under `[keys]`.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)+
+                }
+            }
+
+            fn scope(self) -> Scope {
+                match self {
+                    $(Self::$variant => Scope::$scope,)+
+                }
+            }
+        }
+    };
+}
+
+/// Where an action works. All but `Normal` work in one mode alone, so they can share keys with what the same keys do in normal mode.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Normal,
+    /// The text fields.
+    Field,
+    /// The placing of an item.
+    Place,
     Visual,
-    VisualLine,
+    /// Visual mode too, but tried after `yank` and the other older keys, so that a key the user bound to one of those keeps doing that.
+    VisualLater,
+    /// A marked block.
     Block,
-    HintLink,
-    HintForm,
-    Yank,
-    Portal,
-    GotoPortal,
-    DeletePortal,
-    EditPortal,
-    TogglePortalWindow,
-    ToggleToc,
-    ShowBookmarks,
-    ShowAnnotations,
-    AddBookmark,
-    ToggleStatusbar,
-    ToggleHotbar,
-    ToolHighlight,
-    ToolUnderline,
-    ToolStrike,
-    HighlightSelection,
-    UnderlineSelection,
-    StrikeSelection,
-    CommentSelection,
-    ToolDraw,
-    ToolErase,
-    ToolNote,
-    ToolFill,
-    FillText,
-    FillDate,
-    FillCheck,
-    FillCross,
-    FillDot,
-    FillLine,
-    FillSign,
-    ToolWidthDown,
-    ToolWidthUp,
-    DeleteAnnotation,
-    EditAnnotation,
-    Undo,
-    Redo,
-    ToggleTheme,
-    SwapTheme,
-    ToggleLinks,
-    ToggleFields,
-    SmartJump,
-    SmartReferences,
-    Overview,
-    GotoOverview,
-    OverviewNext,
-    OverviewPrev,
-    ToggleFullscreen,
-    TogglePresentation,
-    Reload,
-    Quit,
-    Open,
-    Protect,
-    Unprotect,
-    EditLeft,
-    EditRight,
-    EditWordLeft,
-    EditWordRight,
-    EditStart,
-    EditEnd,
-    EditBackspace,
-    EditDelete,
-    EditEraseWord,
-    EditDeleteWord,
-    EditEraseBlank,
-    EditEraseToStart,
-    EditEraseToEnd,
-    EditUndo,
-    EditHistoryPrev,
-    EditHistoryNext,
-    PlaceNote,
-    PlaceText,
-    PlaceDate,
-    PlaceCheck,
-    PlaceCross,
-    PlaceDot,
-    PlaceLine,
-    PlaceSign,
-    PlaceLeft,
-    PlaceRight,
-    PlaceUp,
-    PlaceDown,
-    VisualLeft,
-    VisualRight,
-    VisualDown,
-    VisualUp,
-    VisualWord,
-    VisualBack,
-    VisualEnd,
-    VisualLineStart,
-    VisualLineEnd,
-    VisualSwap,
-    VisualHighlight,
-    VisualUnderline,
-    VisualStrike,
-    VisualComment,
-    VisualHint,
-    VisualYankImage,
-    VisualSaveImage,
-    VisualInsideParagraph,
-    VisualParagraphEnd,
-    VisualParagraphStart,
-    VisualInsideSentence,
-    VisualSentenceEnd,
-    VisualSentenceStart,
-    VisualInsideBrackets,
-    VisualInsideSquareBrackets,
-    VisualInsideQuotes,
-    VisualAroundBrackets,
-    VisualAroundSquareBrackets,
-    VisualAroundQuotes,
-    BlockLeft,
-    BlockRight,
-    BlockUp,
-    BlockDown,
-    BlockJumpRight,
-    BlockJumpLeft,
-    BlockJumpDown,
-    BlockJumpUp,
-    BlockHalfRight,
-    BlockEdgeLeft,
-    BlockEdgeRight,
-    BlockSwap,
-    BlockYank,
-    BlockYankImage,
-    BlockSaveImage,
-    BlockPortal,
-    BlockSlow,
-    AnnotationLeft,
-    AnnotationRight,
-    AnnotationUp,
-    AnnotationDown,
-    AnnotationSmaller,
-    AnnotationLarger,
-    AnnotationText,
-    AnnotationDelete,
-    AnnotationWordForward,
-    AnnotationWordBack,
-    AnnotationWordEnd,
-    AnnotationSwapEnd,
+    /// The editing of an annotation.
+    Annotation,
+}
+
+actions! {
+    Cancel => "cancel", Normal;
+    ScrollDown => "scroll_down", Normal;
+    ScrollUp => "scroll_up", Normal;
+    ScrollLeft => "scroll_left", Normal;
+    ScrollRight => "scroll_right", Normal;
+    HalfDown => "half_down", Normal;
+    HalfUp => "half_up", Normal;
+    ScreenDown => "screen_down", Normal;
+    ScreenUp => "screen_up", Normal;
+    NextPage => "next_page", Normal;
+    PrevPage => "prev_page", Normal;
+    GotoFirst => "goto_first", Normal;
+    GotoLast => "goto_last", Normal;
+    EdgeLeft => "edge_left", Normal;
+    EdgeRight => "edge_right", Normal;
+    Center => "center", Normal;
+    ZoomIn => "zoom_in", Normal;
+    ZoomOut => "zoom_out", Normal;
+    FitWidth => "fit_width", Normal;
+    FitHeight => "fit_height", Normal;
+    RotateCw => "rotate_cw", Normal;
+    RotateCcw => "rotate_ccw", Normal;
+    ToggleTwoPage => "toggle_two_page", Normal;
+    ToggleCover => "toggle_cover", Normal;
+    ToggleRecolor => "toggle_recolor", Normal;
+    SearchForward => "search_forward", Normal;
+    SearchBackward => "search_backward", Normal;
+    SearchNext => "search_next", Normal;
+    SearchPrev => "search_prev", Normal;
+    SetMark => "set_mark", Normal;
+    GotoMark => "goto_mark", Normal;
+    AlternateFile => "alternate_file", Normal;
+    JumpBack => "jump_back", Normal;
+    JumpForward => "jump_forward", Normal;
+    Command => "command", Normal;
+    HintSelect => "hint_select", Normal;
+    Visual => "visual", Normal;
+    VisualLine => "visual_line", Normal;
+    Block => "block", Normal;
+    HintLink => "hint_link", Normal;
+    HintForm => "hint_form", Normal;
+    Yank => "yank", Normal;
+    Portal => "portal", Normal;
+    GotoPortal => "goto_portal", Normal;
+    DeletePortal => "delete_portal", Normal;
+    EditPortal => "edit_portal", Normal;
+    TogglePortalWindow => "toggle_portal_window", Normal;
+    ToggleToc => "toggle_toc", Normal;
+    ShowBookmarks => "show_bookmarks", Normal;
+    ShowAnnotations => "show_annotations", Normal;
+    AddBookmark => "add_bookmark", Normal;
+    ToggleStatusbar => "toggle_statusbar", Normal;
+    ToggleHotbar => "toggle_hotbar", Normal;
+    ToolHighlight => "tool_highlight", Normal;
+    ToolUnderline => "tool_underline", Normal;
+    ToolStrike => "tool_strike", Normal;
+    HighlightSelection => "highlight_selection", Normal;
+    UnderlineSelection => "underline_selection", Normal;
+    StrikeSelection => "strike_selection", Normal;
+    CommentSelection => "comment_selection", Normal;
+    ToolDraw => "tool_draw", Normal;
+    ToolErase => "tool_erase", Normal;
+    ToolNote => "tool_note", Normal;
+    ToolFill => "tool_fill", Normal;
+    FillText => "fill_text", Normal;
+    FillDate => "fill_date", Normal;
+    FillCheck => "fill_check", Normal;
+    FillCross => "fill_cross", Normal;
+    FillDot => "fill_dot", Normal;
+    FillLine => "fill_line", Normal;
+    FillSign => "fill_sign", Normal;
+    ToolWidthDown => "tool_width_down", Normal;
+    ToolWidthUp => "tool_width_up", Normal;
+    DeleteAnnotation => "delete_annotation", Normal;
+    EditAnnotation => "edit_annotation", Normal;
+    Undo => "undo", Normal;
+    Redo => "redo", Normal;
+    ToggleTheme => "toggle_theme", Normal;
+    SwapTheme => "swap_theme", Normal;
+    ToggleLinks => "toggle_links", Normal;
+    ToggleFields => "toggle_fields", Normal;
+    SmartJump => "smart_jump", Normal;
+    SmartReferences => "smart_references", Normal;
+    Overview => "overview", Normal;
+    GotoOverview => "goto_overview", Normal;
+    OverviewNext => "overview_next", Normal;
+    OverviewPrev => "overview_prev", Normal;
+    ToggleFullscreen => "toggle_fullscreen", Normal;
+    TogglePresentation => "toggle_presentation", Normal;
+    Reload => "reload", Normal;
+    Quit => "quit", Normal;
+    Open => "open", Normal;
+    Protect => "protect", Normal;
+    Unprotect => "unprotect", Normal;
+    EditLeft => "edit_left", Field;
+    EditRight => "edit_right", Field;
+    EditWordLeft => "edit_word_left", Field;
+    EditWordRight => "edit_word_right", Field;
+    EditStart => "edit_start", Field;
+    EditEnd => "edit_end", Field;
+    EditBackspace => "edit_backspace", Field;
+    EditDelete => "edit_delete", Field;
+    EditEraseWord => "edit_erase_word", Field;
+    EditDeleteWord => "edit_delete_word", Field;
+    EditEraseBlank => "edit_erase_blank", Field;
+    EditEraseToStart => "edit_erase_to_start", Field;
+    EditEraseToEnd => "edit_erase_to_end", Field;
+    EditUndo => "edit_undo", Field;
+    EditHistoryPrev => "edit_history_prev", Field;
+    EditHistoryNext => "edit_history_next", Field;
+    PlaceNote => "place_note", Normal;
+    PlaceText => "place_text", Normal;
+    PlaceDate => "place_date", Normal;
+    PlaceCheck => "place_check", Normal;
+    PlaceCross => "place_cross", Normal;
+    PlaceDot => "place_dot", Normal;
+    PlaceLine => "place_line", Normal;
+    PlaceSign => "place_sign", Normal;
+    PlaceLeft => "place_left", Place;
+    PlaceRight => "place_right", Place;
+    PlaceUp => "place_up", Place;
+    PlaceDown => "place_down", Place;
+    VisualLeft => "visual_left", Visual;
+    VisualRight => "visual_right", Visual;
+    VisualDown => "visual_down", Visual;
+    VisualUp => "visual_up", Visual;
+    VisualWord => "visual_word", Visual;
+    VisualBack => "visual_back", Visual;
+    VisualEnd => "visual_end", Visual;
+    VisualLineStart => "visual_line_start", Visual;
+    VisualLineEnd => "visual_line_end", Visual;
+    VisualSwap => "visual_swap", Visual;
+    VisualHighlight => "visual_highlight", Visual;
+    VisualUnderline => "visual_underline", Visual;
+    VisualStrike => "visual_strike", Visual;
+    VisualComment => "visual_comment", Visual;
+    VisualHint => "visual_hint", Visual;
+    VisualYankImage => "visual_yank_image", Visual;
+    VisualSaveImage => "visual_save_image", Visual;
+    VisualInsideParagraph => "visual_inside_paragraph", VisualLater;
+    VisualParagraphEnd => "visual_paragraph_end", VisualLater;
+    VisualParagraphStart => "visual_paragraph_start", VisualLater;
+    VisualInsideSentence => "visual_inside_sentence", VisualLater;
+    VisualSentenceEnd => "visual_sentence_end", VisualLater;
+    VisualSentenceStart => "visual_sentence_start", VisualLater;
+    VisualInsideBrackets => "visual_inside_brackets", VisualLater;
+    VisualInsideSquareBrackets => "visual_inside_square_brackets", VisualLater;
+    VisualInsideQuotes => "visual_inside_quotes", VisualLater;
+    VisualAroundBrackets => "visual_around_brackets", VisualLater;
+    VisualAroundSquareBrackets => "visual_around_square_brackets", VisualLater;
+    VisualAroundQuotes => "visual_around_quotes", VisualLater;
+    BlockLeft => "block_left", Block;
+    BlockRight => "block_right", Block;
+    BlockUp => "block_up", Block;
+    BlockDown => "block_down", Block;
+    BlockJumpRight => "block_jump_right", Block;
+    BlockJumpLeft => "block_jump_left", Block;
+    BlockJumpDown => "block_jump_down", Block;
+    BlockJumpUp => "block_jump_up", Block;
+    BlockHalfRight => "block_half_right", Block;
+    BlockEdgeLeft => "block_edge_left", Block;
+    BlockEdgeRight => "block_edge_right", Block;
+    BlockSwap => "block_swap", Block;
+    BlockYank => "block_yank", Block;
+    BlockYankImage => "block_yank_image", Block;
+    BlockSaveImage => "block_save_image", Block;
+    BlockPortal => "block_portal", Block;
+    BlockSlow => "block_slow", Block;
+    AnnotationLeft => "annotation_left", Annotation;
+    AnnotationRight => "annotation_right", Annotation;
+    AnnotationUp => "annotation_up", Annotation;
+    AnnotationDown => "annotation_down", Annotation;
+    AnnotationSmaller => "annotation_smaller", Annotation;
+    AnnotationLarger => "annotation_larger", Annotation;
+    AnnotationText => "annotation_text", Annotation;
+    AnnotationDelete => "annotation_delete", Annotation;
+    AnnotationWordForward => "annotation_word_forward", Annotation;
+    AnnotationWordBack => "annotation_word_back", Annotation;
+    AnnotationWordEnd => "annotation_word_end", Annotation;
+    AnnotationSwapEnd => "annotation_swap_end", Annotation;
     /// Last, so that a key the user bound to another action keeps doing that.
-    Repeat,
+    Repeat => "repeat", Normal;
 }
 
 impl Action {
-    /// Every action, in declaration order. `the_list_of_actions_is_complete` keeps it whole.
-    pub const ALL: [Self; 181] = [
-        Self::Cancel,
-        Self::ScrollDown,
-        Self::ScrollUp,
-        Self::ScrollLeft,
-        Self::ScrollRight,
-        Self::HalfDown,
-        Self::HalfUp,
-        Self::ScreenDown,
-        Self::ScreenUp,
-        Self::NextPage,
-        Self::PrevPage,
-        Self::GotoFirst,
-        Self::GotoLast,
-        Self::EdgeLeft,
-        Self::EdgeRight,
-        Self::Center,
-        Self::ZoomIn,
-        Self::ZoomOut,
-        Self::FitWidth,
-        Self::FitHeight,
-        Self::RotateCw,
-        Self::RotateCcw,
-        Self::ToggleTwoPage,
-        Self::ToggleCover,
-        Self::ToggleRecolor,
-        Self::SearchForward,
-        Self::SearchBackward,
-        Self::SearchNext,
-        Self::SearchPrev,
-        Self::SetMark,
-        Self::GotoMark,
-        Self::AlternateFile,
-        Self::JumpBack,
-        Self::JumpForward,
-        Self::Command,
-        Self::HintSelect,
-        Self::Visual,
-        Self::VisualLine,
-        Self::Block,
-        Self::HintLink,
-        Self::HintForm,
-        Self::Yank,
-        Self::Portal,
-        Self::GotoPortal,
-        Self::DeletePortal,
-        Self::EditPortal,
-        Self::TogglePortalWindow,
-        Self::ToggleToc,
-        Self::ShowBookmarks,
-        Self::ShowAnnotations,
-        Self::AddBookmark,
-        Self::ToggleStatusbar,
-        Self::ToggleHotbar,
-        Self::ToolHighlight,
-        Self::ToolUnderline,
-        Self::ToolStrike,
-        Self::HighlightSelection,
-        Self::UnderlineSelection,
-        Self::StrikeSelection,
-        Self::CommentSelection,
-        Self::ToolDraw,
-        Self::ToolErase,
-        Self::ToolNote,
-        Self::ToolFill,
-        Self::FillText,
-        Self::FillDate,
-        Self::FillCheck,
-        Self::FillCross,
-        Self::FillDot,
-        Self::FillLine,
-        Self::FillSign,
-        Self::ToolWidthDown,
-        Self::ToolWidthUp,
-        Self::DeleteAnnotation,
-        Self::EditAnnotation,
-        Self::Undo,
-        Self::Redo,
-        Self::ToggleTheme,
-        Self::SwapTheme,
-        Self::ToggleLinks,
-        Self::ToggleFields,
-        Self::SmartJump,
-        Self::SmartReferences,
-        Self::Overview,
-        Self::GotoOverview,
-        Self::OverviewNext,
-        Self::OverviewPrev,
-        Self::ToggleFullscreen,
-        Self::TogglePresentation,
-        Self::Reload,
-        Self::Quit,
-        Self::Open,
-        Self::Protect,
-        Self::Unprotect,
-        Self::EditLeft,
-        Self::EditRight,
-        Self::EditWordLeft,
-        Self::EditWordRight,
-        Self::EditStart,
-        Self::EditEnd,
-        Self::EditBackspace,
-        Self::EditDelete,
-        Self::EditEraseWord,
-        Self::EditDeleteWord,
-        Self::EditEraseBlank,
-        Self::EditEraseToStart,
-        Self::EditEraseToEnd,
-        Self::EditUndo,
-        Self::EditHistoryPrev,
-        Self::EditHistoryNext,
-        Self::PlaceNote,
-        Self::PlaceText,
-        Self::PlaceDate,
-        Self::PlaceCheck,
-        Self::PlaceCross,
-        Self::PlaceDot,
-        Self::PlaceLine,
-        Self::PlaceSign,
-        Self::PlaceLeft,
-        Self::PlaceRight,
-        Self::PlaceUp,
-        Self::PlaceDown,
-        Self::VisualLeft,
-        Self::VisualRight,
-        Self::VisualDown,
-        Self::VisualUp,
-        Self::VisualWord,
-        Self::VisualBack,
-        Self::VisualEnd,
-        Self::VisualLineStart,
-        Self::VisualLineEnd,
-        Self::VisualSwap,
-        Self::VisualHighlight,
-        Self::VisualUnderline,
-        Self::VisualStrike,
-        Self::VisualComment,
-        Self::VisualHint,
-        Self::VisualYankImage,
-        Self::VisualSaveImage,
-        Self::VisualInsideParagraph,
-        Self::VisualParagraphEnd,
-        Self::VisualParagraphStart,
-        Self::VisualInsideSentence,
-        Self::VisualSentenceEnd,
-        Self::VisualSentenceStart,
-        Self::VisualInsideBrackets,
-        Self::VisualInsideSquareBrackets,
-        Self::VisualInsideQuotes,
-        Self::VisualAroundBrackets,
-        Self::VisualAroundSquareBrackets,
-        Self::VisualAroundQuotes,
-        Self::BlockLeft,
-        Self::BlockRight,
-        Self::BlockUp,
-        Self::BlockDown,
-        Self::BlockJumpRight,
-        Self::BlockJumpLeft,
-        Self::BlockJumpDown,
-        Self::BlockJumpUp,
-        Self::BlockHalfRight,
-        Self::BlockEdgeLeft,
-        Self::BlockEdgeRight,
-        Self::BlockSwap,
-        Self::BlockYank,
-        Self::BlockYankImage,
-        Self::BlockSaveImage,
-        Self::BlockPortal,
-        Self::BlockSlow,
-        Self::AnnotationLeft,
-        Self::AnnotationRight,
-        Self::AnnotationUp,
-        Self::AnnotationDown,
-        Self::AnnotationSmaller,
-        Self::AnnotationLarger,
-        Self::AnnotationText,
-        Self::AnnotationDelete,
-        Self::AnnotationWordForward,
-        Self::AnnotationWordBack,
-        Self::AnnotationWordEnd,
-        Self::AnnotationSwapEnd,
-        Self::Repeat,
-    ];
-
-    /// The internal name, which is also what `:name` runs; `config::key_name` gives the spelling under `[keys]`. The match has no catch-all, so a
-    /// new action does not compile until it is named here.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cancel => "cancel",
-            Self::ScrollDown => "scroll_down",
-            Self::ScrollUp => "scroll_up",
-            Self::ScrollLeft => "scroll_left",
-            Self::ScrollRight => "scroll_right",
-            Self::HalfDown => "half_down",
-            Self::HalfUp => "half_up",
-            Self::ScreenDown => "screen_down",
-            Self::ScreenUp => "screen_up",
-            Self::NextPage => "next_page",
-            Self::PrevPage => "prev_page",
-            Self::GotoFirst => "goto_first",
-            Self::GotoLast => "goto_last",
-            Self::EdgeLeft => "edge_left",
-            Self::EdgeRight => "edge_right",
-            Self::Center => "center",
-            Self::ZoomIn => "zoom_in",
-            Self::ZoomOut => "zoom_out",
-            Self::FitWidth => "fit_width",
-            Self::FitHeight => "fit_height",
-            Self::RotateCw => "rotate_cw",
-            Self::RotateCcw => "rotate_ccw",
-            Self::ToggleTwoPage => "toggle_two_page",
-            Self::ToggleCover => "toggle_cover",
-            Self::ToggleRecolor => "toggle_recolor",
-            Self::SearchForward => "search_forward",
-            Self::SearchBackward => "search_backward",
-            Self::SearchNext => "search_next",
-            Self::SearchPrev => "search_prev",
-            Self::SetMark => "set_mark",
-            Self::GotoMark => "goto_mark",
-            Self::AlternateFile => "alternate_file",
-            Self::JumpBack => "jump_back",
-            Self::JumpForward => "jump_forward",
-            Self::Command => "command",
-            Self::HintSelect => "hint_select",
-            Self::Visual => "visual",
-            Self::VisualLine => "visual_line",
-            Self::Block => "block",
-            Self::HintLink => "hint_link",
-            Self::HintForm => "hint_form",
-            Self::Yank => "yank",
-            Self::Portal => "portal",
-            Self::GotoPortal => "goto_portal",
-            Self::DeletePortal => "delete_portal",
-            Self::EditPortal => "edit_portal",
-            Self::TogglePortalWindow => "toggle_portal_window",
-            Self::ToggleToc => "toggle_toc",
-            Self::ShowBookmarks => "show_bookmarks",
-            Self::ShowAnnotations => "show_annotations",
-            Self::AddBookmark => "add_bookmark",
-            Self::ToggleStatusbar => "toggle_statusbar",
-            Self::ToggleHotbar => "toggle_hotbar",
-            Self::ToolHighlight => "tool_highlight",
-            Self::ToolUnderline => "tool_underline",
-            Self::ToolStrike => "tool_strike",
-            Self::HighlightSelection => "highlight_selection",
-            Self::UnderlineSelection => "underline_selection",
-            Self::StrikeSelection => "strike_selection",
-            Self::CommentSelection => "comment_selection",
-            Self::ToolDraw => "tool_draw",
-            Self::ToolErase => "tool_erase",
-            Self::ToolNote => "tool_note",
-            Self::ToolFill => "tool_fill",
-            Self::FillText => "fill_text",
-            Self::FillDate => "fill_date",
-            Self::FillCheck => "fill_check",
-            Self::FillCross => "fill_cross",
-            Self::FillDot => "fill_dot",
-            Self::FillLine => "fill_line",
-            Self::FillSign => "fill_sign",
-            Self::ToolWidthDown => "tool_width_down",
-            Self::ToolWidthUp => "tool_width_up",
-            Self::DeleteAnnotation => "delete_annotation",
-            Self::EditAnnotation => "edit_annotation",
-            Self::Undo => "undo",
-            Self::Redo => "redo",
-            Self::ToggleTheme => "toggle_theme",
-            Self::SwapTheme => "swap_theme",
-            Self::ToggleLinks => "toggle_links",
-            Self::ToggleFields => "toggle_fields",
-            Self::SmartJump => "smart_jump",
-            Self::SmartReferences => "smart_references",
-            Self::Overview => "overview",
-            Self::GotoOverview => "goto_overview",
-            Self::OverviewNext => "overview_next",
-            Self::OverviewPrev => "overview_prev",
-            Self::ToggleFullscreen => "toggle_fullscreen",
-            Self::TogglePresentation => "toggle_presentation",
-            Self::Reload => "reload",
-            Self::Quit => "quit",
-            Self::Open => "open",
-            Self::Protect => "protect",
-            Self::Unprotect => "unprotect",
-            Self::EditLeft => "edit_left",
-            Self::EditRight => "edit_right",
-            Self::EditWordLeft => "edit_word_left",
-            Self::EditWordRight => "edit_word_right",
-            Self::EditStart => "edit_start",
-            Self::EditEnd => "edit_end",
-            Self::EditBackspace => "edit_backspace",
-            Self::EditDelete => "edit_delete",
-            Self::EditEraseWord => "edit_erase_word",
-            Self::EditDeleteWord => "edit_delete_word",
-            Self::EditEraseBlank => "edit_erase_blank",
-            Self::EditEraseToStart => "edit_erase_to_start",
-            Self::EditEraseToEnd => "edit_erase_to_end",
-            Self::EditUndo => "edit_undo",
-            Self::EditHistoryPrev => "edit_history_prev",
-            Self::EditHistoryNext => "edit_history_next",
-            Self::PlaceNote => "place_note",
-            Self::PlaceText => "place_text",
-            Self::PlaceDate => "place_date",
-            Self::PlaceCheck => "place_check",
-            Self::PlaceCross => "place_cross",
-            Self::PlaceDot => "place_dot",
-            Self::PlaceLine => "place_line",
-            Self::PlaceSign => "place_sign",
-            Self::PlaceLeft => "place_left",
-            Self::PlaceRight => "place_right",
-            Self::PlaceUp => "place_up",
-            Self::PlaceDown => "place_down",
-            Self::VisualLeft => "visual_left",
-            Self::VisualRight => "visual_right",
-            Self::VisualDown => "visual_down",
-            Self::VisualUp => "visual_up",
-            Self::VisualWord => "visual_word",
-            Self::VisualBack => "visual_back",
-            Self::VisualEnd => "visual_end",
-            Self::VisualLineStart => "visual_line_start",
-            Self::VisualLineEnd => "visual_line_end",
-            Self::VisualSwap => "visual_swap",
-            Self::VisualHighlight => "visual_highlight",
-            Self::VisualUnderline => "visual_underline",
-            Self::VisualStrike => "visual_strike",
-            Self::VisualComment => "visual_comment",
-            Self::VisualHint => "visual_hint",
-            Self::VisualYankImage => "visual_yank_image",
-            Self::VisualSaveImage => "visual_save_image",
-            Self::VisualInsideParagraph => "visual_inside_paragraph",
-            Self::VisualParagraphEnd => "visual_paragraph_end",
-            Self::VisualParagraphStart => "visual_paragraph_start",
-            Self::VisualInsideSentence => "visual_inside_sentence",
-            Self::VisualSentenceEnd => "visual_sentence_end",
-            Self::VisualSentenceStart => "visual_sentence_start",
-            Self::VisualInsideBrackets => "visual_inside_brackets",
-            Self::VisualInsideSquareBrackets => "visual_inside_square_brackets",
-            Self::VisualInsideQuotes => "visual_inside_quotes",
-            Self::VisualAroundBrackets => "visual_around_brackets",
-            Self::VisualAroundSquareBrackets => "visual_around_square_brackets",
-            Self::VisualAroundQuotes => "visual_around_quotes",
-            Self::BlockLeft => "block_left",
-            Self::BlockRight => "block_right",
-            Self::BlockUp => "block_up",
-            Self::BlockDown => "block_down",
-            Self::BlockJumpRight => "block_jump_right",
-            Self::BlockJumpLeft => "block_jump_left",
-            Self::BlockJumpDown => "block_jump_down",
-            Self::BlockJumpUp => "block_jump_up",
-            Self::BlockHalfRight => "block_half_right",
-            Self::BlockEdgeLeft => "block_edge_left",
-            Self::BlockEdgeRight => "block_edge_right",
-            Self::BlockSwap => "block_swap",
-            Self::BlockYank => "block_yank",
-            Self::BlockYankImage => "block_yank_image",
-            Self::BlockSaveImage => "block_save_image",
-            Self::BlockPortal => "block_portal",
-            Self::BlockSlow => "block_slow",
-            Self::AnnotationLeft => "annotation_left",
-            Self::AnnotationRight => "annotation_right",
-            Self::AnnotationUp => "annotation_up",
-            Self::AnnotationDown => "annotation_down",
-            Self::AnnotationSmaller => "annotation_smaller",
-            Self::AnnotationLarger => "annotation_larger",
-            Self::AnnotationText => "annotation_text",
-            Self::AnnotationDelete => "annotation_delete",
-            Self::AnnotationWordForward => "annotation_word_forward",
-            Self::AnnotationWordBack => "annotation_word_back",
-            Self::AnnotationWordEnd => "annotation_word_end",
-            Self::AnnotationSwapEnd => "annotation_swap_end",
-            Self::Repeat => "repeat",
-        }
-    }
-
     /// The action with this name.
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|a| a.name() == name)
@@ -585,90 +257,22 @@ impl Action {
     /// Whether this works in one mode alone, the text fields, the placing of an item, visual mode, a marked block or the editing of an
     /// annotation, so it can share keys with what the same keys do in normal mode.
     pub fn scoped(self) -> bool {
-        self.edit().is_some()
-            || matches!(self, Self::PlaceLeft | Self::PlaceRight | Self::PlaceUp | Self::PlaceDown)
-            || self.visual_only()
-            || self.block_only()
-            || self.annotation_only()
+        self.scope() != Scope::Normal
     }
 
-    /// Whether this works while an annotation is being edited alone.
-    pub fn annotation_only(self) -> bool {
-        matches!(
-            self,
-            Self::AnnotationLeft
-                | Self::AnnotationRight
-                | Self::AnnotationUp
-                | Self::AnnotationDown
-                | Self::AnnotationSmaller
-                | Self::AnnotationLarger
-                | Self::AnnotationText
-                | Self::AnnotationDelete
-                | Self::AnnotationWordForward
-                | Self::AnnotationWordBack
-                | Self::AnnotationWordEnd
-                | Self::AnnotationSwapEnd
-        )
+    fn in_scope(scope: Scope) -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(move |a| a.scope() == scope)
     }
 
-    /// Whether this works while a block is marked alone.
-    fn block_only(self) -> bool {
-        matches!(
-            self,
-            Self::BlockLeft
-                | Self::BlockRight
-                | Self::BlockUp
-                | Self::BlockDown
-                | Self::BlockJumpRight
-                | Self::BlockJumpLeft
-                | Self::BlockJumpDown
-                | Self::BlockJumpUp
-                | Self::BlockHalfRight
-                | Self::BlockEdgeLeft
-                | Self::BlockEdgeRight
-                | Self::BlockSwap
-                | Self::BlockYank
-                | Self::BlockYankImage
-                | Self::BlockSaveImage
-                | Self::BlockPortal
-                | Self::BlockSlow
-        )
+    /// The actions that mean something while an annotation is edited. A key bound to several runs the first.
+    pub fn edit_actions() -> impl Iterator<Item = Self> {
+        Self::in_scope(Scope::Annotation)
     }
 
-    /// Whether this works in visual mode alone.
-    fn visual_only(self) -> bool {
-        matches!(
-            self,
-            Self::VisualLeft
-                | Self::VisualRight
-                | Self::VisualDown
-                | Self::VisualUp
-                | Self::VisualWord
-                | Self::VisualBack
-                | Self::VisualEnd
-                | Self::VisualLineStart
-                | Self::VisualLineEnd
-                | Self::VisualSwap
-                | Self::VisualHighlight
-                | Self::VisualUnderline
-                | Self::VisualStrike
-                | Self::VisualComment
-                | Self::VisualHint
-                | Self::VisualYankImage
-                | Self::VisualSaveImage
-                | Self::VisualInsideParagraph
-                | Self::VisualParagraphEnd
-                | Self::VisualParagraphStart
-                | Self::VisualInsideSentence
-                | Self::VisualSentenceEnd
-                | Self::VisualSentenceStart
-                | Self::VisualInsideBrackets
-                | Self::VisualInsideSquareBrackets
-                | Self::VisualInsideQuotes
-                | Self::VisualAroundBrackets
-                | Self::VisualAroundSquareBrackets
-                | Self::VisualAroundQuotes
-        )
+    /// The actions that mean something in visual mode. A key bound to several runs the first, so `repeat` comes last.
+    pub fn visual_actions() -> impl Iterator<Item = Self> {
+        let older = Self::in_scope(Scope::Visual).chain([Self::Yank, Self::Visual, Self::VisualLine]);
+        older.chain(Self::in_scope(Scope::VisualLater)).chain([Self::Repeat])
     }
 
     /// What this does to a text field, if it is an edit action (`edit_*` internally). Those work in a text
@@ -1366,7 +970,6 @@ mod tests {
 
     /// Every action has a default binding but those in `UNBOUND_BY_DEFAULT`, so a variant missing
     /// from `ALL` is missing here too.
-    /// (The match in `name` does not compile without every variant, which names them all.)
     #[test]
     fn the_list_of_actions_is_complete() {
         let config = crate::config::Config::load_str("").unwrap();
@@ -1374,22 +977,6 @@ mod tests {
         let mut listed: Vec<Action> = Action::ALL.into_iter().filter(|a| !UNBOUND_BY_DEFAULT.contains(a)).collect();
         listed.sort_unstable();
         assert_eq!(bound, listed);
-    }
-
-    /// `ALL` is the enum in declaration order, whether or not a variant has a default binding: each
-    /// sits at its own discriminant, and there are as many as the enum declares.
-    #[test]
-    fn the_list_of_actions_matches_the_enum_variant_for_variant() {
-        for (at, action) in Action::ALL.iter().enumerate() {
-            assert_eq!(*action as usize, at, "{} is out of place in Action::ALL", action.name());
-        }
-        // The last variant's discriminant is the number of variants less one, and `name` has no
-        // catch-all, so the compiler makes sure that the variant is named.
-        assert_eq!(Action::Repeat as usize + 1, Action::ALL.len());
-        let source = include_str!("keymap.rs");
-        let body = source.split_once("pub enum Action {").and_then(|(_, rest)| rest.split_once("\n}")).map_or("", |(body, _)| body);
-        let declared = body.lines().map(str::trim).filter(|l| l.ends_with(',') && !l.starts_with(['#', '/'])).count();
-        assert_eq!(declared, Action::ALL.len(), "a variant of Action is missing from Action::ALL, or the other way round");
     }
 
     #[test]

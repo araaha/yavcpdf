@@ -43,22 +43,6 @@ pub struct Drag {
     pub base: Annotation,
 }
 
-/// The keys that mean something while editing, besides digits and the key that cancels.
-const EDIT_ACTIONS: [Action; 12] = [
-    Action::AnnotationLeft,
-    Action::AnnotationRight,
-    Action::AnnotationUp,
-    Action::AnnotationDown,
-    Action::AnnotationSmaller,
-    Action::AnnotationLarger,
-    Action::AnnotationText,
-    Action::AnnotationDelete,
-    Action::AnnotationWordForward,
-    Action::AnnotationWordBack,
-    Action::AnnotationWordEnd,
-    Action::AnnotationSwapEnd,
-];
-
 /// The smallest size of typed text and of a mark, in points; the largest is what still fits the page.
 const MIN_SIZE: f32 = 4.0;
 /// The thinnest and thickest ink, in points, and how much a key changes it.
@@ -493,7 +477,7 @@ impl App {
             return;
         }
         state.count = None;
-        match EDIT_ACTIONS.into_iter().find(|a| self.keymap.is(stroke, *a)) {
+        match Action::edit_actions().find(|a| self.keymap.is(stroke, *a)) {
             Some(action) => self.edit_act(action, count.unwrap_or(1)),
             None => self.say(format!("{} is not an edit key", notation_of(std::slice::from_ref(stroke)))),
         }

@@ -71,44 +71,6 @@ fn visual_object(action: Action) -> Option<Object> {
     })
 }
 
-/// The actions that mean something in visual mode.
-const VISUAL_ACTIONS: [Action; 33] = [
-    Action::VisualLeft,
-    Action::VisualRight,
-    Action::VisualDown,
-    Action::VisualUp,
-    Action::VisualWord,
-    Action::VisualBack,
-    Action::VisualEnd,
-    Action::VisualLineStart,
-    Action::VisualLineEnd,
-    Action::VisualSwap,
-    Action::VisualHighlight,
-    Action::VisualUnderline,
-    Action::VisualStrike,
-    Action::VisualComment,
-    Action::VisualHint,
-    Action::VisualYankImage,
-    Action::VisualSaveImage,
-    Action::Yank,
-    Action::Visual,
-    Action::VisualLine,
-    // Last, so that a key the user bound to an older action keeps doing that.
-    Action::VisualInsideParagraph,
-    Action::VisualParagraphEnd,
-    Action::VisualParagraphStart,
-    Action::VisualInsideSentence,
-    Action::VisualSentenceEnd,
-    Action::VisualSentenceStart,
-    Action::VisualInsideBrackets,
-    Action::VisualInsideSquareBrackets,
-    Action::VisualInsideQuotes,
-    Action::VisualAroundBrackets,
-    Action::VisualAroundSquareBrackets,
-    Action::VisualAroundQuotes,
-    Action::Repeat,
-];
-
 /// The keys that move the active corner of a block, the way on screen (x right, y down) and how far.
 const BLOCK_MOVES: [(Action, [f32; 2], Reach); 11] = [
     (Action::BlockLeft, [-1.0, 0.0], Reach::Step),
@@ -611,7 +573,7 @@ impl App {
         } else if let Some(count) = counted(state.count, stroke) {
             state.count = Some(count);
         } else {
-            match VISUAL_ACTIONS.into_iter().find(|a| self.keymap.is(stroke, *a)) {
+            match Action::visual_actions().find(|a| self.keymap.is(stroke, *a)) {
                 Some(action) => {
                     let count = state.count.take();
                     self.visual_act(ctx, action, count);
@@ -626,7 +588,7 @@ impl App {
     fn visual_sequence(&mut self, ctx: &egui::Context, stroke: &Stroke) {
         let Mode::Visual(state) = &mut self.mode else { return };
         state.pending.push(stroke.clone());
-        let objects = VISUAL_ACTIONS.into_iter().filter(|a| visual_object(*a).is_some());
+        let objects = Action::visual_actions().filter(|a| visual_object(*a).is_some());
         let (mut object, mut waits) = (None, false);
         for action in objects {
             match self.keymap.sequence(&state.pending, action) {

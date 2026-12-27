@@ -131,8 +131,8 @@ Packaging is in `packaging/` (AUR, macOS, Nix) and `flake.nix`; releases are bui
 
 - The open PDF is never modified. User state goes in the sidecar (`store.rs`); `:export` and
   the protect commands only ever write a new file.
-- A new action touches several places: the `Action` enum and `Action::ALL` in `keymap.rs` (a test
-  checks they agree), its behaviour in `actions.rs`, a default binding in `default_config.toml`,
+- A new action touches several places: its row in the `actions!` table in `keymap.rs` (variant, name
+  and scope), its behaviour in `actions.rs`, a default binding in `default_config.toml`,
   and the key tables in `docs/keys.md`. A new `:` command goes in `complete::COMMANDS` and `App::command`,
   and in the command table in `docs/keys.md`.
 - User-visible behaviour is documented in `docs/` (`keys.md`, `features.md`, `configuration.md`);
