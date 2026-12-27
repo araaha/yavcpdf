@@ -1,5 +1,6 @@
 //! An open document: its structure, render workers and the text received so far.
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -147,36 +148,45 @@ fn note_rect(info: &DocInfo, a: &pdfcraft_render::Annotation) -> Option<[f32; 4]
 /// note at the top of their thread; one whose thread has no note stands as a note of its own.
 fn pdf_notes(info: &DocInfo) -> Vec<PdfNote> {
     let key = |a: &pdfcraft_render::Annotation| (a.page, a.index);
+    // Looked up once per reply and step: a search of the list each time would freeze on a long thread.
+    let mut by_key = HashMap::new();
+    for a in &info.annotations {
+        by_key.entry(key(a)).or_insert(a);
+    }
     let top = |a: &pdfcraft_render::Annotation| {
         let mut at = a;
         for _ in 0..info.annotations.len() {
             let Some(parent) = at.parent else { break };
-            match info.annotations.iter().find(|p| key(p) == parent) {
+            match by_key.get(&parent) {
                 Some(p) => at = p,
                 None => break,
             }
         }
         key(at)
     };
-    let mut notes: Vec<((usize, usize), PdfNote)> = Vec::new();
+    let mut notes: Vec<PdfNote> = Vec::new();
+    // Where in `notes` the note of each annotation is.
+    let mut note_of = HashMap::new();
     for a in info.annotations.iter().filter(|a| !a.is_reply()) {
         let Some(contents) = a.contents.as_ref().filter(|c| !c.trim().is_empty()) else { continue };
         if matches!(a.subtype.as_str(), "Popup" | "Link" | "Widget") || a.fill_sign || a.grouped {
             continue;
         }
         let Some(rect) = note_rect(info, a) else { continue };
-        notes.push((key(a), PdfNote { page: a.page, rect, contents: contents.clone(), author: a.author.clone(), replies: Vec::new() }));
+        note_of.entry(key(a)).or_insert(notes.len());
+        notes.push(PdfNote { page: a.page, rect, contents: contents.clone(), author: a.author.clone(), replies: Vec::new() });
     }
     for a in info.annotations.iter().filter(|a| a.is_reply() && !a.grouped) {
         let Some(line) = reply_line(a) else { continue };
-        if let Some((_, note)) = notes.iter_mut().find(|(k, _)| *k == top(a)) {
-            note.replies.push(line);
+        if let Some(&at) = note_of.get(&top(a)) {
+            notes[at].replies.push(line);
         } else if let Some(rect) = note_rect(info, a) {
             // Its thread shows nothing, so it is read where it is.
-            notes.push((key(a), PdfNote { page: a.page, rect, contents: line, author: None, replies: Vec::new() }));
+            note_of.entry(key(a)).or_insert(notes.len());
+            notes.push(PdfNote { page: a.page, rect, contents: line, author: None, replies: Vec::new() });
         }
     }
-    notes.into_iter().map(|(_, n)| n).collect()
+    notes
 }
 
 /// Where a document was read from.
