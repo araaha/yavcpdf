@@ -32,8 +32,8 @@ use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Line, LinkCheck, Reference, caption_on, check_link, definitions_on, find_definitions, is_redirectable, is_unlabelled_number, line_box,
-    line_boxes, lines_of, mentioned, places_of, reference_under, references_in, snap_line, touches,
+    Line, LinkCheck, Reference, caption_on, check_link, definitions_on, find_definitions, heading_named, is_redirectable, is_unlabelled_number,
+    line_box, line_boxes, lines_of, mentioned, places_of, reference_under, references_in, snap_line, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::textobj::{self, Selected};
@@ -1823,8 +1823,27 @@ impl App {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
         let spot = dest_spot(self.doc.info.pages.get(*page)?, *dest);
-        let (y, height) = self.spot_line(*page, &spot);
-        Some((*page, y, height))
+        let (y, band) = self.spot_line(*page, &spot);
+        if spot.y.is_some() || spot.rect.is_some() {
+            return Some((*page, y, band));
+        }
+        // A destination that names only a page: mark what the link's text names there, or else nothing.
+        Some(self.named_place(link, *page).unwrap_or((*page, y, Some(Band::Unmarked))))
+    }
+
+    /// The heading on `page` that the text under `link` names, if the text of both pages is in and one clearly matches.
+    fn named_place(&self, link: &Link, page: usize) -> Option<(usize, f32, Option<Band>)> {
+        let (text, under) = self.glyphs_under(link)?;
+        let covered = |line: Line| line.text.chars().zip(&line.glyphs).filter(|(_, g)| under.contains(g)).map(|(c, _)| c).collect::<String>();
+        let entry: Vec<String> = lines_of(text).into_iter().map(covered).filter(|l| !l.trim().is_empty()).collect();
+        let target = self.doc.text.get(page)?.as_ref()?;
+        let boxed = |line: Line| line_box(target, &line).map(|(rect, direction)| (line.text, rect, direction));
+        // On the link's own page the text under the link reads as it does, and is not what it names.
+        let elsewhere = |line: &Line| page != link.page || !line.glyphs.iter().any(|g| under.contains(g));
+        let lines: Vec<_> = lines_of(target).into_iter().filter(elsewhere).filter_map(boxed).collect();
+        let (rect, direction) = heading_named(&entry, &lines)?;
+        let (y, band) = line_place(&self.doc.layout, page, rect, direction);
+        Some((page, y, Some(band)))
     }
 
     /// The caption line of the figure, table, algorithm or listing a link's text names, if it is on the page the link

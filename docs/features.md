@@ -414,6 +414,11 @@ there. When the line runs down the screen, as on a page turned a quarter,
 the band runs down the window, and the window moves sideways if needed to show
 it.
 
+Some links, often in a table of contents, name a page but no spot on it. The
+overview then marks the heading on that page that reads like the link's text,
+all of its lines if it wraps. If no heading clearly matches, it shows the top of
+the page with no band.
+
 While it's open:
 
 - <kbd>j</kbd>, <kbd>k</kbd>, the half-page and screen keys, and the wheel over

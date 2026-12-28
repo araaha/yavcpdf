@@ -2850,8 +2850,8 @@ mod render_ahead_tests {
     }
 
     /// A PDF of US letter pages, each with its lines of text as `(x, y, text)` from the bottom left. The first page gets
-    /// `link`, a link annotation's rectangle and its destination's page (from 0) and top.
-    fn text_pdf(pages: &[&[(f32, f32, &str)]], link: Option<([f32; 4], usize, f32)>) -> Arc<Vec<u8>> {
+    /// `link`, a link annotation's rectangle and its destination's page (from 0) and top, or no top for the page as a whole.
+    fn text_pdf(pages: &[&[(f32, f32, &str)]], link: Option<([f32; 4], usize, Option<f32>)>) -> Arc<Vec<u8>> {
         // The catalog, the page tree and the font, then a page and its content stream for each page, then the link.
         let page_id = |i: usize| 4 + 2 * i;
         let kids: String = (0..pages.len()).map(|i| format!("{} 0 R ", page_id(i))).collect();
@@ -2871,7 +2871,8 @@ mod render_ahead_tests {
         }
         if let Some(([x0, y0, x1, y1], to, top)) = link {
             let to = page_id(to);
-            objects.push(format!("<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}] /Dest [{to} 0 R /XYZ 0 {top} 0] >>"));
+            let view = top.map_or_else(|| "/Fit".to_owned(), |top| format!("/XYZ 0 {top} 0"));
+            objects.push(format!("<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}] /Dest [{to} 0 R {view}] >>"));
         }
         let mut out = "%PDF-1.4\n".to_owned();
         let mut offsets = String::new();
@@ -3034,7 +3035,7 @@ mod render_ahead_tests {
         // The destination is the top of the figure, just above its legend; the caption is under the figure.
         let figure: &[(f32, f32, &str)] =
             &[(300.0, 590.0, "baseline"), (72.0, 310.0, "A line close above"), (72.0, 300.0, "Figure 1: a made-up plot")];
-        let (mut app, ctx, data) = app_on("caption", text_pdf(&[from, figure], Some(([70.0, 696.0, 125.0, 712.0], 1, 620.0))));
+        let (mut app, ctx, data) = app_on("caption", text_pdf(&[from, figure], Some(([70.0, 696.0, 125.0, 712.0], 1, Some(620.0)))));
         frames_until(&mut app, &ctx, |app| app.doc.text.iter().all(Option::is_some), |_| {});
         app.finish_structure();
         let on_link = app.view.transform(&app.doc.layout, 0).point([90.0, 792.0 - 704.0]);
@@ -3045,6 +3046,73 @@ mod render_ahead_tests {
         // The boxes of the caption and the line above it overlap, and the caption's starts the lower.
         assert!(y > 792.0 - 315.0 && y < 792.0 - 300.0, "the caption is marked, not the line at {y}");
         let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// Opens the overview on a `/Fit` link to the second of two pages, over `from`, a line at (72, 700) of the first, and
+    /// gives the place's page and y and how many bands a frame then paints.
+    fn overview_of_a_fit_link(name: &str, from: &str, right: f32, target: &[(f32, f32, &str)]) -> (usize, f32, usize) {
+        overview_of_a_link(name, text_pdf(&[&[(72.0, 700.0, from)], target], Some(([70.0, 696.0, right, 712.0], 1, None))))
+    }
+
+    /// The same for a document whose link is over the start of a line at 700 on its first page.
+    fn overview_of_a_link(name: &str, pdf: Arc<Vec<u8>>) -> (usize, f32, usize) {
+        let (mut app, ctx, data) = app_on(name, pdf);
+        frames_until(&mut app, &ctx, |app| app.doc.text.iter().all(Option::is_some), |_| {});
+        app.finish_structure();
+        let on_link = app.view.transform(&app.doc.layout, 0).point([75.0, 792.0 - 704.0]);
+        app.follow_at(&ctx, on_link, super::Landing::Overview);
+        let (page, y, _) = app.overview.as_ref().expect("the link opens the overview").places[0];
+        let fill = app.config.active_theme().overview_band.egui();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.frame(ui));
+        output.textures_delta.clear();
+        let bands = output.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill)).count();
+        let _ = std::fs::remove_dir_all(data);
+        (page, y, bands)
+    }
+
+    #[test]
+    fn the_overview_of_a_link_to_a_whole_page_marks_the_heading_the_link_names() {
+        let target: &[(f32, f32, &str)] =
+            &[(72.0, 700.0, "The end of an earlier section."), (72.0, 300.0, "Some Heading"), (72.0, 270.0, "Its first paragraph.")];
+        let (page, y, bands) = overview_of_a_fit_link("fit-heading", "Some Heading........ 2", 300.0, target);
+        assert_eq!(page, 1);
+        // y runs down from the top of the page: just above the heading's baseline.
+        assert!(y > 792.0 - 320.0 && y < 792.0 - 300.0, "the heading is marked, not {y}");
+        assert_eq!(bands, 1);
+    }
+
+    #[test]
+    fn the_overview_of_a_link_to_a_whole_page_finds_a_heading_wrapped_over_two_lines() {
+        let target: &[(f32, f32, &str)] = &[
+            (72.0, 700.0, "The end of an earlier section."),
+            (72.0, 300.0, "A Rather Long Heading That"),
+            (72.0, 286.0, "Wraps Onto Two Lines"),
+            (72.0, 250.0, "Its first paragraph."),
+        ];
+        let from = "A Rather Long Heading That Wraps Onto Two Lines........ 2";
+        let (page, y, bands) = overview_of_a_fit_link("fit-wrapped", from, 500.0, target);
+        assert_eq!(page, 1);
+        assert!(y > 792.0 - 320.0 && y < 792.0 - 300.0, "the heading's first line is marked, not {y}");
+        assert_eq!(bands, 1);
+    }
+
+    #[test]
+    fn the_overview_of_a_link_to_a_whole_page_with_no_matching_text_is_at_the_top_without_a_band() {
+        // A number alone, as a footnote's mark is, names nothing on the page, though the page has that number.
+        let target: &[(f32, f32, &str)] = &[(72.0, 700.0, "Some text."), (72.0, 100.0, "2 A footnote.")];
+        let (page, y, bands) = overview_of_a_fit_link("fit-number", "2", 82.0, target);
+        assert_eq!(page, 1);
+        assert!(y.abs() < 1.0, "the top of the page, not {y}");
+        assert_eq!(bands, 0, "nothing is marked");
+    }
+
+    #[test]
+    fn the_overview_of_a_link_to_its_own_page_does_not_mark_the_text_under_the_link() {
+        let page: &[(f32, f32, &str)] = &[(72.0, 700.0, "Some Heading........ 1"), (72.0, 300.0, "Some Heading")];
+        let (_, y, bands) = overview_of_a_link("fit-own", text_pdf(&[page], Some(([70.0, 696.0, 300.0, 712.0], 0, None))));
+        assert!(y > 792.0 - 320.0 && y < 792.0 - 300.0, "the heading is marked, not {y}");
+        assert_eq!(bands, 1);
     }
 
     /// An app in visual mode with the caret on glyph `at` of a page of three paragraphs of one line each.

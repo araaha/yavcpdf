@@ -151,6 +151,109 @@ pub fn snap_line(lines: &[([f32; 4], [f32; 2])], x: Option<f32>, y: f32) -> Opti
     Some(x.and_then(beside).unwrap_or(found))
 }
 
+/// A line of a page with its box and writing direction, as [`line_box`] has them.
+pub type BoxedLine = (String, [f32; 4], [f32; 2]);
+
+/// The box and direction of the heading among a page's `lines` that `entry` names: the lines of text under a link, such as
+/// an entry of a printed contents, its dot leaders and page number ignored. A heading is one whole line, or a few that
+/// follow each other closely, reading exactly as the entry does, whatever their case and spacing. Of several, only one in
+/// clearly larger type than the rest is taken. `None` without a clear match, or for an entry with hardly any letters.
+pub fn heading_named(entry: &[String], lines: &[BoxedLine]) -> Option<([f32; 4], [f32; 2])> {
+    let mut found = entry_names(entry).iter().map(|name| headings_reading(name, lines)).find(|found| !found.is_empty())?;
+    found.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let clear = found.get(1).is_none_or(|next| found[0].2 > 1.15 * next.2);
+    clear.then(|| (found[0].0, found[0].1))
+}
+
+/// What an entry may call its target, the likelier first: all of it, in case it ends in a number of its own, then without
+/// its leaders and page number. The entry ends at its first line that has either, as a description may follow it.
+fn entry_names(entry: &[String]) -> Vec<String> {
+    /// A contents entry wraps over no more lines than this.
+    const MOST: usize = 3;
+    let (mut whole, mut bare) = (Vec::new(), Vec::new());
+    let entry = &entry[..entry.len().min(MOST)];
+    for (i, line) in entry.iter().enumerate() {
+        // A number that ends a line without leaders is the title's own if the leaders come on a later line.
+        let wraps = !has_leaders(line) && entry[i + 1..].iter().any(|l| has_leaders(l));
+        let title = if wraps { line.as_str() } else { without_leaders(line) };
+        whole.push(line.as_str());
+        bare.push(title);
+        if title.len() < line.trim_end().len() && bare.iter().any(|t| !t.is_empty()) {
+            break;
+        }
+    }
+    let named = |lines: Vec<&str>| plain(&lines.join(" "));
+    let enough = |name: &String| name.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+    [named(whole), named(bare)].into_iter().filter(enough).collect()
+}
+
+/// `line` without the dot leaders and page number that end an entry of a printed contents.
+fn without_leaders(line: &str) -> &str {
+    let is_leader = |c: char| c.is_whitespace() || matches!(c, '.' | '·' | '…');
+    let line = line.trim_end();
+    let unnumbered = line.trim_end_matches(|c: char| c.is_ascii_digit());
+    let title = unnumbered.trim_end_matches(is_leader);
+    let tail = &unnumbered[title.len()..];
+    // A number is a page's when it stands apart: not the last part of `2.0`, say.
+    let numbered = unnumbered.len() < line.len() && (unnumbered.is_empty() || tail.ends_with(char::is_whitespace) || dotted(tail));
+    if numbered || (unnumbered.len() == line.len() && dotted(tail)) { title } else { line }
+}
+
+/// Whether `line` ends in dot leaders, with or without a page number after them.
+fn has_leaders(line: &str) -> bool {
+    let line = line.trim_end();
+    dotted(&line[without_leaders(line).len()..])
+}
+
+/// Whether `tail`, the end of a line, has dot leaders in it.
+fn dotted(tail: &str) -> bool {
+    tail.contains('…') || tail.chars().filter(|c| matches!(c, '.' | '·')).count() >= 2
+}
+
+/// `text` in lower case with single spaces.
+fn plain(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// The box, direction and type size of every run of lines that reads as `name`.
+fn headings_reading(name: &str, lines: &[BoxedLine]) -> Vec<([f32; 4], [f32; 2], f32)> {
+    (0..lines.len()).filter_map(|first| heading_from(name, &lines[first..])).collect()
+}
+
+/// The box and direction of the heading that reads as `name` and starts with the first of `lines`, and the size of that
+/// line's type.
+fn heading_from(name: &str, lines: &[BoxedLine]) -> Option<([f32; 4], [f32; 2], f32)> {
+    let (first, mut rect, direction) = lines.first()?.clone();
+    let mut read = plain(&first);
+    if read.is_empty() {
+        return None;
+    }
+    let size = thickness(rect, direction);
+    let mut rest = lines.windows(2);
+    while read != name {
+        let [above, below] = rest.next()? else { return None };
+        if !name.starts_with(&read) || !continues(above, below) {
+            return None;
+        }
+        read = plain(&format!("{read} {}", below.0));
+        let b = below.1;
+        rect = [rect[0].min(b[0]), rect[1].min(b[1]), rect[2].max(b[2]), rect[3].max(b[3])];
+    }
+    Some((rect, direction, size))
+}
+
+/// The size of a line's type, as near as its box tells.
+fn thickness(rect: [f32; 4], direction: [f32; 2]) -> f32 {
+    if is_down(direction) { rect[2] - rect[0] } else { rect[3] - rect[1] }
+}
+
+/// Whether `below` can be the next line of a heading that `above` is a line of: in type of the same size, and close to it.
+fn continues(above: &BoxedLine, below: &BoxedLine) -> bool {
+    let (a, b) = (thickness(above.1, above.2), thickness(below.1, below.2));
+    let apart = |lo: usize, hi: usize| (below.1[lo] - above.1[hi]).max(above.1[lo] - below.1[hi]);
+    a.max(b) <= 1.15 * a.min(b) && apart(0, 2).max(apart(1, 3)) <= a.max(b)
+}
+
 /// How close to the page's axes a direction must be to count as written across or down it, as for the lanes of a layout.
 const STRAIGHT: f32 = 0.9;
 
@@ -941,6 +1044,43 @@ pub fn places_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line across the page reading `text`, its top at `y`, in type `size` tall.
+    fn boxed(text: &str, y: f32, size: f32) -> BoxedLine {
+        (text.to_owned(), [72.0, y, 300.0, y + size], [1.0, 0.0])
+    }
+
+    #[test]
+    fn a_contents_entry_names_only_a_line_that_reads_as_it_does() {
+        let named = |entry: &str, lines: &[BoxedLine]| heading_named(&[entry.to_owned()], lines).map(|(rect, _)| rect[1]);
+        let mention = [boxed("As Polling Data shows, this holds.", 100.0, 10.0), boxed("Polling Data", 300.0, 14.0)];
+        assert_eq!(named("Polling Data.. . . . 11", &mention), Some(300.0));
+        assert_eq!(named("Polling Data.. . . . 11", &mention[..1]), None);
+        // The number of a numbered heading is kept, and so is one that ends the heading itself.
+        assert_eq!(named("3.1 Method ..... 4", &[boxed("3.1 Method", 100.0, 12.0)]), Some(100.0));
+        assert_eq!(named("Version 2.0", &[boxed("Version 2.", 100.0, 12.0)]), None);
+        assert_eq!(named("Phase 2", &[boxed("Phase", 100.0, 12.0), boxed("Phase 2", 200.0, 12.0)]), Some(200.0));
+        // A blank line above a heading is not part of it.
+        assert_eq!(named("Phase", &[boxed(" ", 88.0, 12.0), boxed("Phase", 100.0, 12.0)]), Some(100.0));
+        // A first line that ends in a number is not the whole entry when the leaders come on the next.
+        let wrapped = [boxed("Results for 2020", 100.0, 12.0), boxed("and beyond", 112.0, 12.0)];
+        let entry = ["Results for 2020".to_owned(), "and beyond ..... 5".to_owned()];
+        assert_eq!(heading_named(&entry, &wrapped).map(|(rect, _)| rect[1]), Some(100.0));
+    }
+
+    #[test]
+    fn of_two_lines_that_read_alike_only_clearly_larger_type_is_taken() {
+        let entry = ["Appendix ...... 9".to_owned()];
+        let header = boxed("Appendix", 30.0, 8.0);
+        assert_eq!(heading_named(&entry, &[header.clone(), boxed("Appendix", 100.0, 16.0)]).map(|(rect, _)| rect[1]), Some(100.0));
+        assert_eq!(heading_named(&entry, &[header, boxed("Appendix", 100.0, 8.0)]), None);
+        // The size compared is the type's, not the height of a heading that wraps.
+        let entry = ["Long Heading ...... 9".to_owned()];
+        let small = [boxed("Long", 30.0, 8.0), boxed("Heading", 38.0, 8.0)];
+        let with = |other: BoxedLine| [small[0].clone(), small[1].clone(), other];
+        assert_eq!(heading_named(&entry, &with(boxed("Long Heading", 100.0, 14.0))).map(|(rect, _)| rect[1]), Some(100.0));
+        assert_eq!(heading_named(&entry, &with(boxed("Long Heading", 100.0, 8.0))), None);
+    }
 
     /// Lines of text across the page, from their `(top, bottom)`.
     fn boxes(spans: &[(f32, f32)]) -> Vec<[f32; 4]> {

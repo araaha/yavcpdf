@@ -29,6 +29,8 @@ pub enum Band {
     Across { height: f32 },
     /// From the left of the line, as wide as it.
     Down { left: f32, width: f32 },
+    /// No band: the destination names only its page, and nothing on it was found to mark.
+    Unmarked,
 }
 
 /// The y as shown of the top of a line of `page` whose box is `rect` and which is written along `direction`, both on the
@@ -54,6 +56,7 @@ fn band_rect(rect: Rect, origin: Pos2, scale: f32, y: f32, band: Option<Band>) -
     match band.unwrap_or(Band::Across { height: 12.0 }) {
         Band::Across { height } => Rect::from_min_size(pos2(rect.left(), origin.y + y * scale), vec2(rect.width(), height * scale)),
         Band::Down { left, width } => Rect::from_min_size(pos2(origin.x + left * scale, rect.top()), vec2(width * scale, rect.height())),
+        Band::Unmarked => Rect::NOTHING,
     }
 }
 
@@ -314,7 +317,9 @@ impl App {
             // `y` is down the page as shown, as an anchor's is.
             let t = view.transform(&self.doc.layout, page);
             let band = band_rect(view.rect, t.origin, t.scale, y, band).intersect(view.rect);
-            painter.rect_filled(band, 0.0, theme.overview_band.egui());
+            if band.is_positive() {
+                painter.rect_filled(band, 0.0, theme.overview_band.egui());
+            }
         }
         painter.rect_stroke(view.rect, 0.0, Stroke::new(self.config.view.border, theme.ui_accent.egui()), StrokeKind::Inside);
         let page = view.current_page(&self.doc.layout) + 1;
