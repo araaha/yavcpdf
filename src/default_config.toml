@@ -58,6 +58,8 @@ visible = true
 #             "auto" and "mode" are reserved: a role of your own with one of these names cannot be chosen by style
 #   invert    true swaps the role's own background and text colours (the neutral colours for a block with no role); default false
 #   priority  when the window is too narrow whole blocks are dropped, the lowest first; default 0
+#   timeout   milliseconds until the block goes when its text stops changing, 0 to 10000; 0 keeps it. It comes back when the text changes.
+#             In a block with {message} only the message goes, that long after it came. Default 6000 with {message}, else 0
 [[statusbar.left]]
 text = "{mode}"
 priority = 100
@@ -69,6 +71,7 @@ text = "{chapter}"
 priority = 20
 [[statusbar.right]]
 text = "{message}"
+timeout = 6000
 priority = 80
 [[statusbar.right]]
 text = "{pending}"

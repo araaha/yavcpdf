@@ -235,18 +235,16 @@ pub struct StatusConfig {
 
 /// Reads a list of blocks; the string form of before 0.11 gets an error that names the new one.
 fn segments<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<StatusSegment>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Form {
-        List(Vec<StatusSegment>),
-        Old(String),
-    }
-    match Form::deserialize(deserializer) {
-        Ok(Form::List(list)) => Ok(list),
-        Ok(Form::Old(old)) => Err(serde::de::Error::custom(format!(
+    use serde::de::Error;
+    match toml::Value::deserialize(deserializer)? {
+        toml::Value::Array(list) if list.iter().all(toml::Value::is_table) => list
+            .into_iter()
+            .map(|block| block.try_into().map_err(|e: toml::de::Error| D::Error::custom(format!("statusbar block: {}", e.message()))))
+            .collect(),
+        toml::Value::String(old) => Err(D::Error::custom(format!(
             "the statusbar left and right are lists of tables since 0.11, not strings like {old:?}: use [[statusbar.left]] and [[statusbar.right]] with a `text` key"
         ))),
-        Err(_) => Err(serde::de::Error::custom("statusbar left and right must be lists of tables: [[statusbar.left]] and [[statusbar.right]]")),
+        _ => Err(D::Error::custom("statusbar left and right must be lists of tables: [[statusbar.left]] and [[statusbar.right]]")),
     }
 }
 
@@ -265,6 +263,31 @@ pub struct StatusSegment {
     /// Swap the background and the text colour of the block's role (of the neutral colours for a block with no role).
     #[serde(default)]
     pub invert: bool,
+    /// How many milliseconds the block stays once its text has stopped changing, or with `{message}` in it, how long
+    /// a message does; 0 keeps it.
+    #[serde(default, deserialize_with = "block_timeout")]
+    pub timeout: Option<u32>,
+}
+
+/// Reads a block's timeout, so that what is no such number gets an error that says what is.
+fn block_timeout<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
+    let value = toml::Value::deserialize(deserializer)?;
+    let millis = value.as_integer().and_then(|n| u32::try_from(n).ok()).filter(|n| *n <= 10_000);
+    millis
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom(format!("timeout = {value} is out of range: use a whole number from 0 to 10000, in milliseconds")))
+}
+
+impl StatusSegment {
+    /// Whether the message is one of its fields: then its timeout is the message's, and the rest of the block stays.
+    pub fn has_message(&self) -> bool {
+        self.text.contains("{message}")
+    }
+
+    /// The timeout in milliseconds. A message goes after a while unless told otherwise, and anything else stays.
+    pub fn timeout(&self) -> u32 {
+        self.timeout.unwrap_or(if self.has_message() { 6000 } else { 0 })
+    }
 }
 
 fn default_style() -> String {
@@ -1096,6 +1119,25 @@ mod tests {
         assert!(Config::load_str("[view]\nborder = 8").is_ok());
         let error = Config::load_str("[view]\nborder = 25").unwrap_err().to_string();
         assert!(error.contains("view.border = 25 is out of range: use 0 to 8"), "{error}");
+    }
+
+    #[test]
+    fn only_a_block_with_the_message_goes_by_default() {
+        let block = |rest: &str| Config::load_str(&format!("[[statusbar.right]]\n{rest}")).map(|c| c.statusbar.right[0].timeout());
+        assert!(block("text = \"{message}\"").unwrap() > 0);
+        assert_eq!(block("text = \"{search}\""), Ok(0));
+        assert_eq!(block("text = \"{message}\"\ntimeout = 0"), Ok(0));
+        assert!(block("text = \"{search}\"\ntimeout = 10000").is_ok());
+    }
+
+    #[test]
+    fn a_bad_value_in_a_statusbar_block_is_named_in_the_error() {
+        for (bad, named) in
+            [("timeout = 10001", "10001"), ("timeout = -1", "-1"), ("timeout = 2.5", "2.5"), ("timeout = \"3s\"", "3s"), ("colour = 1", "colour")]
+        {
+            let error = Config::load_str(&format!("[[statusbar.right]]\ntext = \"{{search}}\"\n{bad}")).unwrap_err();
+            assert!(error.contains(named), "{bad}: {error}");
+        }
     }
 
     #[test]

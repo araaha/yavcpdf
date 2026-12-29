@@ -1,4 +1,6 @@
 //! The text of the status bar: filling in the fields of its format and naming the mode.
+use std::time::{Duration, Instant};
+
 use crate::app::Tool;
 use crate::config::StatusSegment;
 
@@ -89,6 +91,29 @@ pub fn blocks(segments: &[StatusSegment], mode: Role, field: impl Fn(&str) -> Va
     segments.iter().filter_map(make).collect()
 }
 
+/// The block of `segment` as it is at `now` and how much longer it stays, or `None` when it has nothing to show or its
+/// time is over. The message in it goes when `message_left` is nothing, and the rest of that block stays.
+pub fn timed(
+    segment: &StatusSegment,
+    mode: Role,
+    timer: &mut Timer,
+    message_left: Duration,
+    now: Instant,
+    field: impl Fn(&str) -> Value,
+) -> Option<(Block, Duration)> {
+    let field = |name: &str| if name == "message" && message_left.is_zero() { (String::new(), None) } else { field(name) };
+    let Some(block) = blocks(std::slice::from_ref(segment), mode, field).pop() else {
+        // The same text coming back later is new again.
+        *timer = Timer::default();
+        return None;
+    };
+    if segment.has_message() {
+        return Some((block, message_left));
+    }
+    let left = timer.left(&block.text, segment.timeout(), now);
+    (!left.is_zero()).then_some((block, left))
+}
+
 /// Which blocks fit in `available`: all of them if their widths add up to it, else whole blocks go, the lowest
 /// priority first (the later one among equals), until the rest fits. A block is kept whole or not at all.
 pub fn keep(widths: &[f32], priorities: &[i32], available: f32) -> Vec<bool> {
@@ -110,6 +135,32 @@ pub fn keep(widths: &[f32], priorities: &[i32], available: f32) -> Vec<bool> {
         }
     }
     kept
+}
+
+/// How much longer something that has been up for `shown` stays with a timeout of `millis`: nothing once its time
+/// is over, and for ever with a timeout of 0.
+pub fn time_left(millis: u32, shown: Duration) -> Duration {
+    if millis == 0 { Duration::MAX } else { Duration::from_millis(millis.into()).saturating_sub(shown) }
+}
+
+/// The text a block of the status bar shows, and since when.
+#[derive(Clone, Debug, Default)]
+pub struct Timer {
+    shown: Option<(String, Instant)>,
+}
+
+impl Timer {
+    /// How much longer the block stays, now that it reads `text`. Its time starts again when the text is another.
+    pub fn left(&mut self, text: &str, timeout: u32, now: Instant) -> Duration {
+        let since = match &self.shown {
+            Some((was, since)) if was == text => *since,
+            _ => {
+                self.shown = Some((text.to_owned(), now));
+                now
+            }
+        };
+        time_left(timeout, now.saturating_duration_since(since))
+    }
 }
 
 /// The mode name while picking with hints.
@@ -140,6 +191,41 @@ pub fn tool_name(tool: Option<Tool>) -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_block_goes_after_its_time_and_comes_back_with_another_text() {
+        let start = Instant::now();
+        let later = start + Duration::from_secs(5);
+        let mut timer = Timer::default();
+        assert!(!timer.left("1/3", 4000, start).is_zero());
+        assert!(!timer.left("1/3", 6000, later).is_zero());
+        assert!(timer.left("1/3", 4000, later).is_zero(), "the same text does not start its time again");
+        assert!(!timer.left("1/3", 0, later).is_zero(), "0 keeps it");
+        assert!(!timer.left("2/3", 4000, later).is_zero());
+    }
+
+    #[test]
+    fn only_the_message_leaves_a_block_it_shares() {
+        let shared = segment("Page {page} {message}", "auto", 0);
+        let field = |name: &str| if name == "message" { ("saved".to_owned(), Some(Role::Info)) } else { field(name) };
+        let text = |left| timed(&shared, Role::ModeNormal, &mut Timer::default(), left, Instant::now(), field).unwrap().0.text;
+        assert!(text(Duration::from_secs(1)).contains("saved"));
+        let after = text(Duration::ZERO);
+        assert!(after.contains("Page 3") && !after.contains("saved"), "{after}");
+    }
+
+    #[test]
+    fn a_block_that_was_empty_starts_its_time_again() {
+        let block = StatusSegment { timeout: Some(4000), ..segment("{search}", "auto", 0) };
+        let start = Instant::now();
+        let later = start + Duration::from_secs(5);
+        let mut timer = Timer::default();
+        let mut shows = |text: &str, now| timed(&block, Role::ModeNormal, &mut timer, Duration::ZERO, now, |_| (text.to_owned(), None)).is_some();
+        assert!(shows("1/3", start));
+        assert!(!shows("1/3", later));
+        assert!(!shows("", later));
+        assert!(shows("1/3", later));
+    }
+
     fn field(name: &str) -> Value {
         match name {
             "page" => ("3".to_owned(), None),
@@ -151,7 +237,7 @@ mod tests {
     }
 
     fn segment(text: &str, style: &str, priority: i32) -> StatusSegment {
-        StatusSegment { text: text.to_owned(), style: style.to_owned(), priority, invert: false }
+        StatusSegment { text: text.to_owned(), style: style.to_owned(), priority, invert: false, timeout: None }
     }
 
     #[test]

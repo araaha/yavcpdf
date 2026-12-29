@@ -392,6 +392,9 @@ first; <kbd>Esc</kbd> stops the wait. Reloading the document clears the highligh
 messages wrap, so you can read a config error in full. <kbd>y</kbd> copies the
 highlighted one.
 
+A message leaves the status bar after 6 seconds; the
+[`timeout` setting](configuration.md#the-status-bar) changes that.
+
 When the config has a problem, the status bar shows it on one line, such as
 `unknown key "view.nice"`. A longer problem points you to `:messages`, and
 several problems are shown as a count.

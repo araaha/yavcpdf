@@ -5,13 +5,13 @@ use std::time::Instant;
 use egui::{Align, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::app::{App, Bar, BarKind, ChoiceState, EntryKind, FillItem, Mode, PasswordState, Severity, SignPad, Tool};
-use crate::config::{Config, Side};
+use crate::config::{Config, Side, StatusSegment};
 use crate::field::Field;
 use crate::keymap::Action;
 use crate::menu::Menu;
 use crate::panel::PickerState;
 use crate::recent::RecentState;
-use crate::status::{Block, Role, Value, blocks, hint_name, keep, tool_name, visual_name};
+use crate::status::{Block, Role, Timer, Value, hint_name, keep, timed, tool_name, visual_name};
 use crate::view::{Layout, View, unrotate_point};
 
 const PADDING: f32 = 8.0;
@@ -265,7 +265,8 @@ impl App {
     pub fn draw_chrome(&mut self, ui: &egui::Ui, status: Rect) {
         let painter = ui.painter();
         if self.statusbar_visible {
-            self.draw_status(painter, status);
+            let (left, right) = self.status_blocks(ui.ctx());
+            self.draw_status(painter, status, &left, &right);
         }
         self.draw_hotbar(ui);
         self.wrap_info(painter);
@@ -299,19 +300,38 @@ impl App {
         text_line(painter, &self.config, rect.center(), Align2::CENTER_CENTER, text, theme.ui_text.egui());
     }
 
-    fn draw_status(&self, painter: &Painter, rect: Rect) {
+    /// The blocks to show on the left and on the right, without those whose time is over. Asks for a frame when the next one's is.
+    fn status_blocks(&mut self, ctx: &egui::Context) -> (Vec<Block>, Vec<Block>) {
+        let now = Instant::now();
+        let mode = self.mode_role();
+        let mut timers = std::mem::take(&mut self.block_timers);
+        let bar = &self.config.statusbar;
+        timers.resize(bar.left.len() + bar.right.len(), Timer::default());
+        let (left_timers, right_timers) = timers.split_at_mut(bar.left.len());
+        let shown = |(segment, timer): (&StatusSegment, &mut Timer)| {
+            let message_left = self.message_left(segment.timeout(), now);
+            let (block, left) = timed(segment, mode, timer, message_left, now, |f| self.status_field(f))?;
+            if !left.is_zero() {
+                ctx.request_repaint_after(left);
+            }
+            Some(block)
+        };
+        let left = bar.left.iter().zip(left_timers).filter_map(shown).collect();
+        let right = bar.right.iter().zip(right_timers).filter_map(shown).collect();
+        self.block_timers = timers;
+        (left, right)
+    }
+
+    fn draw_status(&self, painter: &Painter, rect: Rect, left: &[Block], right: &[Block]) {
         let theme = self.config.active_theme();
         painter.rect_filled(rect, 0.0, theme.ui_background.egui());
-        let bar = &self.config.statusbar;
-        let field = |f: &str| self.status_field(f);
-        let (left, right) = (blocks(&bar.left, self.mode_role(), field), blocks(&bar.right, self.mode_role(), field));
-        let widths: Vec<f32> = left.iter().chain(&right).map(|b| self.block_width(painter, b)).collect();
-        let priorities: Vec<i32> = left.iter().chain(&right).map(|b| b.priority).collect();
+        let widths: Vec<f32> = left.iter().chain(right).map(|b| self.block_width(painter, b)).collect();
+        let priorities: Vec<i32> = left.iter().chain(right).map(|b| b.priority).collect();
         let mut kept = keep(&widths, &priorities, rect.width()).into_iter().zip(widths);
         let shown = |list: &[Block], kept: &mut dyn Iterator<Item = (bool, f32)>| -> Vec<(Block, f32)> {
             list.iter().zip(kept).filter(|(_, (keep, _))| *keep).map(|(b, (_, w))| (b.clone(), w)).collect()
         };
-        let (left, right) = (shown(&left, &mut kept), shown(&right, &mut kept));
+        let (left, right) = (shown(left, &mut kept), shown(right, &mut kept));
         let right_width: f32 = right.iter().map(|(_, w)| w).sum();
         let mut x = rect.left();
         for (block, width) in &left {

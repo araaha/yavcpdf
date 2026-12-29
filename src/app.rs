@@ -85,8 +85,6 @@ fn problems_summary(problems: &[String]) -> Option<String> {
     }
 }
 
-/// How long a message stays in the status bar.
-const MESSAGE_FOR: Duration = Duration::from_secs(6);
 /// Time per frame for taking in the matches of searched pages.
 const SEARCH_BUDGET: Duration = Duration::from_millis(6);
 /// Rendered pixels turned into textures per frame, so a burst of results can't stall a frame.
@@ -872,6 +870,8 @@ pub struct App {
     pub message: Option<(String, Instant)>,
     /// The severity of `message`; every `say` resets it.
     pub message_severity: Severity,
+    /// Since when each block of the status bar reads as it does: those on the left, then those on the right.
+    pub block_timers: Vec<crate::status::Timer>,
     /// Every message of this session with its time, oldest first, for `:messages`.
     pub message_log: Vec<(String, String)>,
     watcher: Watcher,
@@ -1127,6 +1127,7 @@ impl App {
             info_extra: None,
             message: None,
             message_severity: Severity::Info,
+            block_timers: Vec::new(),
             message_log: Vec::new(),
             watcher,
             config,
@@ -1184,6 +1185,16 @@ impl App {
         }
     }
 
+    /// How much longer the message stays in a block with this timeout in milliseconds: nothing without a message, and
+    /// for ever while it says that a document is loading.
+    pub fn message_left(&self, timeout: u32, now: Instant) -> Duration {
+        if self.loading_message().is_some() {
+            return Duration::MAX;
+        }
+        self.message.as_ref().map_or(Duration::ZERO, |(_, at)| crate::status::time_left(timeout, now.saturating_duration_since(*at)))
+    }
+
+    /// The last message, whether or not the status bar still shows it.
     pub fn message(&self) -> &str {
         self.message.as_ref().map_or("", |(text, _)| text)
     }
@@ -1712,12 +1723,6 @@ impl App {
     }
 
     fn housekeeping(&mut self, ctx: &egui::Context) {
-        if self.message.as_ref().is_some_and(|(_, at)| at.elapsed() > MESSAGE_FOR) {
-            self.message = None;
-        }
-        if let Some((_, at)) = &self.message {
-            ctx.request_repaint_after(MESSAGE_FOR.saturating_sub(at.elapsed()));
-        }
         if self.dirty && self.last_save.elapsed() > SAVE_EVERY {
             self.save();
         } else if self.dirty {

@@ -230,6 +230,20 @@ The status bar is a row of coloured blocks. `[[statusbar.left]]` and
 - **`priority`** (default 0): when the window is too narrow, the lowest-priority
   blocks are dropped first. Blocks are never cut short. The mode has 100 and the
   page 90 by default, so they stay longest.
+- **`timeout`**: how many milliseconds the block stays once its text stops
+  changing, up to 10000 (10 seconds). It comes back when the text changes. 0
+  keeps it, which is the default for every block without `{message}`.
+
+In a block with `{message}`, only the message disappears, `timeout` milliseconds
+after it came: 6000 unless you set it. With 0 it stays until the next message.
+To make messages leave sooner, set `timeout` in that block. List your other blocks
+for that side too, as your list replaces the default one:
+
+```toml
+[[statusbar.right]]
+text = "{message}"
+timeout = 3000   # 3 seconds
+```
 
 A few fields need explaining. `{mode}` is the mode's name in capitals, such as
 `VISUAL`, or `NORMAL`. `{search}` is only the match counter, such as `3/41`.
