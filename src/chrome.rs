@@ -237,7 +237,7 @@ impl App {
             return crate::keymap::notation_of(&state.pending);
         }
         if let Mode::Edit(state) = &self.mode {
-            return state.count.map(|c| c.to_string()).unwrap_or_default();
+            return format!("{}{}", state.count.map(|c| c.to_string()).unwrap_or_default(), crate::keymap::notation_of(&state.pending));
         }
         if let Mode::Visual(state) = &self.mode {
             return format!("{}{}", state.count.map(|c| c.to_string()).unwrap_or_default(), crate::keymap::notation_of(&state.pending));

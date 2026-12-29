@@ -3175,6 +3175,56 @@ mod render_ahead_tests {
     }
 
     #[test]
+    fn a_motion_of_two_keys_moves_the_caret_and_the_end_of_a_highlight() {
+        // From the last letter of "two" back to the end of "One".
+        let (mut app, ctx, data) = visual_app("two-keys", 7);
+        assert_eq!(typed(&mut app, &ctx, "ge"), (2, 7));
+        app.enter_visual((0, 0), (0, 7), Shape::Stream);
+        app.keys(&ctx, &[egui::Event::Text("H".to_owned())]);
+        let id = app.side.annotations.last().expect("a highlight").id();
+        app.start_edit(id, false);
+        app.keys(&ctx, &[egui::Event::Text("ge".to_owned())]);
+        let Some(crate::store::Annotation::Highlight { text, .. }) = app.editing() else { panic!("a highlight being edited") };
+        assert_eq!(text, "One");
+        // Keys that are no binding are dropped together, and the key after them works.
+        app.keys(&ctx, &[egui::Event::Text("gxw".to_owned())]);
+        let Some(crate::store::Annotation::Highlight { text, .. }) = app.editing() else { panic!("a highlight being edited") };
+        assert!(text.len() > "One".len(), "{text}");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_highlight_of_the_first_word_of_a_page_stays_whole_when_the_word_end_before_is_on_another_page() {
+        let (mut app, ctx, data) = app_on("page-top", text_pdf(&[&[(72.0, 700.0, "alpha beta")], &[(72.0, 700.0, "gamma delta")]], None));
+        frames_until(&mut app, &ctx, |app| app.doc.text.iter().all(Option::is_some), |_| {});
+        app.enter_visual((1, 0), (1, 4), Shape::Stream);
+        app.keys(&ctx, &[egui::Event::Text("H".to_owned())]);
+        let id = app.side.annotations.last().expect("a highlight").id();
+        app.start_edit(id, false);
+        app.keys(&ctx, &[egui::Event::Text("ge".to_owned())]);
+        let Some(crate::store::Annotation::Highlight { text, .. }) = app.editing() else { panic!("a highlight being edited") };
+        assert_eq!(text, "gamma");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_users_visual_binding_wins_over_a_newer_default_with_the_same_keys() {
+        // On the "e" of "ten", inside quotes.
+        let (mut app, ctx, data) = visual_app("same-keys", 18);
+        let mut select = |bound: &str| {
+            let config = Config::load_str(&format!("[keys.visual]\n{bound} = [\"ge\"]")).unwrap();
+            app.keymap = crate::keymap::Keymap::new(&config.keys, &Default::default()).0;
+            app.enter_visual((0, 18), (0, 18), Shape::Stream);
+            typed(&mut app, &ctx, "ge")
+        };
+        let (first, last) = select("end");
+        assert!(first == 18 && last > 18, "to the word's end, not back: {first}..{last}");
+        let (first, last) = select("inside_quotes");
+        assert!(first < 18 && last > 18, "the text in the quotes: {first}..{last}");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
     fn a_half_made_portal_stays_over_a_reload_and_is_dropped_with_another_document() {
         let pdf = text_pdf(&[&[(72.0, 700.0, "a page")]], None);
         let (mut app, ctx, data) = app_on("portal", pdf.clone());

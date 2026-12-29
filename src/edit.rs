@@ -3,7 +3,7 @@
 use crate::app::{App, Edit, Entry, EntryKind, Mode};
 use crate::fraction::Fraction;
 use crate::hint::{keep_inside, page_direction};
-use crate::keymap::{Action, Stroke, notation_of};
+use crate::keymap::{Action, Sequence, Stroke, notation_of};
 use crate::layout::Layout;
 use crate::select::{Lines, Run, Shape, covered};
 use crate::store::{Annotation, note_corner};
@@ -20,6 +20,8 @@ pub struct EditState {
     pub chosen: Annotation,
     /// The digits typed so far, a count for the next move.
     pub count: Option<u32>,
+    /// The keys typed so far of a binding of several.
+    pub pending: Vec<Stroke>,
     /// The glyphs of a highlight's fixed and moving end, once a key has taken them from what the highlight covers.
     pub ends: Option<(usize, usize)>,
     /// The mouse drag under way, if any.
@@ -385,7 +387,8 @@ impl App {
         }
         let (page, bounds) = (annotation.page(), self.annotation_bounds(&annotation));
         self.view.reveal(&self.doc.layout, page, bounds, centred);
-        self.mode = Mode::Edit(EditState { chosen: annotation.clone(), original: annotation, count: None, ends: None, drag: None });
+        self.mode =
+            Mode::Edit(EditState { chosen: annotation.clone(), original: annotation, count: None, pending: Vec::new(), ends: None, drag: None });
     }
 
     /// The annotation being edited, as it is now.
@@ -468,7 +471,7 @@ impl App {
         // A key changes what the drag was based on, so the drag ends.
         state.drag = None;
         let count = state.count;
-        if let Some(digit) = stroke.text().and_then(|c| c.to_digit(10)) {
+        if let Some(digit) = stroke.text().and_then(|c| c.to_digit(10)).filter(|_| state.pending.is_empty()) {
             if has_color(&state.original) {
                 self.recolor_edited(digit);
             } else if let Some(count) = counted(count, digit) {
@@ -476,10 +479,17 @@ impl App {
             }
             return;
         }
+        state.pending.push(stroke.clone());
+        let found = |wanted| Action::edit_actions().find(|a| self.keymap.sequence(&state.pending, *a) == wanted);
+        let action = found(Sequence::Exact);
+        if action.is_none() && found(Sequence::Prefix).is_some() {
+            return;
+        }
         state.count = None;
-        match Action::edit_actions().find(|a| self.keymap.is(stroke, *a)) {
+        let typed = std::mem::take(&mut state.pending);
+        match action {
             Some(action) => self.edit_act(action, count.unwrap_or(1)),
-            None => self.say(format!("{} is not an edit key", notation_of(std::slice::from_ref(stroke)))),
+            None => self.say(format!("{} is not an edit key", notation_of(&typed))),
         }
     }
 
@@ -572,16 +582,18 @@ impl App {
             Action::AnnotationWordForward => Some(Motion::WordForward),
             Action::AnnotationWordBack => Some(Motion::WordBack),
             Action::AnnotationWordEnd => Some(Motion::WordEnd),
+            Action::AnnotationWordEndBack => Some(Motion::WordEndBack),
             _ => None,
         };
         match motion {
             Some(motion) => {
                 let (to, _) = visual::step_n(&self.doc.text, self.layouts.get_mut(), (page, caret), motion, None, count);
-                let forward = motion != Motion::WordBack;
-                let now = match (to.0 == page, forward) {
-                    (true, _) => to.1,
-                    (false, true) => layout.order.last().copied().unwrap_or(0),
-                    (false, false) => layout.order.first().copied().unwrap_or(0),
+                let now = match motion {
+                    _ if to.0 == page => to.1,
+                    // The page's first glyph ends no word, so the end stays where it is.
+                    Motion::WordEndBack => caret,
+                    Motion::WordBack => layout.order.first().copied().unwrap_or(0),
+                    _ => layout.order.last().copied().unwrap_or(0),
                 };
                 if now == caret {
                     let label = self.editing().map_or("highlight", label);
@@ -636,6 +648,7 @@ impl App {
     pub fn begin_edit_drag(&mut self, page: usize, at: [f32; 2]) {
         let Some((kind, base)) = self.edit_grab(page, at) else { return };
         if let Mode::Edit(state) = &mut self.mode {
+            state.pending.clear();
             state.drag = Some(Drag { kind, start: at, base });
         }
     }

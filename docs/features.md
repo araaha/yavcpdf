@@ -52,8 +52,8 @@ you pick becomes the selection.
 <kbd>3</kbd> <kbd>w</kbd>. The caret moves in reading order: down one column,
 then the next, then on to the next page.
 
-- <kbd>h</kbd>, <kbd>l</kbd>, <kbd>w</kbd>, <kbd>b</kbd> and <kbd>e</kbd> carry
-  on past the end of a line, a column or a page.
+- <kbd>h</kbd>, <kbd>l</kbd>, <kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd> and
+  <kbd>g</kbd> <kbd>e</kbd> carry on past the end of a line, a column or a page.
 - <kbd>0</kbd> and <kbd>$</kbd> go to the start and end of the line.
 - <kbd>j</kbd> and <kbd>k</kbd> stay in their column until it runs out, then go
   on to the next or previous one. <kbd>k</kbd> right after <kbd>j</kbd> takes
@@ -144,11 +144,11 @@ A few limits:
 - A figure set into a paragraph is read as a column of its own.
 - A short caption or margin note, or one very close to the main text, can get
   mixed in with the lines beside it.
-- Only text objects and web searches can have multi-key bindings here. Another
-  multi-key binding (such as `yy`) does nothing.
+- Only the keys that move the caret, text objects and web searches can have
+  multi-key bindings here. Another multi-key binding (such as `yy`) does nothing.
 - A web search whose keys start with a visual-mode key can't be used here. Nor
-  can one with the same keys as a text object, such as `ip`, or keys that start
-  one, such as `i` or `a`.
+  can one with the same keys as a text object or a motion, such as `ip` or `ge`,
+  or keys that start one, such as `i`, `a` or `g`.
 - Paragraphs and sentences are a guess from how the page looks. A displayed
   equation or a stacked fraction can split one.
 - A paragraph stops at the end of its page.
@@ -613,8 +613,9 @@ keys work (the `[keys.annotation]` actions):
   signature, and the thickness of ink. Text and marks grow while they fit the
   page, and the status bar says when they can't grow further. Growing beside an
   edge and then shrinking again returns the item to where it was.
-- <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> move one end of a highlight,
-  underline or strike-through by a word, as in [visual mode](#visual-mode).
+- <kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd> and <kbd>g</kbd> <kbd>e</kbd> move
+  one end of a highlight, underline or strike-through by a word, as in
+  [visual mode](#visual-mode).
   <kbd>o</kbd> switches which end moves.
 - <kbd>1</kbd>, <kbd>2</kbd>, … recolour a highlight, underline,
   strike-through, ink or note. For those, digits recolour instead of counting.

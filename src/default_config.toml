@@ -331,6 +331,7 @@ up = ["k", "<up>"]
 word = ["w"]
 back = ["b"]
 end = ["e"]
+end_back = ["ge"]     # back to the end of the word before
 line_start = ["0", "^"]
 line_end = ["$"]
 swap = ["o"]          # the caret to the other end of the selection
@@ -365,9 +366,10 @@ smaller = ["["]   # smaller text, mark or signature; a thinner line
 larger = ["]"]
 text = ["<cr>"]   # change the text of a note, text or date, or the comment of a highlight, underline or strike-through
 delete = ["d"]
-word_forward = ["w"]  # a highlight: its moving end a word on, back, to a word end, as in visual mode
+word_forward = ["w"]  # a highlight: its moving end a word on, back, to a word end, back to one, as in visual mode
 word_back = ["b"]
 word_end = ["e"]
+word_end_back = ["ge"]
 swap_end = ["o"]      # the other end of the highlight moves
 
 # Editing in the bars, the contents filter and the password field, and nowhere else: `<left>` still scrolls in the

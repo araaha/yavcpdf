@@ -46,6 +46,7 @@ fn visual_motion(action: Action) -> Option<Motion> {
         Action::VisualWord => Motion::WordForward,
         Action::VisualBack => Motion::WordBack,
         Action::VisualEnd => Motion::WordEnd,
+        Action::VisualEndBack => Motion::WordEndBack,
         Action::VisualLineStart => Motion::LineStart,
         Action::VisualLineEnd => Motion::LineEnd,
         Action::VisualParagraphEnd => Motion::ParagraphEnd,
@@ -583,29 +584,29 @@ impl App {
         }
     }
 
-    /// A key of a sequence: a text object, or a web search, which runs on the selection, which stays. The count typed before the
-    /// sequence is kept until it ends.
+    /// A key of a sequence: a text object, a motion, or a web search, which runs on the selection, which stays. The count typed
+    /// before the sequence is kept until it ends.
     fn visual_sequence(&mut self, ctx: &egui::Context, stroke: &Stroke) {
         let Mode::Visual(state) = &mut self.mode else { return };
         state.pending.push(stroke.clone());
-        let objects = Action::visual_actions().filter(|a| visual_object(*a).is_some());
-        let (mut object, mut waits) = (None, false);
-        for action in objects {
+        let actions = Action::visual_actions().filter(|a| visual_object(*a).is_some() || visual_motion(*a).is_some());
+        let (mut found_action, mut waits) = (None, false);
+        for action in actions {
             match self.keymap.sequence(&state.pending, action) {
-                Sequence::Exact => object = Some(action),
+                Sequence::Exact => found_action = found_action.or(Some(action)),
                 Sequence::Prefix => waits = true,
                 Sequence::Unbound => {}
             }
         }
         let (found, site) = self.keymap.web_sequence(&state.pending);
         let site = site.map(str::to_owned);
-        if object.is_none() && (waits || found == Sequence::Prefix) {
+        if found_action.is_none() && (waits || found == Sequence::Prefix) {
             return;
         }
         let typed = crate::keymap::notation_of(&state.pending);
         state.pending.clear();
         let count = state.count.take();
-        match (object, site) {
+        match (found_action, site) {
             (Some(action), _) => self.visual_act(ctx, action, count),
             (None, Some(site)) => self.web_search(&site),
             (None, None) => self.say(format!("{typed} is not a visual-mode key")),

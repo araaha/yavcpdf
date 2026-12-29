@@ -21,6 +21,7 @@ pub enum Motion {
     WordForward,
     WordBack,
     WordEnd,
+    WordEndBack,
     LineStart,
     LineEnd,
     ParagraphEnd,
@@ -145,7 +146,7 @@ fn vertical(texts: &Texts, layouts: &mut Layouts, (page, i): Pos, down: bool, x:
     edge.and_then(|&k| on_line(other, &layout, k, x)).map_or((page, i), |g| (p, g))
 }
 
-/// `w`, `b`, `e`, `}`, `{`, `)` and `(`: to the next start or end of a unit (a word, a paragraph, a sentence) of the units `units`
+/// `w`, `b`, `e`, `ge`, `}`, `{`, `)` and `(`: to the next start or end of a unit (a word, a paragraph, a sentence) of the units `units`
 /// gives, `at_end` for their ends, or back to the previous one, in layout order. It goes `n` edges on, or as far as there are any,
 /// and asks for the units of each page once.
 fn unit_motion(texts: &Texts, layouts: &mut Layouts, (page, i): Pos, units: Units, forward: bool, at_end: bool, n: usize) -> Pos {
@@ -196,6 +197,7 @@ fn step(texts: &Texts, layouts: &mut Layouts, at: Pos, motion: Motion, goal_x: O
         Motion::WordForward => unit_motion(texts, layouts, at, word_slots, true, false, 1),
         Motion::WordBack => unit_motion(texts, layouts, at, word_slots, false, false, 1),
         Motion::WordEnd => unit_motion(texts, layouts, at, word_slots, true, true, 1),
+        Motion::WordEndBack => unit_motion(texts, layouts, at, word_slots, false, true, 1),
         Motion::ParagraphEnd => unit_motion(texts, layouts, at, textobj::paragraphs, true, true, n),
         Motion::ParagraphStart => unit_motion(texts, layouts, at, textobj::paragraphs, false, false, n),
         Motion::SentenceEnd => unit_motion(texts, layouts, at, textobj::sentences, true, true, n),
@@ -499,6 +501,9 @@ mod tests {
         assert_eq!(at(3, Motion::WordBack), 0, "from a word start to the previous start");
         assert_eq!(at(1, Motion::WordEnd), 4, "from a word end to the next word end");
         assert_eq!(at(0, Motion::WordEnd), 1);
+        assert_eq!(at(6, Motion::WordEndBack), 4, "from inside a word to the end of the one before, across lines");
+        assert_eq!(at(4, Motion::WordEndBack), 1, "from a word end to the previous word end");
+        assert_eq!(at(1, Motion::WordEndBack), 1, "no word before the first");
     }
 
     #[test]

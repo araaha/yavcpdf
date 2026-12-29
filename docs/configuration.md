@@ -173,10 +173,10 @@ A few things to know:
 
 - <kbd>Esc</kbd> and <kbd>Ctrl</kbd>+<kbd>C</kbd> are the `cancel` action.
 - A key that types a character can't be used under `[keys.edit]`.
-- While editing an annotation and under `[keys.block]`, keys are read one at a
-  time, so only single-key bindings work there.
-- The same goes for visual mode, except for its text objects (such as
-  `inside_paragraph`) and web searches.
+- Under `[keys.block]`, keys are read one at a time, so only single-key bindings
+  work there.
+- In visual mode, only the keys that move the caret, the text objects (such as
+  `inside_paragraph`) and web searches can have multi-key bindings.
 - In the [`:info`](keys.md#the-info-panel) panel, `yank` copies, and the
   closing keys always work first. With `yank = ["gy"]`, <kbd>g</kbd> waits for
   the <kbd>y</kbd> and no longer goes to the first row.

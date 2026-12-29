@@ -86,7 +86,7 @@ character or by line. These keys work only inside it, and are set under
 | Keys | Action |
 | --- | --- |
 | <kbd>h</kbd> <kbd>l</kbd> / <kbd>j</kbd> <kbd>k</kbd> (or the arrows) | One character along the reading order / one line up or down in the lane, on to the next lane or page at its end |
-| <kbd>w</kbd> / <kbd>b</kbd> / <kbd>e</kbd> | Next word / start of word / end of word; take a count, e.g. <kbd>3</kbd> <kbd>w</kbd> |
+| <kbd>w</kbd> / <kbd>b</kbd> / <kbd>e</kbd> / <kbd>g</kbd> <kbd>e</kbd> | Next word / start of word / end of word / end of the word before; take a count, e.g. <kbd>3</kbd> <kbd>w</kbd> |
 | <kbd>0</kbd>, <kbd>^</kbd> / <kbd>$</kbd> | First / last glyph of the line the caret is on |
 | <kbd>}</kbd> / <kbd>{</kbd> | End / start of the paragraph, then of the next / previous one; take a count |
 | <kbd>)</kbd> / <kbd>(</kbd> | End / start of the sentence, then of the next / previous one; take a count |

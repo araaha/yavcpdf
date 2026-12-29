@@ -209,6 +209,7 @@ actions! {
     VisualAroundBrackets => "visual_around_brackets", VisualLater;
     VisualAroundSquareBrackets => "visual_around_square_brackets", VisualLater;
     VisualAroundQuotes => "visual_around_quotes", VisualLater;
+    VisualEndBack => "visual_end_back", VisualLater;
     BlockLeft => "block_left", Block;
     BlockRight => "block_right", Block;
     BlockUp => "block_up", Block;
@@ -237,6 +238,7 @@ actions! {
     AnnotationWordForward => "annotation_word_forward", Annotation;
     AnnotationWordBack => "annotation_word_back", Annotation;
     AnnotationWordEnd => "annotation_word_end", Annotation;
+    AnnotationWordEndBack => "annotation_word_end_back", Annotation;
     AnnotationSwapEnd => "annotation_swap_end", Annotation;
     /// Last, so that a key the user bound to another action keeps doing that.
     Repeat => "repeat", Normal;
@@ -985,7 +987,7 @@ mod tests {
         for action in [Action::Command, Action::Cancel, Action::EditLeft, Action::EditEraseToEnd] {
             assert!(!action.is_listed(), "{}", action.name());
         }
-        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 17 + 4 + 28 + 17 + 12);
+        assert_eq!(Action::ALL.iter().filter(|a| !a.is_listed()).count(), 2 + 17 + 4 + 29 + 17 + 13);
     }
 
     #[test]
@@ -1217,7 +1219,7 @@ mod tests {
             assert!(map.is(&stroke(key), visual), "{key}");
             assert!(!matches!(map.exact(&[stroke(key)]), Some(Bound::Action(a)) if a == visual), "{key} leaks into normal mode");
         }
-        for keys in ["ip", "is", "i(", "i)", "i[", "i]", "i\"", "a(", "a)", "a[", "a]", "a\""] {
+        for keys in ["ge", "ip", "is", "i(", "i)", "i[", "i]", "i\"", "a(", "a)", "a[", "a]", "a\""] {
             assert_eq!(map.exact(&parse_sequence(keys).unwrap()), None, "{keys} leaks into normal mode");
         }
     }
