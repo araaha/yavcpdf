@@ -1545,7 +1545,10 @@ impl App {
 
     /// Picks up a changed config file.
     fn reload_config(&mut self, ctx: &egui::Context) {
-        let (mut config, warning) = Config::load();
+        let (mut config, warning) = match Config::load() {
+            Ok(loaded) => loaded,
+            Err(e) => return self.report_problems(None, &[e]),
+        };
         // The gap between pages and the colours may change, which the parked document was laid out and rendered with.
         self.parked = None;
         if let Some(warning) = warning {

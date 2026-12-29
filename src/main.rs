@@ -265,7 +265,7 @@ fn run(args: Args) -> Result<(), String> {
         },
         other => other,
     };
-    let (mut config, warning) = Config::load();
+    let (mut config, warning) = Config::load()?;
     if let Some(on) = args.fullscreen {
         config.view.fullscreen = on;
     }

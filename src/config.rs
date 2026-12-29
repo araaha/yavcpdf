@@ -588,23 +588,22 @@ impl Config {
     }
 
     /// Reads the user's file. A config that can't be used falls back to the defaults and says why.
-    pub fn load() -> (Self, Option<String>) {
+    /// Fails only if the defaults themselves are broken, which `the_defaults_load` rules out.
+    pub fn load() -> Result<(Self, Option<String>), String> {
         let path = Self::path();
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return (Self::builtin(), Some(format!("config: {e}"))),
+            Err(e) => return Ok((Self::builtin()?, Some(format!("config: {e}")))),
         };
         match Self::load_str(&text) {
-            Ok(config) => (config, None),
-            Err(e) => (Self::builtin(), Some(format!("config: {}", e.trim()))),
+            Ok(config) => Ok((config, None)),
+            Err(e) => Ok((Self::builtin()?, Some(format!("config: {}", e.trim())))),
         }
     }
 
-    fn builtin() -> Self {
-        // `the_defaults_load` proves this: the text is compiled in.
-        #[allow(clippy::expect_used)]
-        Self::load_str("").expect("the built-in config is valid")
+    fn builtin() -> Result<Self, String> {
+        Self::load_str("").map_err(|e| format!("built-in config: {}", e.trim()))
     }
 
     /// The theme `swap_theme` goes to: the second of the pair from the first, else the first. Fails if that theme does not exist.
@@ -1019,7 +1018,7 @@ mod tests {
         assert_eq!(mine.field.0, [250, 189, 47, 51]);
         assert_eq!(mine.caret, None);
         assert_eq!(mine.link.0, [0, 0, 255, 85]);
-        let dark = Config::builtin().themes["dark"].overview_band.0;
+        let dark = Config::builtin().unwrap().themes["dark"].overview_band.0;
         assert_eq!(mine.overview_band.0, dark);
         assert!(mine.overview_band.0[3] < 255);
         assert_eq!(mine.hint_link.0, [250, 189, 47, 102]);
