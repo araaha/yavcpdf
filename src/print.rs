@@ -106,9 +106,9 @@ impl Job {
         let (mut bytes, report) = if self.original {
             (self.bytes.clone(), None)
         } else {
-            let (written, report) =
-                crate::export::annotated(self.bytes.clone(), password, &self.geometry, &self.annotations, self.note_side, &self.form, &self.hidden)
-                    .map_err(failed)?;
+            let additions =
+                crate::export::Additions { annotations: &self.annotations, note_side: self.note_side, form: &self.form, hidden: &self.hidden };
+            let (written, report) = crate::export::annotated(self.bytes.clone(), password, &self.geometry, &additions).map_err(failed)?;
             (Arc::new(written), Some(report))
         };
         if security == Security::Owner {

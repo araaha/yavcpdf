@@ -242,37 +242,35 @@ pub fn write_atomic(path: &Path, bytes: &[u8], replace: bool, mode: Option<u32>)
     Ok(())
 }
 
-/// The bytes of the document with `annotations`, the filled-in `form` and the widgets `hidden`
-/// shows or hides in it, and what became of the form values.
-pub fn annotated(
-    bytes: Arc<Vec<u8>>,
-    password: Option<&str>,
-    pages: &[PageInfo],
-    annotations: &[Annotation],
-    note_side: f32,
-    form: &BTreeMap<String, FormValue>,
-    hidden: &Hidden,
-) -> Result<(Vec<u8>, Report), String> {
+/// What the user added to a document, to be put into a copy of it.
+pub struct Additions<'a> {
+    pub annotations: &'a [Annotation],
+    /// How many points a note's icon is on a side.
+    pub note_side: f32,
+    /// The filled-in form values.
+    pub form: &'a BTreeMap<String, FormValue>,
+    /// The widgets shown or hidden.
+    pub hidden: &'a Hidden,
+}
+
+/// The bytes of the document with `additions` in it, and what became of the form values.
+pub fn annotated(bytes: Arc<Vec<u8>>, password: Option<&str>, pages: &[PageInfo], additions: &Additions) -> Result<(Vec<u8>, Report), String> {
+    let Additions { annotations, note_side, form, hidden } = *additions;
     // The document came from a stranger, and a panic here must not cost the user their work.
     let written = catch_unwind(AssertUnwindSafe(|| with_annotations(bytes, password, pages, annotations, note_side, form, hidden)));
     written.map_err(|_| "the document could not be written".to_owned())?
 }
 
-/// Writes the document with `annotations`, the filled-in `form` and the widgets `hidden` shows or
-/// hides to `path`, whole or not at all.
-#[allow(clippy::too_many_arguments)]
+/// Writes the document with `additions` to `path`, whole or not at all.
 pub fn export(
     bytes: Arc<Vec<u8>>,
     password: Option<&str>,
     pages: &[PageInfo],
-    annotations: &[Annotation],
-    note_side: f32,
-    form: &BTreeMap<String, FormValue>,
-    hidden: &Hidden,
+    additions: &Additions,
     path: &Path,
     replace: bool,
 ) -> Result<Report, String> {
-    let (written, report) = annotated(bytes, password, pages, annotations, note_side, form, hidden)?;
+    let (written, report) = annotated(bytes, password, pages, additions)?;
     write_atomic(path, &written, replace, None)?;
     Ok(report)
 }
@@ -570,7 +568,8 @@ mod tests {
         let before = std::fs::read(&src).unwrap();
         let mut form = BTreeMap::new();
         form.insert("name".to_owned(), FormValue::Text("Ada".into()));
-        let report = export(Arc::new(before.clone()), None, &[page(0)], &[], NOTE_SIDE, &form, &Hidden::new(), &out, true).unwrap();
+        let additions = Additions { annotations: &[], note_side: NOTE_SIDE, form: &form, hidden: &Hidden::new() };
+        let report = export(Arc::new(before.clone()), None, &[page(0)], &additions, &out, true).unwrap();
         assert_eq!(report.filled, 1);
         assert_eq!(std::fs::read(&src).unwrap(), before);
         assert!(out.exists());

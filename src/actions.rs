@@ -1555,17 +1555,13 @@ impl App {
             return;
         }
         let (bytes, pages) = (self.doc.bytes.clone(), &self.doc.info.pages);
-        let result = crate::export::export(
-            bytes,
-            self.doc.password(),
-            pages,
-            &self.side.annotations,
-            self.config.view.note_icon_size,
-            &self.side.form,
-            &self.side.hidden,
-            &path,
-            force,
-        );
+        let additions = crate::export::Additions {
+            annotations: &self.side.annotations,
+            note_side: self.config.view.note_icon_size,
+            form: &self.side.form,
+            hidden: &self.side.hidden,
+        };
+        let result = crate::export::export(bytes, self.doc.password(), pages, &additions, &path, force);
         match result {
             Ok(report) => self.say(exported_message(self.side.annotations.len(), report, &path)),
             Err(e) => self.error(format!("export failed: {e}")),
