@@ -304,10 +304,16 @@ The overview of a link to a figure, table, algorithm or listing marks its
 caption line instead, when the caption is on that page. See
 [Overview](#overview).
 
+A link on a citation like `[12]` lands on the start of that entry in the
+bibliography, here and in the overview, even if the link's own spot is a little
+off. This needs the entry to be on the page the link points to, and only one
+line there to start with that number.
+
 Some PDFs have links that point to the wrong page. When a link's text names
 a section, figure or table, like `[9.3]` or `Table 4`, and the page it points to
 doesn't have it but another page does, the viewer goes to that page and says so
-in the status bar. Equations, citations and other references are not checked.
+in the status bar. Equations, citations and other references are not checked for
+a wrong page.
 Until the text of the whole document has been read, a link is followed as it is.
 With `view.prefetch_text = false`, the whole text is read only on <kbd>g</kbd>
 <kbd>r</kbd> or a smart jump, so links are followed as they are until then.

@@ -840,6 +840,14 @@ pub fn caption_on<'a>(reference: &Reference, lines: &'a [Line]) -> Option<&'a Li
     found.filter_map(|line| Some((rank(line)?, line))).min_by_key(|(rank, _)| *rank).map(|(_, line)| line)
 }
 
+/// The line that opens the bibliography entry the citation `reference` names, if exactly one of the `lines` of one page does.
+/// `None` for other kinds.
+pub fn entry_on<'a>(reference: &Reference, lines: &'a [Line]) -> Option<&'a Line> {
+    let Reference::Citation(key) = reference else { return None };
+    let mut opening = lines.iter().filter(|line| opens_entry(&line.text, key));
+    opening.next().filter(|_| opening.next().is_none())
+}
+
 /// Everywhere a reference may point, most likely first: a page and the point `[x, y]` on it.
 pub fn find_definitions(reference: &Reference, pages: &[Vec<Line>]) -> Vec<(usize, [f32; 2])> {
     /// A common name can match a whole bibliography, and nobody steps through more than this.
@@ -1758,5 +1766,21 @@ mod tests {
             assert_eq!(caption_on(&figure, &lines).map(|l| l.y), Some(300.0), "{caption}");
         }
         assert!(caption_on(&figure, std::slice::from_ref(&mention)).is_none());
+    }
+
+    #[test]
+    fn a_citation_finds_its_entry_where_its_link_points_a_line_too_high() {
+        let line = |text: &str, y| Line { text: text.to_owned(), y, x: 56.0, glyphs: Vec::new(), spacing: None };
+        let lines = [line("[11] A. Made. A first title", 100.0), line("that wraps.", 111.0), line("[12] B. Up. Another title.", 122.0)];
+        let boxes: Vec<_> = lines.iter().map(|l| ([56.0, l.y, 300.0, l.y + 8.0], [1.0, 0.0])).collect();
+        let cited = |key: &str| Reference::Citation(key.to_owned());
+        // The link's own spot is on the end of the entry before.
+        let snapped = snap_line(&boxes, Some(53.0), 107.0).map(|i| lines[i].y);
+        let entry = entry_on(&cited("12"), &lines).map(|l| l.y);
+        assert_eq!((snapped, entry), (Some(111.0), Some(122.0)));
+        assert!(entry_on(&cited("1"), &lines).is_none());
+        // Two lines that open alike leave it unclear which is meant.
+        let twice = [lines[2].clone(), line("[12] shows it", 300.0)];
+        assert!(entry_on(&cited("12"), &twice).is_none());
     }
 }

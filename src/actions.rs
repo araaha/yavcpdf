@@ -32,8 +32,8 @@ use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Line, LinkCheck, Reference, caption_on, check_link, definitions_on, find_definitions, heading_named, is_redirectable, is_unlabelled_number,
-    line_box, line_boxes, lines_of, mentioned, places_of, reference_under, references_in, snap_line, touches,
+    Line, LinkCheck, Reference, caption_on, check_link, definitions_on, entry_on, find_definitions, heading_named, is_redirectable,
+    is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, places_of, reference_under, references_in, snap_line, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::textobj::{self, Selected};
@@ -1856,6 +1856,22 @@ impl App {
         Some((*page, y, Some(band)))
     }
 
+    /// The first line of the bibliography entry a link's text cites, if it is on the page the link points to: the spot such
+    /// a link gives can be more than a line above its entry. Needs the text of those two pages only.
+    fn entry_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
+        let link = self.doc.info.links.get(index)?;
+        let LinkTarget::Page(page, _) = &link.target else { return None };
+        let (text, under) = self.glyphs_under(link)?;
+        let reference = reference_under(&lines_of(text), &under)?;
+        let text = self.doc.text.get(*page)?.as_ref()?;
+        // On the link's own page, a line that starts with the citation itself is not the entry.
+        let elsewhere = |line: &Line| *page != link.page || !line.glyphs.iter().any(|g| under.contains(g));
+        let lines: Vec<Line> = lines_of(text).into_iter().filter(elsewhere).collect();
+        let (rect, direction) = line_box(text, entry_on(&reference, &lines)?)?;
+        let (y, band) = line_place(&self.doc.layout, *page, rect, direction);
+        Some((*page, y, Some(band)))
+    }
+
     /// Where a destination lands: its y, snapped to the line of text it points at when the page's text is loaded.
     fn spot_y(&self, page: usize, spot: &Spot) -> f32 {
         self.spot_line(page, spot).0
@@ -1886,7 +1902,7 @@ impl App {
         if self.follow_corrected(index, Landing::Overview) {
             return;
         }
-        match self.caption_place(index).or_else(|| self.link_place(index)) {
+        match self.caption_place(index).or_else(|| self.entry_place(index)).or_else(|| self.link_place(index)) {
             Some(place) => self.open_overview("link".to_owned(), vec![place]),
             None => self.say("this link doesn't lead to a place in the document"),
         }
@@ -2764,6 +2780,10 @@ impl App {
 
     pub fn follow_link(&mut self, _ctx: &egui::Context, index: usize) {
         if self.follow_corrected(index, Landing::Jump) {
+            return;
+        }
+        if let Some((page, y, _)) = self.entry_place(index) {
+            self.jump_to_point(Anchor { page, y, x: self.view.x });
             return;
         }
         let Some(link) = self.doc.info.links.get(index) else { return };
