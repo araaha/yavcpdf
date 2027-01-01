@@ -91,39 +91,10 @@ When you depart from a SHOULD, say so and why when you report the change.
 
 ### Layout
 
-Everything is in `src/`, one module per file, each opening with a `//!` line saying what it is.
+Everything is in `src/`, one module per file, each opening with a `//!` line saying what it is:
+`head -qn1 src/*.rs` lists them.
 Tests are `#[cfg(test)]` modules at the bottom of the file they test; there is no `tests/` directory.
-
-- `main.rs`, `app.rs`: start-up, the application state and the frame loop
-- `keymap.rs`: the `Action` enum, key notation, bindings, counts and multi-key sequences
-- `actions.rs`: what each action and `:` command does
-- `input.rs`: keyboard and pointer input
-- `menu.rs`, `complete.rs`, `field.rs`: the `:` bar: its menu, argument completion, the text field
-- `config.rs`, `default_config.toml`: built-in defaults with the user's TOML merged over them; the themes beside `dark` and `light` are in `themes/`, one file each
-- `doc.rs`, `cache.rs`: an open document and its render workers (its pages are laid out from the page tree while `inspect`
-  reads the rest on a thread); rendered pages as textures
-- `view.rs`, `draw.rs`, `chrome.rs`: page layout and the view; drawing pages; bars and panels
-- `panel.rs`: what the bookmarks, annotations and `:info` panels share: state, keys, wheel and clicks
-- `store.rs`: what is kept per document outside the PDF (position, marks, bookmarks, history, annotations)
-- `annotations.rs`: the list of annotations and the Markdown export of the highlights and notes
-- `status.rs`: the text of the status bar
-- `select.rs`: what a text selection covers and the text it copies: the glyphs of the page layouts between its two ends
-- `layout.rs`: a page's text in lanes and lines by position (columns cut at their gutters, turned text apart), in reading order,
-  and the per-page cache of it
-- `visual.rs`: visual mode's caret motions over the layout, without a window
-- `textobj.rs`: visual mode's text objects: paragraphs, sentences and the text inside brackets and quotes, without a window
-- `block.rs`: a box marked on a page with two corners, and the text inside it as plain lines
-- `image.rs`: the image of a box of a page for the clipboard or a PNG file: the pixels to render, turned as the page is shown, which request a
-  rendered image answers, and the file with its name
-- `fraction.rs`: stacked fractions, found from the rules the page draws and copied inline as `numerator/denominator`
-- `repeat.rs`: what `repeat` does again: the last action on a selection and its text object
-- `text.rs`: a page's text as it is kept: PdfCraft's, made compact when it arrives, with what selection, search and copy ask of it
-- `search.rs`, `hint.rs`, `smart.rs`, `overview.rs`, `contents.rs`, `bookmarks.rs`, `recent.rs`,
-  `present.rs`, `reflow.rs`, `info.rs`, `history.rs`: one feature each
-- `loading.rs`: work on a thread whose result is picked up later: a document being opened
-- `scanner.rs`: the threads that match a search's pages, off the UI thread
-- `form.rs`, `export.rs`, `protect.rs`: forms, and writing copies of the PDF
-- `print.rs`: `:print`: the pages asked for, and the PDF handed to the print command on its standard input
+Built-in settings are in `src/default_config.toml`; the themes beside `dark` and `light` are in `src/themes/`, one file each.
 
 Packaging is in `packaging/` (AUR, macOS, Nix) and `flake.nix`; releases are built by
 `.github/workflows/release.yml`.
@@ -144,6 +115,8 @@ Packaging is in `packaging/` (AUR, macOS, Nix) and `flake.nix`; releases are bui
   short sentences. Say what they can do and what happens, not how the code does it, and leave out
   detail they would not act on. Keep paragraphs to a few sentences; turn steps, keys and limits
   into lists. Simplifying MUST NOT make a statement wrong or hide a limit that matters.
+- Change Rust files with your edit or write tool, not `sed` or scripts, so rust-analyzer can report errors
+  as you go. `cargo fmt` is fine.
 - Never edit the pdfcraft revs in `Cargo.toml` by hand. They must all be the same commit:
   use `scripts/update-pdfcraft.sh [REV]`. The Nix package reads the rev from `Cargo.lock`.
 
