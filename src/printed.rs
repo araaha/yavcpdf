@@ -93,6 +93,12 @@ fn column(edges: &[f32]) -> Option<f32> {
     edges.iter().copied().max_by_key(|edge| sharing(*edge))
 }
 
+/// A title with the `1` of "§1." put back where a scan has the letter l for it.
+fn with_one(title: &str) -> String {
+    let rest = title.strip_prefix("§l").filter(|rest| rest.starts_with(['.', ' ']));
+    rest.map_or_else(|| title.to_owned(), |rest| format!("§1{rest}"))
+}
+
 /// The entries of one page, without the headings over them that have no number. Empty for a page that lists too few.
 fn entries_on(page: usize, pieces: &[Piece]) -> Vec<Row> {
     let rows: Vec<(String, Vec<&Piece>)> =
@@ -123,7 +129,7 @@ fn entries_on(page: usize, pieces: &[Piece]) -> Vec<Row> {
         let bottom = row.iter().map(|p| p.rect[3]).fold(f32::MIN, f32::max);
         let entry = match open.take().filter(goes_on) {
             Some(start) => Row { title: format!("{} {title}", start.title), span: [start.span[0], bottom], ..start },
-            None => Row { title: title.to_owned(), number: None, page, left: row[0].rect[0], span: [row[0].rect[1], bottom] },
+            None => Row { title: with_one(title), number: None, page, left: row[0].rect[0], span: [row[0].rect[1], bottom] },
         };
         match last {
             // One in roman numerals leads to the front matter, which is numbered apart.
@@ -402,7 +408,7 @@ mod tests {
         let shape: Vec<(&str, usize, usize, bool)> = printed.toc.iter().map(|e| (e.title.as_str(), e.depth, e.page, e.point)).collect();
         let expected = [
             ("CHAPTER I Made Up Things", 0, 2, true),
-            ("§l. First Ones", 1, 3, true),
+            ("§1. First Ones", 1, 3, true),
             ("§2. Second Ones", 1, 4, true),
             ("Exercises", 1, 4, false),
             ("CHAPTER II More of Them", 0, 5, true),
