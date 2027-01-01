@@ -387,7 +387,7 @@ impl<'de> Deserialize<'de> for OverviewZoom {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OverviewMark {
-    /// A tint over the text and, except for a bibliography entry, on to the edges of the overview.
+    /// A tint over the text.
     Band,
     /// An outline around the text.
     Box,

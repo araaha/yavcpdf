@@ -25,7 +25,7 @@ use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::image::{self, Goal, Source};
 use crate::keymap::{Action, Bound};
 use crate::loading::Task;
-use crate::overview::{Band, entry_band, line_place};
+use crate::overview::{Band, text_place};
 use crate::panel::Picker;
 use crate::protect::{Job, Security};
 use crate::repeat::{self, Deed, Plan, Repeat};
@@ -1757,8 +1757,7 @@ impl App {
                 let y = self.doc.layout.shown_dest_y(page, Some(point[0]), Some(point[1]));
                 self.jump_to_point(Anchor { page, y, x: self.view.x })
             }
-            // Each place is the top of a line, so its band covers that line: a heading's is taller than a caption's. A
-            // citation's covers the whole entry.
+            // Each place is the top of a line, and a citation's is the start of its whole entry.
             Landing::Overview => {
                 let cited = matches!(reference, Reference::Citation(_));
                 let line = |&(page, [x, y]): &(usize, [f32; 2])| {
@@ -1842,8 +1841,8 @@ impl App {
         // On the link's own page the text under the link reads as it does, and is not what it names.
         let elsewhere = |line: &Line| page != link.page || !line.glyphs.iter().any(|g| under.contains(g));
         let lines: Vec<_> = lines_of(target).into_iter().filter(elsewhere).filter_map(boxed).collect();
-        let (rect, direction) = heading_named(&entry, &lines)?;
-        let (y, band) = line_place(&self.doc.layout, page, rect, direction);
+        let (rect, _) = heading_named(&entry, &lines)?;
+        let (y, band) = text_place(&self.doc.layout, page, rect);
         Some((page, y, Some(band)))
     }
 
@@ -1856,8 +1855,8 @@ impl App {
         let reference = reference_under(&lines_of(text), &under)?;
         // The band is over the caption's own box: snapping to its corner again can take an overlapping line above.
         let text = self.doc.text.get(*page)?.as_ref()?;
-        let (rect, direction) = line_box(text, caption_on(&reference, &lines_of(text))?)?;
-        let (y, band) = line_place(&self.doc.layout, *page, rect, direction);
+        let (rect, _) = line_box(text, caption_on(&reference, &lines_of(text))?)?;
+        let (y, band) = text_place(&self.doc.layout, *page, rect);
         Some((*page, y, Some(band)))
     }
 
@@ -1883,13 +1882,12 @@ impl App {
         let lines = lines_of(text);
         let first = lines.iter().position(|line| [line.x, line.y] == at)?;
         let (rect, direction) = line_box(text, &lines[first])?;
-        let layout = &self.doc.layout;
-        let (y, band) = if direction == [1.0, 0.0] {
-            let boxed = lines[first..].iter().filter_map(|line| Some((line.text.as_str(), line_box(text, line)?.0)));
-            entry_band(layout, page, entry_box(boxed)?)
+        let rect = if direction == [1.0, 0.0] {
+            entry_box(lines[first..].iter().filter_map(|line| Some((line.text.as_str(), line_box(text, line)?.0))))?
         } else {
-            line_place(layout, page, rect, direction)
+            rect
         };
+        let (y, band) = text_place(&self.doc.layout, page, rect);
         Some((page, y, Some(band)))
     }
 
@@ -1910,8 +1908,8 @@ impl App {
         };
         let layout = &self.doc.layout;
         match line {
-            Some((rect, direction)) => {
-                let (y, band) = line_place(layout, page, rect, direction);
+            Some((rect, _)) => {
+                let (y, band) = text_place(layout, page, rect);
                 (y, Some(band))
             }
             None => (layout.shown_spot_y(page, spot.x, spot.y, spot.rect), None),

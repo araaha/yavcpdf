@@ -415,12 +415,9 @@ so you can read a figure or a citation without losing your place. It finds the
 same targets as smart jump.
 
 Open it with <kbd>g</kbd> <kbd>o</kbd> and a hint, or a right click. The place
-it points to is marked by a band through the window over its line of text.
-The band is as thick as the line, so a heading gets a thicker band than a
-caption. For a link to a figure, table, algorithm or listing, the band marks
-its caption line when the caption is on that page, and <kbd>Enter</kbd> goes
-there. When the line runs down the screen, as on a page turned a quarter,
-the band runs down the window.
+it points to is marked by a band over its line of text, and no wider than that
+text. For a link to a figure, table, algorithm or listing, the band marks its
+caption line when the caption is on that page, and <kbd>Enter</kbd> goes there.
 
 For a citation such as `[12]`, the whole entry is marked, not just its first
 line. An entry that continues in the next column or on the next page is marked

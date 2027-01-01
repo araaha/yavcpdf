@@ -3150,7 +3150,7 @@ mod render_ahead_tests {
         // The link points above the entry, at the heading.
         for (name, link) in [("cite-link", Some(([70.0, 696.0, 100.0, 712.0], 1, Some(552.0)))), ("cite-smart", None)] {
             let (page, y, band) = first_overview_place(name, text_pdf(&[from, list], link));
-            let Some(Band::Entry(entry)) = band else { panic!("{name}: {band:?}") };
+            let Some(Band::Over(entry)) = band else { panic!("{name}: {band:?}") };
             assert_eq!(page, 1, "{name}");
             // As shown, y runs down: from above the first baseline to below the third, short of the next entry's.
             assert!(y < 792.0 - 500.0 && y > 792.0 - 540.0, "{name}: starts at {y}");
@@ -3165,7 +3165,7 @@ mod render_ahead_tests {
         let section: &[(f32, f32, &str)] = &[(72.0, 500.0, "2. Methods"), (72.0, 486.0, "The text of the section.")];
         let (page, _, band) = first_overview_place("section", text_pdf(&[from, section], None));
         assert_eq!(page, 1);
-        assert!(matches!(band, Some(Band::Across(_))), "{band:?}");
+        assert!(matches!(band, Some(Band::Over(_))), "{band:?}");
     }
 
     #[test]

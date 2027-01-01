@@ -55,13 +55,10 @@ upper half. Set 100 to put targets at the top of the window instead.
 **`overview.mark`** (default `"band"`) is how the overview marks the place it
 shows.
 
-- `"band"` tints the line of text from one side of the overview to the other. For
-  a citation such as `[12]` it tints the whole entry, and only as wide as the
-  entry.
-- `"box"` draws an outline around just the text, in the theme's `ui_accent`
-  colour.
+- `"band"` tints the text.
+- `"box"` draws an outline around the text, in the theme's `ui_accent` colour.
 
-Where no line of text is found, both mark a strip across the overview.
+On a page with no text, such as a scan, both mark a strip across the overview.
 
 **`view.image_dpi`** (default 600, from 36 to 1200) is the resolution of the
 image <kbd>Y</kbd> copies of a [visual block or a selection](features.md#copying-an-image).
