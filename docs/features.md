@@ -367,6 +367,11 @@ equation with that number:
 You land where `view.jump_position` says, the middle of the window by default.
 <kbd>Alt</kbd>+<kbd>O</kbd> takes you back.
 
+In a PDF whose table of contents was read from printed page numbers, a chapter or
+section is found by those. `Section 2` is then the one in the chapter you are in,
+and on the contents page it is the one on that line. This can go wrong where the
+text means another chapter or another book, as in `Section 2 of Chapter IV`.
+
 > [!NOTE]
 > Smart jump makes a good guess, not a certain one. It misses a reference split
 > over two lines, and a scanned document has no text to read.
@@ -474,9 +479,16 @@ bookmarks. It opens with the entry you are in highlighted, in the middle.
 - The wheel scrolls the list.
 - <kbd>Tab</kbd>, <kbd>q</kbd>, <kbd>Esc</kbd> or a click outside closes it.
 
-A PDF without bookmarks, such as a Google Docs export, gets one from its printed
-contents pages, as long as their entries are links. A PDF with neither has no
-table of contents.
+A PDF without bookmarks gets one from its printed contents pages:
+
+- If the entries there are links, as in a Google Docs export, it uses the links.
+- If they are not, as in a scanned book, it uses the page numbers printed beside
+  them. This needs text in the scan, a page headed "Contents", and headings that
+  mostly read the same in the book as they do there. Some entries can still be a
+  page or so off. Entries with a page number such as `vii` are left
+  out. The table is ready once the whole document has been read.
+
+A PDF with none of these has no table of contents.
 
 ## Annotations
 

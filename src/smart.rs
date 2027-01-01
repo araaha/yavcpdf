@@ -920,7 +920,12 @@ pub fn statements_on<'a>(reference: &Reference, lines: &'a [Line]) -> Vec<&'a Li
 
 /// Whether a line starts with a label and its number, such as "Chapter 1" or "Figure 3".
 pub fn opens_with_label(line: &str) -> bool {
-    labelled(&words_of(line), 0).is_some()
+    opening_label(line).is_some()
+}
+
+/// What the label and number a line starts with name, if it does.
+pub fn opening_label(line: &str) -> Option<Reference> {
+    labelled(&words_of(line), 0).map(|(found, _)| found.reference)
 }
 
 /// What follows the label of a line that reads like the start of a caption, such as "Figure 3: A curve". `None` for any other

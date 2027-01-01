@@ -709,8 +709,8 @@ impl HotbarState {
 /// What is under way or showing in the document on screen, all dropped when it is switched or reloaded.
 #[derive(Default)]
 pub struct Transient {
-    /// A reference waiting for the text of every page, to look up what it points at.
-    pub smart: Option<(Reference, Landing)>,
+    /// A reference waiting for the text of every page, to look up what it points at, and where it is written.
+    pub smart: Option<(Reference, (usize, [f32; 2]), Landing)>,
     /// The table of contents was asked for while its printed pages were still being read.
     pub toc_waiting: bool,
     /// The PDF's own note (an index into `doc.notes`) picked by hint or click, shown until cancelled.
@@ -1274,7 +1274,7 @@ impl App {
     }
 
     /// Whether something is unfinished that switching documents would lose: a mode's, or a line being drawn.
-    fn holds_load(&self) -> bool {
+    pub fn holds_load(&self) -> bool {
         holds_load(&self.mode) || self.transient.stroke.is_some()
     }
 
@@ -1652,10 +1652,11 @@ impl App {
         }
     }
 
-    /// Whether a search or a reference jump waits for the text of the whole document.
+    /// Whether a search or a reference jump, or the table of contents, waits for the text of the whole document.
     fn waiting_for_text(&self) -> bool {
         self.search.as_ref().is_some_and(|s| !s.is_complete())
             || self.transient.smart.is_some()
+            || self.transient.toc_waiting && self.doc.contents.is_empty()
             || matches!(&self.mode, Mode::Hint(h) if h.purpose == crate::hint::Purpose::References)
     }
 
@@ -1880,9 +1881,10 @@ impl eframe::App for App {
         self.glide_block(&ctx);
         self.wheel(&ctx, &events);
         self.pump_search();
-        self.pump_smart();
         self.pump_structure();
+        // The printed contents tell where a reference leads.
         self.pump_contents();
+        self.pump_smart();
         self.pump_chooser(&ctx);
         let load_held = self.pump_load(&ctx);
         self.pump_form(&ctx);
@@ -2929,6 +2931,7 @@ mod render_ahead_tests {
     fn contents_app(name: &str) -> (App, egui::Context, PathBuf) {
         let (mut app, ctx, data) = framed_app(name);
         app.finish_structure();
+        app.doc.read_contents();
         app.doc.toc = (0..100)
             .map(|i| TocEntry { title: format!("Entry {i}"), depth: 0, page: i * 3 / 100, x: None, y: 0.0, rect: None, point: false })
             .collect();
@@ -3167,6 +3170,35 @@ mod render_ahead_tests {
         let place = app.overview.as_ref().unwrap().places[0];
         let _ = std::fs::remove_dir_all(data);
         place
+    }
+
+    #[test]
+    fn printed_contents_without_links_open_as_the_contents_and_lead_to_their_pages() {
+        // Page 1 is the second page, and both chapters have a section 1.
+        let rows = ["Chapter 1 Circles", "1. Around Them", "Chapter 2 Squares", "1. Corners", "Index"];
+        let numbers = ["1", "2", "3", "4", "5"];
+        let row = |i: usize| 650.0 - 20.0 * i as f32;
+        let titles = rows.iter().enumerate().map(|(i, title)| (72.0, row(i), *title));
+        let listed = titles.chain(numbers.iter().enumerate().map(|(i, number)| (500.0, row(i), *number)));
+        let contents: Vec<(f32, f32, &str)> = std::iter::once((72.0, 700.0, "Contents")).chain(listed).collect();
+        let heading = |title| [(72.0, 600.0, title)];
+        let [circles, around, squares, corners, index] =
+            [heading("Circles"), heading("1. Around Them"), heading("Squares"), heading("1. Corners"), heading("Index")];
+        let (mut app, ctx, data) = app_on("printed-contents", text_pdf(&[&contents, &circles, &around, &squares, &corners, &index], None));
+        app.run(&ctx, Action::ToggleToc, None);
+        // They don't take the place of a search being typed meanwhile.
+        app.run(&ctx, Action::SearchForward, None);
+        frames_until(&mut app, &ctx, |app| !app.doc.toc.is_empty(), |_| {});
+        assert!(matches!(app.mode, super::Mode::Bar(_)));
+        app.mode = super::Mode::Normal;
+        frames_until(&mut app, &ctx, |app| matches!(app.mode, super::Mode::Toc(_)), |_| {});
+        assert_eq!(app.doc.toc.iter().map(|e| (e.depth, e.page)).collect::<Vec<_>>(), [(0, 1), (1, 2), (0, 3), (1, 4), (0, 5)]);
+        app.mode = super::Mode::Normal;
+        let on_chapter = app.view.transform(&app.doc.layout, 0).point([90.0, 792.0 - row(2) - 4.0]);
+        app.follow_at(&ctx, on_chapter, super::Landing::Overview);
+        frames_until(&mut app, &ctx, |app| app.overview.is_some(), |_| {});
+        assert_eq!(app.overview.as_ref().unwrap().places[0].0, 3);
+        let _ = std::fs::remove_dir_all(data);
     }
 
     #[test]

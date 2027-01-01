@@ -17,9 +17,11 @@ use pdfcraft_render::{
 use crate::config::Theme;
 use crate::contents::{Row, contents_rows, entries};
 use crate::form::FormInfo;
+use crate::printed::{self, Printed};
 use crate::smart::{Line, Written, labelled_equations, lines_of, written_on};
 use crate::text::PageText;
 use crate::view::Layout;
+use crate::whole::pieces;
 
 /// An outline entry, flattened for the table of contents.
 #[derive(Clone, Debug, PartialEq)]
@@ -237,6 +239,10 @@ pub struct Doc {
     /// The printed contents to read `toc` from once their text is here, for a document with no
     /// outline. Empty when there are none, or they have been read.
     pub contents: Vec<Row>,
+    /// Whether the page numbers in the printed contents are still to be read, for a document with no links there either.
+    printed_unread: bool,
+    /// What they come to.
+    pub printed: Printed,
     /// Each page's links to places in the document, in page points.
     pub internal_links: Vec<Vec<[f32; 4]>>,
     /// The text annotations the PDF carries, to read.
@@ -558,6 +564,8 @@ impl Doc {
             layout,
             toc: Vec::new(),
             contents: Vec::new(),
+            printed_unread: false,
+            printed: Printed::default(),
             password,
             drawing: OnceCell::new(),
             equations: std::collections::HashSet::new(),
@@ -611,6 +619,7 @@ impl Doc {
         let mut toc = Vec::new();
         flatten(&info.outline, &info.pages, 0, &mut toc);
         self.contents = if toc.is_empty() { contents_rows(link_rows(&info)) } else { Vec::new() };
+        self.printed_unread = toc.is_empty() && self.contents.is_empty();
         self.toc = toc;
         self.internal_links = internal_links(&info);
         self.notes = pdf_notes(&info);
@@ -738,13 +747,25 @@ impl Doc {
         self.source.path()
     }
 
-    /// Whether the text of the printed contents is here.
+    /// Whether the printed contents are still to be read.
+    pub fn contents_waiting(&self) -> bool {
+        self.printed_unread || !self.contents.is_empty()
+    }
+
+    /// Whether they are, and the text that takes is here: of their pages, or with no links there, of the whole document.
     pub fn contents_ready(&self) -> bool {
-        !self.contents.is_empty() && self.contents.iter().all(|r| self.text.get(r.page).is_some_and(Option::is_some))
+        let here = |page: usize| self.text.get(page).is_some_and(Option::is_some);
+        if self.printed_unread { self.all_lines().is_some() } else { !self.contents.is_empty() && self.contents.iter().all(|r| here(r.page)) }
     }
 
     /// Turns the printed contents into the table of contents.
     pub fn read_contents(&mut self) {
+        if std::mem::take(&mut self.printed_unread) {
+            let pieces_of = |page: usize| self.text.get(page).and_then(Option::as_ref).map(|text| pieces(text)).unwrap_or_default();
+            self.printed = printed::read(&self.lines, pieces_of);
+            self.toc.clone_from(&self.printed.toc);
+            return;
+        }
         let rows = std::mem::take(&mut self.contents);
         self.toc = entries(&rows, |page| self.text.get(page).cloned().flatten());
     }

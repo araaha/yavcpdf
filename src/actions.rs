@@ -655,7 +655,7 @@ impl App {
         if !self.finish_structure() {
             return;
         }
-        if !self.doc.contents.is_empty() {
+        if self.doc.contents_waiting() {
             self.transient.toc_waiting = true;
             self.say("reading the contents pages");
             return;
@@ -667,9 +667,12 @@ impl App {
     pub fn pump_contents(&mut self) {
         if self.doc.contents_ready() {
             self.doc.read_contents();
-            if std::mem::take(&mut self.transient.toc_waiting) && !matches!(self.mode, Mode::Password(_)) {
-                self.open_toc();
-            }
+        }
+        // They can come long after they were asked for, and then wait for what is being typed.
+        let busy = self.holds_load() || matches!(self.mode, Mode::Password(_));
+        if self.transient.toc_waiting && !self.doc.contents_waiting() && !busy {
+            self.transient.toc_waiting = false;
+            self.open_toc();
         }
     }
 
@@ -1731,9 +1734,10 @@ impl App {
     // Smart jump.
 
     /// Follows a reference, once the text of every page is in.
-    pub fn smart_follow(&mut self, reference: Reference, landing: Landing) {
+    /// `from` is the page and the point on it where the reference is written.
+    pub fn smart_follow(&mut self, reference: Reference, from: (usize, [f32; 2]), landing: Landing) {
         self.say(format!("looking for {}", reference.describe()));
-        self.transient.smart = Some((reference, landing));
+        self.transient.smart = Some((reference, from, landing));
     }
 
     /// Looks up the waiting reference if the text has arrived.
@@ -1742,8 +1746,9 @@ impl App {
             return;
         }
         let Some(pages) = self.doc.all_lines() else { return };
-        let Some((reference, landing)) = self.transient.smart.take() else { return };
-        let places = find_definitions(&reference, pages);
+        let Some((reference, from, landing)) = self.transient.smart.take() else { return };
+        let mut places = find_definitions(&reference, pages);
+        self.doc.printed.put_first(&reference, from, &mut places);
         if places.is_empty() {
             self.say(format!("nothing found for {}", reference.describe()));
             return;
@@ -2082,7 +2087,7 @@ impl App {
             references_in(&line.text).into_iter().find(|f| f.range.contains(&at))
         });
         match found {
-            Some(found) => self.smart_follow(found.reference, landing),
+            Some(found) => self.smart_follow(found.reference, (page, at), landing),
             None => self.say("no reference here"),
         }
     }
@@ -2882,7 +2887,8 @@ impl App {
             TargetKind::Reference(index) => {
                 self.mode = Mode::Normal;
                 if let Some(reference) = self.hint_references.get(index).cloned() {
-                    self.smart_follow(reference, landing);
+                    let [left, top, right, bottom] = target.rect;
+                    self.smart_follow(reference, (target.page, [(left + right) / 2.0, (top + bottom) / 2.0]), landing);
                 }
             }
             TargetKind::Word(first, last) => {
