@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::text::PageText;
+use crate::whole::is_mark;
 
 /// The kinds of thing a document numbers and refers to by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -267,10 +268,12 @@ fn is_down(direction: [f32; 2]) -> bool {
     direction[1].abs() >= STRAIGHT
 }
 
-/// The box `[x0, y0, x1, y1]` of each line of a page, in page points, with the direction most of its glyphs are written
-/// in: across, down, or else slanted.
+/// The box `[x0, y0, x1, y1]` of each line of a page that a destination can point at, in page points, with the direction most
+/// of its glyphs are written in: across, down, or else slanted. Lines of only symbols are left out: a tall bracket is a line
+/// of its own, and starts above the line of text it is in. One with a mark such as `(∗)` is kept, as it can label an equation.
 pub fn line_boxes(text: &PageText) -> Vec<([f32; 4], [f32; 2])> {
-    lines_of(text).iter().filter_map(|line| line_box(text, line)).collect()
+    let worded = |line: &&Line| line.text.contains(|c: char| c.is_alphanumeric() || is_mark(c));
+    lines_of(text).iter().filter(worded).filter_map(|line| line_box(text, line)).collect()
 }
 
 /// The box and direction of one `line` of `text`, as [`line_boxes`] has them.

@@ -3057,6 +3057,16 @@ mod render_ahead_tests {
         let _ = std::fs::remove_dir_all(data);
     }
 
+    #[test]
+    fn the_overview_of_a_link_just_above_a_line_passes_over_its_tall_brackets() {
+        // A bracket taller than its line is a line of its own, a little higher. The link's text names nothing.
+        let target: &[(f32, f32, &str)] = &[(200.0, 309.0, "\\)"), (72.0, 300.0, "The index of the subgroup is finite.")];
+        let pdf = text_pdf(&[&[(72.0, 700.0, "as shown here")], target], Some(([70.0, 696.0, 160.0, 712.0], 1, Some(312.0))));
+        let (page, y, _) = overview_of_a_link("tall-bracket", pdf);
+        assert_eq!(page, 1);
+        assert!(y > 792.0 - 315.0 && y < 792.0 - 300.0, "the line of text is marked, not the bracket at {y}");
+    }
+
     /// Opens the overview on a `/Fit` link to the second of two pages, over `from`, a line at (72, 700) of the first, and
     /// gives the place's page and y and how many bands a frame then paints.
     fn overview_of_a_fit_link(name: &str, from: &str, right: f32, target: &[(f32, f32, &str)]) -> (usize, f32, usize) {
