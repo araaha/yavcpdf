@@ -34,7 +34,7 @@ use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
     Kind, Line, LinkCheck, Reference, caption_on, check_link, definitions_on, entry_box, entry_on, equation_on, find_definitions, heading_named,
     is_redirectable, is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, numbers_item, places_of, reference_under, references_in,
-    snap_line, touches,
+    snap_line, statements_on, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::textobj::{self, Selected};
@@ -1887,6 +1887,25 @@ impl App {
         Some(self.marked(*page, whole))
     }
 
+    /// The first line of the theorem, lemma, definition or the like a link's text names, if it is close to the spot the link
+    /// points at, or anywhere on the page when the link names only that. Needs the text of those two pages only.
+    fn statement_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
+        let link = self.doc.info.links.get(index)?;
+        let LinkTarget::Page(page, dest) = &link.target else { return None };
+        let (text, under) = self.glyphs_under(link)?;
+        let reference = reference_under(&lines_of(text), &under)?;
+        let spot = dest_spot(self.doc.info.pages.get(*page)?, *dest);
+        let text = self.doc.text.get(*page)?.as_ref()?;
+        // On the link's own page, the line with the link itself is not what it names.
+        let elsewhere = |line: &Line| *page != link.page || !line.glyphs.iter().any(|g| under.contains(g));
+        let lines: Vec<Line> = lines_of(text).into_iter().filter(elsewhere).collect();
+        let boxes = statements_on(&reference, &lines).into_iter().filter_map(|line| line_box(text, line)).map(|(rect, _)| rect);
+        let off = |rect: &[f32; 4]| spot.y.map_or(0.0, |y| (rect[1] - y).abs());
+        // As far as a spot snaps to a line below it.
+        let near = boxes.filter(|rect| off(rect) <= 3.0 * (rect[3] - rect[1]));
+        Some(self.marked(*page, near.min_by(|a, b| off(a).total_cmp(&off(b)))?))
+    }
+
     /// The page, and the point on it, of the first line of the bibliography entry a link's text cites, if it is on the page the
     /// link points to: the spot such a link gives can be more than a line above its entry. Needs the text of those two pages only.
     fn cited_line(&self, index: usize) -> Option<(usize, [f32; 2])> {
@@ -2000,6 +2019,7 @@ impl App {
         }
         match self
             .caption_place(index)
+            .or_else(|| self.statement_place(index))
             .or_else(|| self.cited_line(index).and_then(|(page, at)| self.entry_at(page, at)))
             .or_else(|| self.linked_equation(index))
             .or_else(|| self.footnote_place(index))

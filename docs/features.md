@@ -424,6 +424,7 @@ it points to is marked by a band over its text, and no wider than that text.
 - A numbered equation is marked at its full height, without its number.
 - A figure, table, algorithm or listing has its whole caption marked, when the
   caption is on that page, and <kbd>Enter</kbd> goes there.
+- A theorem, lemma, definition or similar has its first line marked.
 - A footnote is marked with all its lines on that page, when you open the link
   on its raised number or symbol.
 

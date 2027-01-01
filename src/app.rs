@@ -3067,6 +3067,17 @@ mod render_ahead_tests {
         assert!(y > 792.0 - 315.0 && y < 792.0 - 300.0, "the line of text is marked, not the bracket at {y}");
     }
 
+    #[test]
+    fn the_overview_of_a_link_to_a_lemma_marks_the_line_it_starts_on() {
+        // The link points into the end of the line above, and a sentence further up has a line that starts like the lemma.
+        let target: &[(f32, f32, &str)] =
+            &[(72.0, 600.0, "Lemma 3.4. Next we turn to"), (72.0, 310.0, "A line close above"), (72.0, 300.0, "Lemma 3.4. The index is finite.")];
+        let pdf = text_pdf(&[&[(72.0, 700.0, "Lemma 3.4 is subtler")], target], Some(([70.0, 696.0, 125.0, 712.0], 1, Some(314.0))));
+        let (page, y, _) = overview_of_a_link("lemma", pdf);
+        assert_eq!(page, 1);
+        assert!(y > 792.0 - 315.0 && y < 792.0 - 300.0, "the lemma is marked, not the line at {y}");
+    }
+
     /// Opens the overview on a `/Fit` link to the second of two pages, over `from`, a line at (72, 700) of the first, and
     /// gives the place's page and y and how many bands a frame then paints.
     fn overview_of_a_fit_link(name: &str, from: &str, right: f32, target: &[(f32, f32, &str)]) -> (usize, f32, usize) {

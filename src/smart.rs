@@ -843,6 +843,17 @@ pub fn caption_on<'a>(reference: &Reference, lines: &'a [Line]) -> Option<&'a Li
     found.filter_map(|line| Some((rank(line)?, line))).min_by_key(|(rank, _)| *rank).map(|(_, line)| line)
 }
 
+/// The lines among one page's `lines` that can start the theorem, lemma, definition or the like `reference` names, likeliest
+/// first. None for other kinds. A sentence wrapped to start a line with the same label can be one of them.
+pub fn statements_on<'a>(reference: &Reference, lines: &'a [Line]) -> Vec<&'a Line> {
+    use Kind::{Corollary, Definition, Example, Lemma, Proposition, Remark, Theorem};
+    let Reference::Labelled { kind: Theorem | Lemma | Proposition | Corollary | Definition | Remark | Example, .. } = reference else {
+        return Vec::new();
+    };
+    let on_page: Vec<(usize, &Line)> = lines.iter().map(|line| (0, line)).collect();
+    definition_lines(reference, &on_page).into_iter().filter_map(|i| lines.get(i)).collect()
+}
+
 /// Whether a line starts with a label and its number, such as "Chapter 1" or "Figure 3".
 pub fn opens_with_label(line: &str) -> bool {
     labelled(&words_of(line), 0).is_some()
