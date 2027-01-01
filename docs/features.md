@@ -349,6 +349,10 @@ its number first too, as in `1.2 Theorem.`
 
 A month and a year on their own, such as `May 2020`, are read as a date, not a reference.
 
+Most intervals and lists of values, such as `[0, 1]`, `[1, n]` and `[1, ∞]`, get
+no hint. `[1, 2]` can be an interval or two citations. It is read as citations,
+unless `∈` or the word "interval" comes right before it.
+
 An equation is found by its number at the end of a line. The number must be on
 a line of its own, or set clearly further apart than the line's other words. A
 number written right after the equation, as close as a word space, is missed.

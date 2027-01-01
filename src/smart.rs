@@ -528,6 +528,42 @@ fn bracketed(key: String, alone: bool) -> Reference {
     if sectioned { Reference::Labelled { kind: Kind::Section, number: key } } else { Reference::Citation(key) }
 }
 
+/// Whether what is in a pair of brackets is an interval or a list of values, such as `0, 1`, `1, ∞`, `1, n` or `1.2, 3.4`,
+/// and not the keys of a bibliography, which are numbered from 1. What follows a key can be a place in that work, as in
+/// `12, A` and `3, Ch. 2, 3`. `1, 2` can be either, so it is not one here.
+fn is_maths(inside: &str) -> bool {
+    let items: Vec<&str> = inside.split([',', ';']).map(str::trim).collect();
+    let Some((first, rest)) = items.split_first() else { return false };
+    let number = |item: &str| is_number(item) && item.starts_with(|c: char| c.is_ascii_digit());
+    let zero = items.contains(&"0") || first.split(['.', '-', '–']).next().is_some_and(|part| part.starts_with('0') && number(part));
+    let signed = |item: &&str| item.starts_with(['-', '−', '–', '+', '±', '∞', '…', '.']);
+    let low = || matches!(*first, "1" | "2") && rest.iter().any(|i| is_variable(i)) && rest.iter().all(|i| number(i) || is_variable(i));
+    let decimal = |item: &&str| number(item) && item.contains('.');
+    let repeated = || items.iter().all(|i| number(i)) && items.iter().enumerate().any(|(at, item)| items[..at].contains(item));
+    let listed = !rest.is_empty() && (is_variable(first) || low() || items.iter().all(decimal) || repeated());
+    zero || listed || items.iter().any(signed)
+}
+
+/// Whether an item is a variable, or starts with one: `x`, `T`, `x0`, `n-1`. A capital that is also a small Roman numeral
+/// is left out, as it may be the chapter in `[1, I]`.
+fn is_variable(item: &str) -> bool {
+    let mut chars = item.chars();
+    let Some(letter) = chars.next().filter(|c| c.is_alphabetic()) else { return false };
+    match chars.next() {
+        None => !"IVX".contains(letter),
+        Some(next) => letter.is_lowercase() && (next.is_ascii_digit() || "+-−–*/".contains(next)),
+    }
+}
+
+/// Whether the text before a bracket says that the two items in it are an interval, as in "x ∈ [1, 2]" and "the interval
+/// [1, 2]". A single one is a citation, as in "a confidence interval [12]".
+fn is_called_interval(before: &[char], inside: &str) -> bool {
+    let before: String = before.iter().collect();
+    let word = before.split_whitespace().next_back().unwrap_or_default();
+    let called = word.ends_with('∈') || matches!(word.to_lowercase().as_str(), "interval" | "intervals");
+    called && inside.split([',', ';']).count() == 2
+}
+
 /// The items of `[1, 2]` and `[Knu84]`, each a reference of its own.
 fn brackets(line: &str) -> Vec<Found> {
     const LONGEST: usize = 48;
@@ -538,6 +574,11 @@ fn brackets(line: &str) -> Vec<Found> {
         at = open + 1;
         let close = chars.iter().skip(at).take(LONGEST).position(|c| *c == ']').map(|p| p + at);
         let Some(close) = close else { continue };
+        let inside: String = chars[at..close].iter().collect();
+        if is_maths(&inside) || is_called_interval(&chars[..open], &inside) {
+            at = close + 1;
+            continue;
+        }
         let mut start = at;
         for end in (at..=close).filter(|i| *i == close || matches!(chars.get(*i), Some(',' | ';'))) {
             let item: String = chars.get(start..end).unwrap_or(&[]).iter().collect();
@@ -1499,6 +1540,22 @@ mod tests {
         assert_eq!(refs("[Knu84] shows"), [citation("Knu84")]);
         assert_eq!(refs("[3-5] and [6–9]"), [citation("3"), citation("6")]);
         assert!(refs("the interval [a, b] and [see below]").is_empty());
+    }
+
+    #[test]
+    fn intervals_and_lists_of_values_are_no_citations() {
+        for line in ["on [0,1] and [0, t]", "[1, ∞]", "[−1, 1]", "[1, n]", "[1, n-1]", "[x0, x1]", "[1, . . . , 9]", "[1.2, 3.4]", "[1, 1, 2]"] {
+            assert!(refs(line).is_empty(), "{line}: {:?}", refs(line));
+        }
+        assert!(refs("for x ∈ [1, 2], the interval [3, 4]").is_empty());
+        let citation = |k: &str| Reference::Citation(k.to_owned());
+        assert_eq!(refs("in [1, 2] and [10, 20]"), ["1", "2", "10", "20"].map(citation));
+        assert_eq!(refs("a confidence interval [12]"), [citation("12")]);
+        // The place in the cited work can look like a value, or be a reference too.
+        for line in ["[7, II §6]", "[7, Ch. 4]", "[1, I]", "[7, 27A, B]", "[7, Ch. 3, §§2, 7]", "[7, s53, 60]", "[7, A]"] {
+            let key = line.trim_start_matches('[').split(',').next().unwrap();
+            assert!(refs(line).contains(&citation(key)), "{line}: {:?}", refs(line));
+        }
     }
 
     #[test]
