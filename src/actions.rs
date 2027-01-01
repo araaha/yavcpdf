@@ -32,9 +32,9 @@ use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Kind, Line, LinkCheck, Reference, caption_on, check_link, definitions_on, entry_box, entry_on, equation_on, find_definitions, heading_named,
-    is_redirectable, is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, numbers_item, places_of, reference_under, references_in,
-    snap_line, statements_on, touches,
+    Kind, Line, LinkCheck, Reference, Written, caption_on, check_link, definitions_on, entry_box, entry_on, equation_on, find_definitions,
+    heading_named, is_redirectable, is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, numbers_item, places_of, reference_under,
+    references_in, snap_line, statements_on, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::textobj::{self, Selected};
@@ -1736,12 +1736,12 @@ impl App {
 
     /// Looks up the waiting reference if the text has arrived.
     pub fn pump_smart(&mut self) {
-        if self.transient.smart.is_none() || self.doc.text.iter().any(Option::is_none) {
+        if self.transient.smart.is_none() {
             return;
         }
+        let Some(pages) = self.doc.all_lines() else { return };
         let Some((reference, landing)) = self.transient.smart.take() else { return };
-        let pages: Vec<Vec<Line>> = self.doc.text.iter().map(|t| t.as_ref().map(|t| lines_of(t)).unwrap_or_default()).collect();
-        let places = find_definitions(&reference, &pages);
+        let places = find_definitions(&reference, pages);
         if places.is_empty() {
             self.say(format!("nothing found for {}", reference.describe()));
             return;
@@ -1797,16 +1797,16 @@ impl App {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(to, _) = &link.target else { return None };
         let (text, under) = self.glyphs_under(link)?;
-        // Cheap checks first: the whole text is read, and every page's lines built, only for a link that names a reference.
-        if under.is_empty() || self.doc.text.iter().any(Option::is_none) {
+        // Cheap checks first: the whole text is looked through only for a link that names a reference.
+        if under.is_empty() {
             return None;
         }
+        let pages = self.doc.all_lines()?;
         let reference = reference_under(&lines_of(text), &under)?;
         if !is_redirectable(&reference) {
             return None;
         }
-        let pages = self.doc.text.iter().map(|t| t.as_ref().map(|t| lines_of(t))).collect();
-        match check_link(pages, link.page, &under, *to) {
+        match check_link(Some(pages), link.page, &under, *to) {
             LinkCheck::Keep => None,
             fix => Some((*to, fix)),
         }
@@ -2331,23 +2331,18 @@ impl App {
         self.doc.text.iter().all(Option::is_some).then_some(&self.doc.equations)
     }
 
-    /// The lines of every page, once its text is in.
-    fn line_pages(&self) -> Vec<Vec<Line>> {
-        self.doc.text.iter().map(|t| t.as_ref().map(|t| lines_of(t)).unwrap_or_default()).collect()
-    }
-
     /// The captions, headings, equation numbers and bibliography entries on the current page, which
     /// need the text of every page to be told from the bibliography's entries, and the references
     /// written on it, so that the places referring to "see [3.5]" are listed from where it is read.
     fn definition_targets(&self, areas: &[(usize, [f32; 4])]) -> (Vec<Target>, Vec<Reference>) {
-        let pages = self.line_pages();
-        let seen = mentioned(&pages);
-        let labelled = self.labelled_equations();
         let (mut targets, mut references) = (Vec::new(), Vec::new());
+        let Some(pages) = self.doc.all_lines() else { return (targets, references) };
+        let seen = mentioned(pages, &self.doc.written);
+        let labelled = self.labelled_equations();
         for (page, area) in areas {
             let Some(text) = self.doc.text[*page].as_ref() else { continue };
             let mut defined = Vec::new();
-            for definition in definitions_on(&pages, *page) {
+            for definition in definitions_on(pages, *page) {
                 let Some(rect) = pages[*page].get(definition.line).and_then(|line| span_rect(text, line, definition.range.clone())) else { continue };
                 defined.push(rect);
                 if hint::intersects(rect, *area) && seen.contains(&definition.reference) {
@@ -2355,16 +2350,15 @@ impl App {
                     references.push(definition.reference);
                 }
             }
-            for line in &pages[*page] {
-                for found in references_in(&line.text) {
-                    if labelled.is_some_and(|set| is_unlabelled_number(&line.text, &found, set)) {
-                        continue;
-                    }
-                    let Some(rect) = span_rect(text, line, found.range.clone()) else { continue };
-                    if hint::intersects(rect, *area) && !defined.iter().any(|d| hint::intersects(*d, rect)) {
-                        targets.push(Target { label: String::new(), page: *page, rect, kind: TargetKind::Reference(references.len()) });
-                        references.push(found.reference);
-                    }
+            for Written { line, found } in &self.doc.written[*page] {
+                let line = &pages[*page][*line];
+                if labelled.is_some_and(|set| is_unlabelled_number(&line.text, found, set)) {
+                    continue;
+                }
+                let Some(rect) = span_rect(text, line, found.range.clone()) else { continue };
+                if hint::intersects(rect, *area) && !defined.iter().any(|d| hint::intersects(*d, rect)) {
+                    targets.push(Target { label: String::new(), page: *page, rect, kind: TargetKind::Reference(references.len()) });
+                    references.push(found.reference.clone());
                 }
             }
         }
@@ -2375,8 +2369,9 @@ impl App {
     /// Shows every place that refers to `reference` as a set to step through with `n` and `N`, and
     /// goes to the first one after here.
     fn list_references(&mut self, reference: &Reference) {
-        let pages = self.line_pages();
-        let matches: Vec<Match> = places_of(&pages, reference)
+        // The labels were shown once every page's text was in, and it stays.
+        let Some(pages) = self.doc.all_lines() else { return };
+        let matches: Vec<Match> = places_of(pages, &self.doc.written, reference)
             .into_iter()
             .filter_map(|m| {
                 let line = pages.get(m.page)?.get(m.line)?;

@@ -17,6 +17,7 @@ use pdfcraft_render::{
 use crate::config::Theme;
 use crate::contents::{Row, contents_rows, entries};
 use crate::form::FormInfo;
+use crate::smart::{Line, Written, labelled_equations, lines_of, written_on};
 use crate::text::PageText;
 use crate::view::Layout;
 
@@ -260,8 +261,12 @@ pub struct Doc {
     /// `render_bytes` opened to read what the pages draw, once they are first needed: opening reads the cross-reference table (and
     /// scans a damaged file whole), which reading each page's drawing should not do again.
     drawing: OnceCell<Option<pdfcraft_cos::Document>>,
-    /// The numbers of the equations labelled on the pages whose text is in, added to as each page's text arrives, so that no
-    /// keypress waits for the whole document to be read; see `smart::labelled_equations`.
+    /// The lines of each page, kept as its text arrives, so that no keypress waits for those of the whole document to be made.
+    /// None for a page whose text is not in yet: see `all_lines`.
+    lines: Vec<Vec<Line>>,
+    /// The references written on each page, kept like `lines`; see `smart::written_on`.
+    pub written: Vec<Vec<Written>>,
+    /// The numbers of the equations labelled on the pages whose text is in, kept like `lines`; see `smart::labelled_equations`.
     pub equations: std::collections::HashSet<String>,
 }
 
@@ -538,6 +543,8 @@ impl Doc {
             render_use: RenderUse::default(),
             text_config: config,
             text: vec![None; info.pages.len()],
+            lines: vec![Vec::new(); info.pages.len()],
+            written: vec![Vec::new(); info.pages.len()],
             structure: Some(structure),
             unread: None,
             own_labels: info.pages.iter().map(|p| p.label.clone()).collect(),
@@ -629,9 +636,19 @@ impl Doc {
             // A page whose text can't be read counts as empty, so nothing waits for it. PdfCraft's text is dropped here, and
             // the compact copy kept.
             let text = done.text.map(|text| PageText::from(&*text)).unwrap_or_default();
-            self.equations.extend(crate::smart::labelled_equations(&crate::smart::lines_of(&text)));
+            let mut lines = lines_of(&text);
+            lines.iter_mut().for_each(Line::shrink);
+            lines.shrink_to_fit();
+            self.equations.extend(labelled_equations(&lines));
+            self.written[page] = written_on(&lines);
+            self.lines[page] = lines;
             *slot = Some(Arc::new(text));
         }
+    }
+
+    /// The lines of every page, once the text of all of them is in.
+    pub fn all_lines(&self) -> Option<&[Vec<Line>]> {
+        self.text.iter().all(Option::is_some).then_some(&self.lines)
     }
 
     /// Gives the text pool the threads it should have at `now` (see `TextWorkers::wanted`). Whether the pool was replaced,

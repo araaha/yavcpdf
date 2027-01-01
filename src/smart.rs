@@ -118,6 +118,27 @@ pub struct Line {
     pub spacing: Option<f32>,
 }
 
+impl Line {
+    /// Gives back the room its lists grew by, for a line that is kept.
+    pub fn shrink(&mut self) {
+        self.text.shrink_to_fit();
+        self.glyphs.shrink_to_fit();
+    }
+}
+
+/// A reference written on a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// The line of the page it is on.
+    pub line: usize,
+    pub found: Found,
+}
+
+/// The references written on a page with these `lines`, in reading order: what `mentioned` and `places_of` look through.
+pub fn written_on(lines: &[Line]) -> Vec<Written> {
+    lines.iter().enumerate().flat_map(|(line, l)| references_in(&l.text).into_iter().map(move |found| Written { line, found })).collect()
+}
+
 /// The line a destination at `y` points at, as an index into each line's box `[x0, y0, x1, y1]`, in page points.
 /// Destinations often sit on the baseline, so a line holds `y` from its top down to about its baseline (the bottom less
 /// a fifth of its height), and of the lines holding `y` the one with the greatest top is taken. Failing that, the line
@@ -802,7 +823,7 @@ pub fn reference_under(lines: &[Line], under: &HashSet<usize>) -> Option<Referen
     best.map(|b| b.1)
 }
 
-/// Checks a link against the text under it. `pages` are the lines of each page, `None` for a page whose text is not in; `under`
+/// Checks a link against the text under it. `pages` are the lines of each page, `None` while the text of any is not in; `under`
 /// holds the glyphs of page `from` whose centres lie inside the link's rectangle, and `to` is the page it points at.
 ///
 /// The link is kept when the text of any page is missing, when no section, figure or table is written under it (other references,
@@ -811,14 +832,14 @@ pub fn reference_under(lines: &[Line], under: &HashSet<usize>) -> Option<Referen
 /// link being right, so a link to a second candidate is never second-guessed), when the first place is on the link's own page, or
 /// when nothing defines the reference anywhere. Only when the reference is defined elsewhere and not on `to` does the link go to
 /// the first definition instead.
-pub fn check_link(pages: Vec<Option<Vec<Line>>>, from: usize, under: &HashSet<usize>, to: usize) -> LinkCheck {
-    let Some(pages) = pages.into_iter().collect::<Option<Vec<_>>>() else { return LinkCheck::Keep };
+pub fn check_link(pages: Option<&[Vec<Line>]>, from: usize, under: &HashSet<usize>, to: usize) -> LinkCheck {
+    let Some(pages) = pages else { return LinkCheck::Keep };
     let Some(lines) = pages.get(from) else { return LinkCheck::Keep };
     let Some(reference) = reference_under(lines, under) else { return LinkCheck::Keep };
     if !is_redirectable(&reference) {
         return LinkCheck::Keep;
     }
-    let places = find_definitions(&reference, &pages);
+    let places = find_definitions(&reference, pages);
     match places.first() {
         Some(&(page, _)) if page != from && !places.iter().any(|p| p.0 == to) => LinkCheck::Redirect { reference, places },
         _ => LinkCheck::Keep,
@@ -1087,42 +1108,40 @@ fn is_definition(line: &Line, found: &Found, listed: bool) -> bool {
     }
 }
 
-/// Everything the document refers to somewhere other than its own label or entry, so that a
-/// definition nothing refers to need not be offered.
-pub fn mentioned(pages: &[Vec<Line>]) -> HashSet<Reference> {
+/// The references `written` on `pages` (each page's `written_on`) that `wanted` takes, in reading order with their pages,
+/// without those that are a thing's own label or entry.
+fn mentions<'a>(pages: &'a [Vec<Line>], written: &'a [Vec<Written>], wanted: impl Fn(&Reference) -> bool) -> Vec<(usize, &'a Written)> {
     let start = bibliography_start(&all_lines(pages));
-    let lines = pages.iter().flatten().enumerate();
-    let found = lines.flat_map(|(at, line)| {
-        let listed = start.is_some_and(|s| at > s);
-        references_in(&line.text).into_iter().filter(move |f| !is_definition(line, f, listed))
-    });
-    found.map(|f| f.reference).collect()
-}
-
-/// Every place that refers to `reference`, in reading order. The label or
-/// entry itself is not one, and neither is a caption or entry of the same name elsewhere.
-pub fn mentions_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
-    let start = bibliography_start(&all_lines(pages));
-    let mut at = 0;
+    let mut before = 0;
     let mut out = Vec::new();
-    for (page, lines) in pages.iter().enumerate() {
-        for (index, line) in lines.iter().enumerate() {
-            let listed = start.is_some_and(|s| at > s);
-            at += 1;
-            for found in references_in(&line.text).into_iter().filter(|f| f.reference == *reference) {
-                if !is_definition(line, &found, listed) {
-                    out.push(Mention { page, line: index, range: found.range });
-                }
-            }
-        }
+    for (page, (lines, written)) in pages.iter().zip(written).enumerate() {
+        let mention = |w: &&Written| {
+            let listed = start.is_some_and(|s| before + w.line > s);
+            wanted(&w.found.reference) && lines.get(w.line).is_some_and(|line| !is_definition(line, &w.found, listed))
+        };
+        out.extend(written.iter().filter(mention).map(|w| (page, w)));
+        before += lines.len();
     }
     out
 }
 
+/// Everything the document refers to somewhere other than its own label or entry, so that a
+/// definition nothing refers to need not be offered.
+pub fn mentioned<'a>(pages: &'a [Vec<Line>], written: &'a [Vec<Written>]) -> HashSet<&'a Reference> {
+    mentions(pages, written, |_| true).into_iter().map(|(_, w)| &w.found.reference).collect()
+}
+
+/// Every place that refers to `reference`, in reading order. The label or
+/// entry itself is not one, and neither is a caption or entry of the same name elsewhere.
+pub fn mentions_of(pages: &[Vec<Line>], written: &[Vec<Written>], reference: &Reference) -> Vec<Mention> {
+    let found = mentions(pages, written, |r| r == reference);
+    found.into_iter().map(|(page, w)| Mention { page, line: w.line, range: w.found.range.clone() }).collect()
+}
+
 /// The places to step through for `reference`: its mentions and, among them in reading order, the
 /// definition that smart jump would pick. Nothing at all when nothing mentions it.
-pub fn places_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
-    let mut out = mentions_of(pages, reference);
+pub fn places_of(pages: &[Vec<Line>], written: &[Vec<Written>], reference: &Reference) -> Vec<Mention> {
+    let mut out = mentions_of(pages, written, reference);
     if out.is_empty() {
         return out;
     }
@@ -1260,6 +1279,22 @@ mod tests {
         // Below the baseline of the heading above, so the next line is meant.
         assert_eq!(top(276.0), Some(308.64));
         assert_eq!(top(607.5), Some(640.14));
+    }
+
+    fn written(pages: &[Vec<Line>]) -> Vec<Vec<Written>> {
+        pages.iter().map(|lines| written_on(lines)).collect()
+    }
+
+    fn mentions_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
+        super::mentions_of(pages, &written(pages), reference)
+    }
+
+    fn places_of(pages: &[Vec<Line>], reference: &Reference) -> Vec<Mention> {
+        super::places_of(pages, &written(pages), reference)
+    }
+
+    fn check_link(pages: Vec<Option<Vec<Line>>>, from: usize, under: &HashSet<usize>, to: usize) -> LinkCheck {
+        super::check_link(pages.into_iter().collect::<Option<Vec<_>>>().as_deref(), from, under, to)
     }
 
     fn find_definition(reference: &Reference, pages: &[Vec<Line>]) -> Option<(usize, f32)> {
@@ -1830,7 +1865,8 @@ mod tests {
     #[test]
     fn only_what_is_referred_to_elsewhere_is_mentioned() {
         let pages = doc(&[&["Figure 3: A plot", "Figure 4: Another", "as Figure 3 shows"]]);
-        let seen = mentioned(&pages);
+        let written = written(&pages);
+        let seen = mentioned(&pages, &written);
         assert!(seen.contains(&label(Kind::Figure, "3")));
         assert!(!seen.contains(&label(Kind::Figure, "4")));
     }
