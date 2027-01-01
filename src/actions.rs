@@ -32,14 +32,16 @@ use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Kind, Line, LinkCheck, Reference, Written, caption_on, check_link, definitions_on, entry_box, entry_on, equation_on, find_definitions,
-    heading_named, is_redirectable, is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, numbers_item, places_of, reference_under,
-    references_in, snap_line, statements_on, touches,
+    Kind, Line, LinkCheck, Reference, Written, caption_on, check_link, definitions_on, dotted_number, entry_box, entry_on, equation_on,
+    find_definitions, heading_named, is_redirectable, is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, numbers_item, places_of,
+    reference_under, references_in, snap_line, statements_on, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::textobj::{self, Selected};
 use crate::view::{Anchor, Layout, normalize_rotation};
-use crate::whole::{block_at, caption_around, caption_block, equation_block, footnote_block, is_mark, next_below, pieces};
+use crate::whole::{
+    block_at, caption_around, caption_block, equation_block, footnote_block, is_mark, next_below, numbered_after, numbered_near, pieces,
+};
 
 /// What picking a place to sign comes to.
 #[derive(Debug, PartialEq)]
@@ -1963,6 +1965,31 @@ impl App {
         self.equation_at(page, at)
     }
 
+    /// What starts with the number a link's text names, such as `2.17`, close to the spot the link points at. A spot at the
+    /// foot of a page can be for what starts the next one. Needs the text of those pages only.
+    fn numbered_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
+        let link = self.doc.info.links.get(index)?;
+        let LinkTarget::Page(page, dest) = &link.target else { return None };
+        let y = dest_spot(self.doc.info.pages.get(*page)?, *dest).y?;
+        let (text, under) = self.glyphs_under(link)?;
+        let linked: Vec<Line> = lines_of(text).into_iter().filter(|line| line.glyphs.iter().any(|g| under.contains(g))).collect();
+        let covered = |line: &Line| line.text.chars().zip(&line.glyphs).filter(|(_, g)| under.contains(g)).map(|(c, _)| c).collect::<String>();
+        let covered = linked.iter().map(covered).collect::<Vec<_>>().join(" ");
+        let number = dotted_number(&covered)?;
+        let pieces_on = |page: usize| Some(pieces(self.doc.text.get(page)?.as_ref()?));
+        let mut here = pieces_on(*page)?;
+        if *page == link.page {
+            // The line with the link itself is not what it names.
+            let own: Vec<[f32; 4]> = linked.iter().filter_map(|line| line_box(text, line)).map(|(rect, _)| rect).collect();
+            here.retain(|p| !own.contains(&p.rect));
+        }
+        if let Some(rect) = numbered_near(&here, number, y) {
+            return Some(self.marked(*page, rect));
+        }
+        let rect = numbered_after(&here, &pieces_on(page + 1)?, number, y)?;
+        Some(self.marked(page + 1, rect))
+    }
+
     /// The equation whose number is in the line at the point `at` of `page`, all its parts.
     fn equation_at(&self, page: usize, at: [f32; 2]) -> Option<(usize, f32, Option<Band>)> {
         let text = self.doc.text.get(page)?.as_ref()?;
@@ -2022,6 +2049,7 @@ impl App {
             .or_else(|| self.statement_place(index))
             .or_else(|| self.cited_line(index).and_then(|(page, at)| self.entry_at(page, at)))
             .or_else(|| self.linked_equation(index))
+            .or_else(|| self.numbered_place(index))
             .or_else(|| self.footnote_place(index))
             .or_else(|| self.link_place(index))
         {

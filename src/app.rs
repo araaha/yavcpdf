@@ -3078,6 +3078,17 @@ mod render_ahead_tests {
         assert!(y > 792.0 - 315.0 && y < 792.0 - 300.0, "the lemma is marked, not the line at {y}");
     }
 
+    #[test]
+    fn the_overview_of_a_link_on_a_bare_number_marks_what_starts_with_it_on_the_next_page_too() {
+        let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "2.17 is subtler")];
+        let foot: &[(f32, f32, &str)] = &[(72.0, 300.0, "Some text."), (72.0, 100.0, "The last line of the page.")];
+        let next: &[(f32, f32, &str)] = &[(72.0, 700.0, "2.17 Theorem. This is it."), (72.0, 600.0, "More text.")];
+        let pdf = text_pdf(&[from, foot, next], Some(([70.0, 696.0, 97.0, 712.0], 1, Some(112.0))));
+        let (page, y, _) = overview_of_a_link("number", pdf);
+        assert_eq!(page, 2);
+        assert!(y > 792.0 - 715.0 && y < 792.0 - 700.0, "the theorem is marked, not the line at {y}");
+    }
+
     /// Opens the overview on a `/Fit` link to the second of two pages, over `from`, a line at (72, 700) of the first, and
     /// gives the place's page and y and how many bands a frame then paints.
     fn overview_of_a_fit_link(name: &str, from: &str, right: f32, target: &[(f32, f32, &str)]) -> (usize, f32, usize) {

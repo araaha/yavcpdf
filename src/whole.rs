@@ -1,6 +1,6 @@
 //! How much of a page the thing a place names takes up: a heading, caption or footnote of several lines, or an equation in
 //! many pieces.
-use crate::smart::{Line, caption_title, line_box, lines_of, opens_with_label};
+use crate::smart::{Line, caption_title, line_box, lines_of, opens_with_label, opens_with_named_number, opens_with_number};
 use crate::text::PageText;
 
 /// A line of text written across its page. Parts of an equation, such as a fraction's numerator, are lines of their own.
@@ -200,6 +200,38 @@ pub fn block_at(pieces: &[Piece], first: &Piece) -> [f32; 4] {
     // A number in another column is not this line's.
     let equation = number.map(whole).filter(|all| union(*all, first.rect) == *all);
     equation.unwrap_or_else(|| heading_block(pieces, first))
+}
+
+/// The box of what starts with `number` close to `y`, no further off than a spot snaps to a line below it: the nearest line
+/// that goes on with a word, or else the nearest. `None` when one there has a name before the number, as "Conjecture 1.2"
+/// can have under the heading 1.2.
+pub fn numbered_near(pieces: &[Piece], number: &str, y: f32) -> Option<[f32; 4]> {
+    let off = |p: &&Piece| (p.rect[1] - y).abs();
+    let close: Vec<&Piece> = pieces.iter().filter(|p| off(p) <= 3.0 * (p.rect[3] - p.rect[1])).collect();
+    if close.iter().any(|p| opens_with_named_number(&p.text, number)) {
+        return None;
+    }
+    let titled = |p: &Piece| p.text.trim_start().trim_start_matches(|c: char| c.is_ascii_digit() || ". ".contains(c)).starts_with(char::is_uppercase);
+    let numbered = close.into_iter().filter(|p| opens_with_number(&p.text, number));
+    let first = numbered.min_by(|a, b| titled(b).cmp(&titled(a)).then(off(a).total_cmp(&off(b))))?;
+    Some(block_at(pieces, first))
+}
+
+/// How many rows the lines are in: a header can have its parts side by side.
+fn rows<'a>(pieces: impl Iterator<Item = &'a Piece>) -> usize {
+    let mut spans: Vec<(f32, f32)> = pieces.map(|p| (p.rect[1], p.rect[3])).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    spans.dedup_by(|next, last| next.0 < (last.0 + last.1) / 2.0);
+    spans.len()
+}
+
+/// The same at the top of the page `next`, for a `y` at the foot of the page `here`: each can have a header or a footer.
+pub fn numbered_after(here: &[Piece], next: &[Piece], number: &str, y: f32) -> Option<[f32; 4]> {
+    let at_foot = here.iter().any(|p| p.rect[1] <= y) && rows(here.iter().filter(|p| p.rect[1] > y)) <= 2;
+    let at_top = |p: &&Piece| rows(next.iter().filter(|other| other.rect[3] <= p.rect[1])) <= 1;
+    // The lower of two is the heading, under a running header that repeats it.
+    let numbered = next.iter().filter(|p| at_foot && opens_with_number(&p.text, number)).filter(at_top);
+    numbered.max_by(|a, b| a.rect[1].total_cmp(&b.rect[1])).map(|first| block_at(next, first))
 }
 
 /// The box of the heading whose first line is `first`: the lines it wraps to, and the title under a "Chapter 1". Just the
@@ -567,5 +599,35 @@ mod tests {
             piece(text, [50.0, 280.0], 100.0, 10.0),
         ];
         holds(equation_block(&ragged, &ragged[1]), &ragged, 0..1);
+    }
+
+    #[test]
+    fn a_number_is_found_where_a_link_points_or_at_the_top_of_the_next_page() {
+        let wide = [50.0, 400.0];
+        let here = [
+            piece("2.16 Lemma. Another one.", wide, 100.0, 10.0),
+            piece("2.17 shows the same again.", wide, 560.0, 10.0),
+            piece("The last line of the page.", wide, 600.0, 10.0),
+        ];
+        let next = [
+            piece("Sec. 2", [50.0, 80.0], 30.0, 10.0),
+            piece("Made Up", [180.0, 250.0], 30.0, 10.0),
+            piece("12", [380.0, 400.0], 30.0, 10.0),
+            piece("2.17 Theorem. This is it.", wide, 60.0, 10.0),
+            piece("2.18 Remark. So is this.", wide, 80.0, 10.0),
+        ];
+        assert!(numbered_near(&here, "2.16", 85.0).is_some_and(|all| contains(&all, &here[0])));
+        assert!(numbered_near(&here, "2.16", 300.0).is_none(), "too far off");
+        assert!(numbered_near(&here, "2.17", 562.0).is_none(), "a sentence");
+        assert!(numbered_after(&here, &next, "2.17", 602.0).is_some_and(|all| contains(&all, &next[3])));
+        assert!(numbered_after(&here, &next, "2.17", 50.0).is_none(), "the link is not to the foot of the page");
+        // A heading over a statement with the same number is not what a link to the statement names.
+        let named = [piece("1.2 Main results", wide, 100.0, 10.0), piece("Conjecture 1.2. Every one is.", wide, 120.0, 10.0)];
+        assert!(numbered_near(&named, "1.2", 118.0).is_none());
+        assert!(numbered_near(&named[..1], "1.2", 118.0).is_some());
+        // Nor is a running header its heading.
+        let headed = [piece("2.17. MADE UP", wide, 30.0, 10.0), piece("2.17 Made Up", wide, 60.0, 10.0)];
+        assert!(numbered_after(&here, &headed, "2.17", 602.0).is_some_and(|all| contains(&all, &headed[1])));
+        assert!(numbered_after(&here, &next, "2.18", 602.0).is_none(), "not what the next page starts with");
     }
 }

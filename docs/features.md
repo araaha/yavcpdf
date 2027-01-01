@@ -344,7 +344,8 @@ PDF made them links. Pick one to go to what it names.
 It knows references such as `Figure 3`, `Table 2`, `Section 3.1`,
 `Theorem 1.2`, `Eq. (4)`, `(4)`, `[12]`, `Smith et al., 2020`, and `[3.2]` on
 its own for a section. It finds the caption, heading, equation or bibliography
-entry by reading the whole document's text.
+entry by reading the whole document's text. A theorem or the like is found with
+its number first too, as in `1.2 Theorem.`
 
 A month and a year on their own, such as `May 2020`, are read as a date, not a reference.
 
@@ -425,6 +426,9 @@ it points to is marked by a band over its text, and no wider than that text.
 - A figure, table, algorithm or listing has its whole caption marked, when the
   caption is on that page, and <kbd>Enter</kbd> goes there.
 - A theorem, lemma, definition or similar has its first line marked.
+- For a link on a number such as `2.17`, a heading or statement that starts with
+  that number is marked, if it is near where the link points. If the link points
+  at the foot of a page, that can be the top of the next page.
 - A footnote is marked with all its lines on that page, when you open the link
   on its raised number or symbol.
 

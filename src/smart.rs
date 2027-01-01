@@ -712,8 +712,52 @@ fn label_score(line: &Line, kind: Kind, number: &str) -> u8 {
     match kind {
         Kind::Equation => u8::from(is_equation_label(line, number)) * 2,
         Kind::Section | Kind::Chapter | Kind::Appendix => heading_score(text, kind, number),
-        _ => after_label(text, kind, number).map(caption_score).max().unwrap_or(0),
+        // A label with its number first counts for less than any the usual way round.
+        _ => match after_label(text, kind, number).map(caption_score).max().unwrap_or(0) {
+            0 => u8::from(is_number_first(text, kind, number)),
+            score => score + 1,
+        },
     }
+}
+
+/// Whether a line starts a statement with its number first, as in `2.16 Lemma.` or `2.16 Lemma (Name)`. The heading
+/// "4.1 Definitions" does not, nor does a sentence wrapped as "2.16. Theorem 3.1 gives".
+fn is_number_first(text: &str, kind: Kind, number: &str) -> bool {
+    let Some(rest) = text.strip_prefix(number) else { return false };
+    let Some(label) = rest.strip_prefix('.').unwrap_or(rest).strip_prefix(' ').map(str::trim_start) else { return false };
+    let mut names = NAMES.iter().filter(|(name, k)| *k == kind && !name.ends_with('s'));
+    is_statement(kind) && names.any(|(name, _)| after_word(label, name).is_some_and(|rest| rest.starts_with(['.', ':']) || rest.starts_with(" (")))
+}
+
+/// Whether things of this kind are stated in the text, as a theorem or a remark is.
+fn is_statement(kind: Kind) -> bool {
+    use Kind::{Corollary, Definition, Example, Lemma, Proposition, Remark, Theorem};
+    matches!(kind, Theorem | Lemma | Proposition | Corollary | Definition | Remark | Example)
+}
+
+/// The number with a dot in it, such as `2.17`, that the text under a link names a place by, without the letter of a part,
+/// as in `4.4d`. One in brackets, as in `(2.17)`, is an equation's.
+pub fn dotted_number(text: &str) -> Option<&str> {
+    let mut numbers =
+        text.split_whitespace().filter(|word| !word.starts_with('(')).map(|word| bare(word).trim_end_matches(|c: char| c.is_ascii_lowercase()));
+    numbers.find(|n| n.contains('.') && n.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())))
+}
+
+/// Whether `line` starts what `number` names with a name before it, whatever the name, as in "Conjecture 1.2. Every".
+pub fn opens_with_named_number(line: &str, number: &str) -> bool {
+    let Some((name, rest)) = line.trim().split_once(' ') else { return false };
+    name.starts_with(char::is_uppercase)
+        && name.chars().all(char::is_alphabetic)
+        && after_word(rest.trim_start(), number).is_some_and(|rest| caption_score(rest) > 0)
+}
+
+/// Whether `line` starts with `number` as what it numbers does, and not as a sentence wrapped there: "2.17 Theorem." or
+/// "2.17 f(x) = 1", but not "2.17 shows that".
+pub fn opens_with_number(line: &str, number: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix(number) else { return false };
+    let rest = rest.strip_prefix('.').unwrap_or(rest);
+    let word: String = rest.trim_start().chars().take_while(|c| c.is_alphabetic()).collect();
+    (rest.is_empty() || rest.starts_with(' ')) && (word.chars().count() < 2 || !word.starts_with(char::is_lowercase))
 }
 
 /// What follows the label of the `kind` numbered `number` at the start of `text`, once for each of its names that fits.
@@ -867,10 +911,9 @@ pub fn caption_on<'a>(reference: &Reference, lines: &'a [Line]) -> Option<&'a Li
 /// The lines among one page's `lines` that can start the theorem, lemma, definition or the like `reference` names, likeliest
 /// first. None for other kinds. A sentence wrapped to start a line with the same label can be one of them.
 pub fn statements_on<'a>(reference: &Reference, lines: &'a [Line]) -> Vec<&'a Line> {
-    use Kind::{Corollary, Definition, Example, Lemma, Proposition, Remark, Theorem};
-    let Reference::Labelled { kind: Theorem | Lemma | Proposition | Corollary | Definition | Remark | Example, .. } = reference else {
+    if !matches!(reference, Reference::Labelled { kind, .. } if is_statement(*kind)) {
         return Vec::new();
-    };
+    }
     let on_page: Vec<(usize, &Line)> = lines.iter().map(|line| (0, line)).collect();
     definition_lines(reference, &on_page).into_iter().filter_map(|i| lines.get(i)).collect()
 }
@@ -1932,5 +1975,30 @@ mod tests {
         // Two lines that open alike leave it unclear which is meant.
         let twice = [lines[2].clone(), line("[12] shows it", 300.0)];
         assert!(entry_on(&cited("12"), &twice).is_none());
+    }
+
+    #[test]
+    fn a_statement_with_its_number_first_is_found() {
+        let line = |text: &str, y| Line { text: text.to_owned(), y, x: 72.0, glyphs: Vec::new(), spacing: None };
+        let lines = [line("2.16 Lemmas are used here", 80.0), line("2.1 Lemma. Not this.", 90.0), line("2.16 Lemma. For each n", 100.0)];
+        let lemma = Reference::Labelled { kind: Kind::Lemma, number: "2.16".to_owned() };
+        assert_eq!(statements_on(&lemma, &lines).iter().map(|l| l.y).collect::<Vec<_>>(), [100.0]);
+        // A label the usual way round wins, and a section's heading or a wrapped sentence is no statement.
+        let lines = [line("4.1 Definitions", 80.0), line("4.1. Definition 3.1 gives", 90.0), line("4.1 Definition. Or this.", 95.0)];
+        let definition = Reference::Labelled { kind: Kind::Definition, number: "4.1".to_owned() };
+        let found = |lines: &[Line]| statements_on(&definition, lines).iter().map(|l| l.y).collect::<Vec<_>>();
+        assert_eq!(found(&lines), [95.0]);
+        assert_eq!(found(&[lines[2].clone(), line("Definition 4.1 (Graph). A", 100.0)]), [100.0, 95.0]);
+    }
+
+    #[test]
+    fn a_dotted_number_is_read_from_a_links_text_without_its_part() {
+        for (text, number) in
+            [("2.17", Some("2.17")), ("4.4d,", Some("4.4")), ("(2.17)", None), ("Lemma 2.16.3", Some("2.16.3")), ("12", None), ("e.g. this", None)]
+        {
+            assert_eq!(dotted_number(text), number, "{text}");
+        }
+        assert!(opens_with_named_number("Conjecture 1.2. Every", "1.2") && !opens_with_named_number("Conjecture 1.2 says", "1.2"));
+        assert!(opens_with_number("2.17 f(x) = 1", "2.17") && !opens_with_number("2.171 Theorem", "2.17"));
     }
 }
