@@ -126,6 +126,7 @@ Not supported
 - More than one document per window
 - A print dialog or a print preview; [`:print`](docs/features.md#printing) takes its printer and options from the settings
 - Panning the overview sideways on its own: in `"view"` it follows the main view's x, and with a numeric `overview.zoom` above 1 the page's edges are hidden
+- Marking the whole entry in the overview for a citation by author and year, or past the end of its column or page
 - Reloading a document read from standard input
 - Rectangular (block) selection with the mouse; a [visual block](docs/features.md#visual-block) (<kbd>Ctrl</kbd>+<kbd>Q</kbd>) is marked with the keys, stays on one page and copies plain lines; vertical writing (turned text is read column by column from left to right, so Japanese columns come out in the opposite order); a figure set into a paragraph is read where it stands, beside the paragraph; a caption or margin note that is only a few lines long, or very close to the text beside it, can be read together with that text, line by line
 - Your highlights, underlines, drawings and notes in the image <kbd>Y</kbd> copies or <kbd>D</kbd> saves of a visual block or a selection: it shows the PDF as it draws itself; and knowing whether the clipboard took it

@@ -420,8 +420,15 @@ The band is as thick as the line, so a heading gets a thicker band than a
 caption. For a link to a figure, table, algorithm or listing, the band marks
 its caption line when the caption is on that page, and <kbd>Enter</kbd> goes
 there. When the line runs down the screen, as on a page turned a quarter,
-the band runs down the window, and the window moves sideways if needed to show
-it.
+the band runs down the window.
+
+For a citation such as `[12]`, the whole entry is marked, not just its first
+line. An entry that continues in the next column or on the next page is marked
+only up to where it breaks off. A citation by author and year, such as
+"Smith (2019)", has one line marked.
+
+Set `overview.mark = "box"` to get an outline around the text instead of a band.
+The window moves sideways if needed to show what is marked.
 
 Some links, often in a table of contents, name a page but no spot on it. The
 overview then marks the heading on that page that reads like the link's text,
@@ -443,7 +450,8 @@ While it's open:
 - Any other key closes it and then does what it usually does, so <kbd>h</kbd>
   and <kbd>l</kbd> close it and scroll the page.
 
-`[overview]` in the configuration sets its size, place and zoom.
+`[overview]` in the configuration sets its size, place and zoom, and how
+it marks the place.
 
 ## Table of contents
 

@@ -383,6 +383,16 @@ impl<'de> Deserialize<'de> for OverviewZoom {
     }
 }
 
+/// How the overview marks the place it shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OverviewMark {
+    /// A tint over the text and, except for a bibliography entry, on to the edges of the overview.
+    Band,
+    /// An outline around the text.
+    Box,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OverviewConfig {
@@ -392,6 +402,7 @@ pub struct OverviewConfig {
     pub y: f32,
     /// `"view"` follows the view's zoom; a number is the share of the overview's width that the page's width fills: 1 fits the width, more zooms in.
     pub zoom: OverviewZoom,
+    pub mark: OverviewMark,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1092,6 +1103,13 @@ mod tests {
             }
         }
         assert!(Config::load_str("[hints]\nfont_size = inf\nscale = false").is_err());
+    }
+
+    #[test]
+    fn an_unknown_overview_mark_is_an_error_that_names_the_known_ones() {
+        assert_eq!(Config::load_str("[overview]\nmark = \"box\"").unwrap().overview.mark, OverviewMark::Box);
+        let error = Config::load_str("[overview]\nmark = \"bar\"").unwrap_err();
+        assert!(["bar", "band", "box"].iter().all(|name| error.contains(name)), "{error}");
     }
 
     #[test]

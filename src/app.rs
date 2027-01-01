@@ -2599,6 +2599,7 @@ mod render_ahead_tests {
     use crate::config::Config;
     use crate::doc::{Source, TocEntry};
     use crate::keymap::Action;
+    use crate::overview::Band;
     use crate::panel::PickerState;
     use crate::select::Shape;
     use crate::store::{self, Sidecar, Store, Window};
@@ -3121,6 +3122,89 @@ mod render_ahead_tests {
         let (_, y, bands) = overview_of_a_link("fit-own", text_pdf(&[page], Some(([70.0, 696.0, 300.0, 712.0], 0, None))));
         assert!(y > 792.0 - 320.0 && y < 792.0 - 300.0, "the heading is marked, not {y}");
         assert_eq!(bands, 1);
+    }
+
+    /// Opens the overview on what is written at the start of a line at 700 on the first page, and gives its first place.
+    fn first_overview_place(name: &str, pdf: Arc<Vec<u8>>) -> (usize, f32, Option<Band>) {
+        let (mut app, ctx, data) = app_on(name, pdf);
+        frames_until(&mut app, &ctx, |app| app.doc.text.iter().all(Option::is_some), |_| {});
+        app.finish_structure();
+        let on_reference = app.view.transform(&app.doc.layout, 0).point([75.0, 792.0 - 704.0]);
+        app.follow_at(&ctx, on_reference, super::Landing::Overview);
+        frames_until(&mut app, &ctx, |app| app.overview.is_some(), |_| {});
+        let place = app.overview.as_ref().unwrap().places[0];
+        let _ = std::fs::remove_dir_all(data);
+        place
+    }
+
+    #[test]
+    fn the_overview_of_a_citation_marks_its_whole_entry_with_or_without_a_link() {
+        let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "[1] shows it")];
+        let list: &[(f32, f32, &str)] = &[
+            (72.0, 540.0, "References"),
+            (72.0, 500.0, "[1] A. Made. A first long title that"),
+            (96.0, 486.0, "goes on to a second line and"),
+            (96.0, 472.0, "ends on a third."),
+            (72.0, 458.0, "[2] B. Up. Another title."),
+        ];
+        // The link points above the entry, at the heading.
+        for (name, link) in [("cite-link", Some(([70.0, 696.0, 100.0, 712.0], 1, Some(552.0)))), ("cite-smart", None)] {
+            let (page, y, band) = first_overview_place(name, text_pdf(&[from, list], link));
+            let Some(Band::Entry(entry)) = band else { panic!("{name}: {band:?}") };
+            assert_eq!(page, 1, "{name}");
+            // As shown, y runs down: from above the first baseline to below the third, short of the next entry's.
+            assert!(y < 792.0 - 500.0 && y > 792.0 - 540.0, "{name}: starts at {y}");
+            let bottom = y + entry.height;
+            assert!(bottom > 792.0 - 472.0 && bottom < 792.0 - 458.0, "{name}: ends at {bottom}");
+        }
+    }
+
+    #[test]
+    fn the_overview_of_a_section_reference_marks_its_heading_and_not_as_an_entry() {
+        let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "Section 2 shows it")];
+        let section: &[(f32, f32, &str)] = &[(72.0, 500.0, "2. Methods"), (72.0, 486.0, "The text of the section.")];
+        let (page, _, band) = first_overview_place("section", text_pdf(&[from, section], None));
+        assert_eq!(page, 1);
+        assert!(matches!(band, Some(Band::Across(_))), "{band:?}");
+    }
+
+    #[test]
+    fn a_zoomed_overview_moves_across_to_the_mark_of_an_entry_and_draws_it_as_set() {
+        use crate::config::{OverviewMark, OverviewZoom};
+
+        // An entry far to the right of the middle of its page, out of sight of an overview zoomed in on the middle.
+        let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "[1] shows it")];
+        let list: &[(f32, f32, &str)] = &[(480.0, 500.0, "[1] A. Made.")];
+        let pdf = text_pdf(&[from, list], Some(([70.0, 696.0, 100.0, 712.0], 1, Some(512.0))));
+        for (name, mark) in [("side-band", OverviewMark::Band), ("side-box", OverviewMark::Box)] {
+            let (mut app, ctx, data) = app_on(name, pdf.clone());
+            app.config.overview.mark = mark;
+            app.config.overview.zoom = OverviewZoom::Fit(4.0);
+            frames_until(&mut app, &ctx, |app| app.doc.text.iter().all(Option::is_some), |_| {});
+            app.finish_structure();
+            let on_link = app.view.transform(&app.doc.layout, 0).point([75.0, 792.0 - 704.0]);
+            app.follow_at(&ctx, on_link, super::Landing::Overview);
+            let theme = app.config.active_theme();
+            let (fill, accent) = (theme.overview_band.egui(), theme.ui_accent.egui());
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.frame(ui));
+            output.textures_delta.clear();
+            let rects = output.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some(r) } else { None });
+            let (mut bands, mut boxes) = (Vec::new(), Vec::new());
+            for r in rects {
+                if r.fill == fill {
+                    bands.push(r.rect);
+                }
+                if r.stroke.color == accent && r.stroke_kind == egui::StrokeKind::Outside {
+                    boxes.push(r.rect);
+                }
+            }
+            let (drawn, other) = if mark == OverviewMark::Band { (bands, boxes) } else { (boxes, bands) };
+            assert_eq!((drawn.len(), other.len()), (1, 0), "{name}");
+            let (left, right) = (drawn[0].left_center(), drawn[0].right_center());
+            assert!(app.over_overview(left) && app.over_overview(right), "{name}: {:?} is out of the overview", drawn[0]);
+            let _ = std::fs::remove_dir_all(data);
+        }
     }
 
     /// An app in visual mode with the caret on glyph `at` of a page of three paragraphs of one line each.

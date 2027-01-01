@@ -3,7 +3,7 @@ use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 use crate::actions::view_top;
 use crate::app::{App, PendingPortal};
-use crate::config::{OverviewConfig, OverviewZoom};
+use crate::config::{OverviewConfig, OverviewMark, OverviewZoom};
 use crate::keymap::Action;
 use crate::view::{Anchor, Layout, View};
 
@@ -21,42 +21,71 @@ pub struct Overview {
     share: f32,
 }
 
-/// The band that marks a place: across the overview over a line written across the page as shown, or down it over one
-/// written down it, as on a page turned a quarter. Its sizes are in page points as shown.
+/// Where the text a place names lies on its page, from the place's y down, in page points as shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Extent {
+    pub left: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// What is marked at a place. `overview.mark` chooses how: a band, or a box around just the text.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Band {
-    /// From the place's y down, as tall as the line.
-    Across { height: f32 },
-    /// From the left of the line, as wide as it.
-    Down { left: f32, width: f32 },
+    /// A line written across the page as shown: its band goes across the whole overview.
+    Across(Extent),
+    /// A line written down the page as shown, as on a page turned a quarter: its band goes down the whole overview.
+    Down(Extent),
+    /// A whole bibliography entry: its band is only as wide as it, as another column may be beside it.
+    Entry(Extent),
     /// No band: the destination names only its page, and nothing on it was found to mark.
     Unmarked,
+}
+
+/// The y as shown of the top of the bibliography entry of `page` whose box is `rect` on the page unturned, and its band.
+pub fn entry_band(layout: &Layout, page: usize, rect: [f32; 4]) -> (f32, Band) {
+    let (y, extent) = extent_of(layout.shown_rect(page, rect));
+    (y, Band::Entry(extent))
+}
+
+/// The top of a box on a page as shown, and its extent from there.
+fn extent_of([left, top, right, bottom]: [f32; 4]) -> (f32, Extent) {
+    (top, Extent { left, width: right - left, height: bottom - top })
 }
 
 /// The y as shown of the top of a line of `page` whose box is `rect` and which is written along `direction`, both on the
 /// page unturned, and the band over it as the pages are turned.
 pub fn line_place(layout: &Layout, page: usize, rect: [f32; 4], direction: [f32; 2]) -> (f32, Band) {
-    let shown = layout.shown_rect(page, rect);
     // A quarter turn swaps across and down.
     let down = (direction[1].abs() > direction[0].abs()) != !layout.rotation.is_multiple_of(180);
-    let band = if down { Band::Down { left: shown[0], width: shown[2] - shown[0] } } else { Band::Across { height: shown[3] - shown[1] } };
-    (shown[1], band)
+    let (y, extent) = extent_of(layout.shown_rect(page, rect));
+    (y, if down { Band::Down(extent) } else { Band::Across(extent) })
 }
 
-/// The x at the middle of an overview `span` points wide, now at `x`, that shows a band from `left`, `width` wide, all of it
-/// where it fits: `x` itself when it already does, else the band's middle.
+/// The x at the middle of an overview `span` points wide, now at `x`, that shows a mark from `left`, `width` wide, all of it
+/// where it fits: `x` itself when it already does, else the mark's middle, or its start when it is wider than the overview.
 fn shown_x(x: f32, span: f32, left: f32, width: f32) -> f32 {
     let half = span / 2.0;
-    if x - half <= left && left + width <= x + half { x } else { left + width / 2.0 }
+    if x - half <= left && left + width <= x + half { x } else { left + width.min(span) / 2.0 }
 }
 
-/// Where on screen the band over a place at `y` is, in the overview `rect` showing its page from `origin` at `scale`.
+/// Where on screen the mark of a place at `y` is, in the overview `rect` showing its page from `origin` at `scale`.
 /// A place with no line of text is marked across, as tall as a line of body text.
-fn band_rect(rect: Rect, origin: Pos2, scale: f32, y: f32, band: Option<Band>) -> Rect {
-    match band.unwrap_or(Band::Across { height: 12.0 }) {
-        Band::Across { height } => Rect::from_min_size(pos2(rect.left(), origin.y + y * scale), vec2(rect.width(), height * scale)),
-        Band::Down { left, width } => Rect::from_min_size(pos2(origin.x + left * scale, rect.top()), vec2(width * scale, rect.height())),
-        Band::Unmarked => Rect::NOTHING,
+fn mark_rect(rect: Rect, origin: Pos2, scale: f32, y: f32, band: Option<Band>, mark: OverviewMark) -> Rect {
+    /// The space between a box and its text, in page points.
+    const PAD: f32 = 1.0;
+    let top = origin.y + y * scale;
+    let across = |height: f32| Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), height * scale));
+    let Some(band) = band else {
+        // The sides of a box need room to be seen.
+        return if mark == OverviewMark::Box { across(12.0).shrink2(vec2(4.0, 0.0)) } else { across(12.0) };
+    };
+    let (Band::Across(extent) | Band::Down(extent) | Band::Entry(extent)) = band else { return Rect::NOTHING };
+    let text = Rect::from_min_size(pos2(origin.x + extent.left * scale, top), vec2(extent.width, extent.height) * scale);
+    match (mark, band) {
+        (OverviewMark::Band, Band::Across(_)) => across(extent.height),
+        (OverviewMark::Band, Band::Down(_)) => Rect::from_x_y_ranges(text.x_range(), rect.y_range()),
+        _ => text.expand(PAD * scale),
     }
 }
 
@@ -201,12 +230,19 @@ impl App {
         Some(view)
     }
 
-    /// The x of a view `span` points wide, now at `x`, that shows the overview's band when it runs down: `x` itself when the
-    /// band is in sight or runs across.
+    /// The x of a view `span` points wide, now at `x`, that shows the overview's mark: `x` itself when the mark is in sight or
+    /// is a band across the whole overview.
     fn band_x(&self, overview: &Overview, x: f32, span: f32) -> f32 {
-        match overview.places.get(overview.index) {
-            Some(&(page, _, Some(Band::Down { left, width }))) => shown_x(x, span, self.doc.layout.lefts[page] + left, width),
-            _ => x,
+        /// Room beside the text for the sides of a box.
+        const MARGIN: f32 = 3.0;
+        let Some(&(page, _, Some(band))) = overview.places.get(overview.index) else { return x };
+        let left = |extent: Extent| self.doc.layout.lefts[page] + extent.left;
+        match (band, self.config.overview.mark) {
+            (Band::Unmarked, _) | (Band::Across(_), OverviewMark::Band) => x,
+            (Band::Down(extent), OverviewMark::Band) => shown_x(x, span, left(extent), extent.width),
+            (Band::Across(extent) | Band::Down(extent) | Band::Entry(extent), _) => {
+                shown_x(x, span, left(extent) - MARGIN, extent.width + 2.0 * MARGIN)
+            }
         }
     }
 
@@ -312,13 +348,17 @@ impl App {
         let added = self.wants.len() - queued;
         self.wants.rotate_right(added);
         self.draw_marks(&painter, &view);
-        // The current place, as a band through the overview along its line. It is drawn from `places[index]` every frame, so it follows the next and previous candidate and scrolling.
+        // The mark of the current place. It is drawn from `places[index]` every frame, so it follows the next and previous candidate and scrolling.
         if let Some((page, y, band)) = overview.places.get(overview.index).copied() {
             // `y` is down the page as shown, as an anchor's is.
             let t = view.transform(&self.doc.layout, page);
-            let band = band_rect(view.rect, t.origin, t.scale, y, band).intersect(view.rect);
-            if band.is_positive() {
-                painter.rect_filled(band, 0.0, theme.overview_band.egui());
+            let mark = self.config.overview.mark;
+            let rect = mark_rect(view.rect, t.origin, t.scale, y, band, mark);
+            if rect.intersect(view.rect).is_positive() {
+                match mark {
+                    OverviewMark::Band => painter.rect_filled(rect, 0.0, theme.overview_band.egui()),
+                    OverviewMark::Box => painter.rect_stroke(rect, 0.0, Stroke::new(2.0, theme.ui_accent.egui()), StrokeKind::Outside),
+                };
             }
         }
         painter.rect_stroke(view.rect, 0.0, Stroke::new(self.config.view.border, theme.ui_accent.egui()), StrokeKind::Inside);
@@ -341,7 +381,7 @@ mod tests {
     use super::*;
 
     fn config(width: f32, height: f32, x: f32, y: f32) -> OverviewConfig {
-        OverviewConfig { width, height, x, y, zoom: OverviewZoom::Fit(1.0) }
+        OverviewConfig { width, height, x, y, zoom: OverviewZoom::Fit(1.0), mark: OverviewMark::Band }
     }
 
     fn view() -> Rect {
@@ -370,8 +410,10 @@ mod tests {
 
     #[test]
     fn the_band_follows_the_height_of_its_line() {
-        let across =
-            |height: Option<f32>, scale: f32| band_rect(view(), view().min, scale, 100.0, height.map(|height| Band::Across { height })).height();
+        let across = |height: Option<f32>, scale: f32| {
+            let band = height.map(|height| Band::Across(Extent { left: 50.0, width: 200.0, height }));
+            mark_rect(view(), view().min, scale, 100.0, band, OverviewMark::Band).height()
+        };
         assert!(across(Some(40.0), 1.0) > across(Some(10.0), 1.0));
         assert!(across(Some(10.0), 2.0) > across(Some(10.0), 1.0));
         assert!(across(None, 1.0) > 0.0);
@@ -389,10 +431,17 @@ mod tests {
             let t = view.transform(&layout, 0);
             for (line, direction) in lines {
                 let (y, band) = line_place(&layout, 0, line, direction);
-                let (drawn, glyphs) = (band_rect(rect, t.origin, t.scale, y, Some(band)), t.rect(line));
+                let (drawn, glyphs) = (mark_rect(rect, t.origin, t.scale, y, Some(band), OverviewMark::Band), t.rect(line));
                 assert!(drawn.expand(0.01).contains_rect(glyphs), "{rotation}: {drawn:?} misses {glyphs:?}");
                 // Thin across its line: no thicker than the line is.
                 assert!(drawn.width().min(drawn.height()) <= glyphs.width().min(glyphs.height()) + 0.01, "{rotation}: {drawn:?}");
+                // A box, and the band of an entry, keep to the text both ways.
+                let (top, entry) = entry_band(&layout, 0, line);
+                for (y, band, mark) in [(y, band, OverviewMark::Box), (top, entry, OverviewMark::Box), (top, entry, OverviewMark::Band)] {
+                    let drawn = mark_rect(rect, t.origin, t.scale, y, Some(band), mark);
+                    assert!(drawn.expand(0.01).contains_rect(glyphs), "{rotation}: {drawn:?} misses {glyphs:?}");
+                    assert!(glyphs.expand(5.0).contains_rect(drawn), "{rotation}: {drawn:?} is far from {glyphs:?}");
+                }
             }
         }
     }
@@ -402,6 +451,8 @@ mod tests {
         assert_eq!(shown_x(0.0, 400.0, -50.0, 12.0), 0.0);
         let x = shown_x(0.0, 400.0, 300.0, 12.0);
         assert!(x - 200.0 <= 300.0 && 312.0 <= x + 200.0);
+        // Of one wider than the overview, the start is shown.
+        assert_eq!(shown_x(0.0, 400.0, 300.0, 900.0) - 200.0, 300.0);
     }
 
     fn overview(places: Vec<(usize, f32)>) -> Overview {

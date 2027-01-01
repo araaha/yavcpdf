@@ -46,10 +46,22 @@ upper half. Set 100 to put targets at the top of the window instead.
 **`overview.zoom`** (default `"view"`) is how the overview is zoomed.
 
 - `"view"` uses the main view's zoom, follows it as it changes, and keeps its
-  sideways position.
+  sideways position unless it has to move to show the marked place.
 - A number from 0.25 to 4 is how much of the overview's width the page fills: 1
   fits the width, 2 zooms in twice as much, 0.5 shows twice as much around the
-  place. The page is centred, and above 1 its sides are cut off.
+  place. The page is centred unless it has to move to show the marked place,
+  and above 1 its sides are cut off.
+
+**`overview.mark`** (default `"band"`) is how the overview marks the place it
+shows.
+
+- `"band"` tints the line of text from one side of the overview to the other. For
+  a citation such as `[12]` it tints the whole entry, and only as wide as the
+  entry.
+- `"box"` draws an outline around just the text, in the theme's `ui_accent`
+  colour.
+
+Where no line of text is found, both mark a strip across the overview.
 
 **`view.image_dpi`** (default 600, from 36 to 1200) is the resolution of the
 image <kbd>Y</kbd> copies of a [visual block or a selection](features.md#copying-an-image).
@@ -204,7 +216,8 @@ Some of the colours a theme sets:
 - `caret` is the visual-mode caret. It's optional: without it, the caret is
   the page's text colour, and a block caret is see-through so the letter under
   it stays readable.
-- `overview_band` (`#RRGGBBAA`, optional) marks the place in the overview.
+- `overview_band` (`#RRGGBBAA`, optional) marks the place in the overview when
+  `overview.mark` is `"band"`.
 
 **Recolouring on the fly.** `:recolor [on|off]` (or the `toggle_recolor` action)
 overrides the theme's `recolor` until you toggle it again, even across theme

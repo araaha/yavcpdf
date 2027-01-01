@@ -25,14 +25,14 @@ use crate::hint::{self, HintState, Purpose, Target, TargetKind};
 use crate::image::{self, Goal, Source};
 use crate::keymap::{Action, Bound};
 use crate::loading::Task;
-use crate::overview::{Band, line_place};
+use crate::overview::{Band, entry_band, line_place};
 use crate::panel::Picker;
 use crate::protect::{Job, Security};
 use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Line, LinkCheck, Reference, caption_on, check_link, definitions_on, entry_on, find_definitions, heading_named, is_redirectable,
+    Line, LinkCheck, Reference, caption_on, check_link, definitions_on, entry_box, entry_on, find_definitions, heading_named, is_redirectable,
     is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, places_of, reference_under, references_in, snap_line, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
@@ -1757,9 +1757,14 @@ impl App {
                 let y = self.doc.layout.shown_dest_y(page, Some(point[0]), Some(point[1]));
                 self.jump_to_point(Anchor { page, y, x: self.view.x })
             }
-            // Each place is the top of a line, so its band covers that line: a heading's is taller than a caption's.
+            // Each place is the top of a line, so its band covers that line: a heading's is taller than a caption's. A
+            // citation's covers the whole entry.
             Landing::Overview => {
+                let cited = matches!(reference, Reference::Citation(_));
                 let line = |&(page, [x, y]): &(usize, [f32; 2])| {
+                    if cited && let Some(place) = self.entry_at(page, [x, y]) {
+                        return place;
+                    }
                     let (shown, band) = self.spot_line(page, &Spot { x: Some(x), y: Some(y), rect: None });
                     (page, shown, band)
                 };
@@ -1856,9 +1861,9 @@ impl App {
         Some((*page, y, Some(band)))
     }
 
-    /// The first line of the bibliography entry a link's text cites, if it is on the page the link points to: the spot such
-    /// a link gives can be more than a line above its entry. Needs the text of those two pages only.
-    fn entry_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
+    /// The page, and the point on it, of the first line of the bibliography entry a link's text cites, if it is on the page the
+    /// link points to: the spot such a link gives can be more than a line above its entry. Needs the text of those two pages only.
+    fn cited_line(&self, index: usize) -> Option<(usize, [f32; 2])> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, _) = &link.target else { return None };
         let (text, under) = self.glyphs_under(link)?;
@@ -1867,9 +1872,25 @@ impl App {
         // On the link's own page, a line that starts with the citation itself is not the entry.
         let elsewhere = |line: &Line| *page != link.page || !line.glyphs.iter().any(|g| under.contains(g));
         let lines: Vec<Line> = lines_of(text).into_iter().filter(elsewhere).collect();
-        let (rect, direction) = line_box(text, entry_on(&reference, &lines)?)?;
-        let (y, band) = line_place(&self.doc.layout, *page, rect, direction);
-        Some((*page, y, Some(band)))
+        let first = entry_on(&reference, &lines)?;
+        Some((*page, [first.x, first.y]))
+    }
+
+    /// The bibliography entry whose first line is at the point `at` of `page`, all of it that is on the page. One written down
+    /// the page has only its first line marked.
+    fn entry_at(&self, page: usize, at: [f32; 2]) -> Option<(usize, f32, Option<Band>)> {
+        let text = self.doc.text.get(page)?.as_ref()?;
+        let lines = lines_of(text);
+        let first = lines.iter().position(|line| [line.x, line.y] == at)?;
+        let (rect, direction) = line_box(text, &lines[first])?;
+        let layout = &self.doc.layout;
+        let (y, band) = if direction == [1.0, 0.0] {
+            let boxed = lines[first..].iter().filter_map(|line| Some((line.text.as_str(), line_box(text, line)?.0)));
+            entry_band(layout, page, entry_box(boxed)?)
+        } else {
+            line_place(layout, page, rect, direction)
+        };
+        Some((page, y, Some(band)))
     }
 
     /// Where a destination lands: its y, snapped to the line of text it points at when the page's text is loaded.
@@ -1902,7 +1923,11 @@ impl App {
         if self.follow_corrected(index, Landing::Overview) {
             return;
         }
-        match self.caption_place(index).or_else(|| self.entry_place(index)).or_else(|| self.link_place(index)) {
+        match self
+            .caption_place(index)
+            .or_else(|| self.cited_line(index).and_then(|(page, at)| self.entry_at(page, at)))
+            .or_else(|| self.link_place(index))
+        {
             Some(place) => self.open_overview("link".to_owned(), vec![place]),
             None => self.say("this link doesn't lead to a place in the document"),
         }
@@ -2782,7 +2807,8 @@ impl App {
         if self.follow_corrected(index, Landing::Jump) {
             return;
         }
-        if let Some((page, y, _)) = self.entry_place(index) {
+        if let Some((page, [x, y])) = self.cited_line(index) {
+            let y = self.spot_y(page, &Spot { x: Some(x), y: Some(y), rect: None });
             self.jump_to_point(Anchor { page, y, x: self.view.x });
             return;
         }

@@ -848,6 +848,56 @@ pub fn entry_on<'a>(reference: &Reference, lines: &'a [Line]) -> Option<&'a Line
     opening.next().filter(|_| opening.next().is_none())
 }
 
+/// The key a line of a bibliography starts with, and the character that closes it: `[12]`, `[Up20]`, `(12)`, `12)` or `12.`.
+fn leading_key(line: &str) -> Option<(char, &str)> {
+    let line = line.trim_start();
+    let (close, key) = if let Some(rest) = line.strip_prefix('[') {
+        (']', rest.split_once(']')?.0)
+    } else {
+        let rest = line.strip_prefix('(').unwrap_or(line);
+        let end = rest.find(|c: char| !c.is_ascii_digit())?;
+        (rest[end..].chars().next().filter(|c| matches!(c, '.' | ')'))?, &rest[..end])
+    };
+    (!key.is_empty() && !key.contains(char::is_whitespace)).then_some((close, key))
+}
+
+/// Whether `line` starts the entry after the one `opening` starts. After a number that is the next number, so a wrapped line
+/// that starts with a year does not; after a key with a digit it is another such key, so `[Online]` does not.
+fn opens_next(opening: &str, line: &str) -> bool {
+    let (Some((close, key)), Some((next_close, next))) = (leading_key(opening), leading_key(line)) else { return false };
+    let follows = match key.parse::<u32>() {
+        Ok(number) => next.parse().ok() == number.checked_add(1),
+        Err(_) => {
+            let numbered = |key: &str| key.contains(|c: char| c.is_ascii_digit());
+            numbered(next) || !numbered(key)
+        }
+    };
+    close == next_close && follows
+}
+
+/// The box around the bibliography entry that the first of `lines` starts, each a line's text and box on its page: that
+/// line and those after it, up to the next entry, a gap, or a line of another column.
+pub fn entry_box<'a>(lines: impl IntoIterator<Item = (&'a str, [f32; 4])>) -> Option<[f32; 4]> {
+    let mut lines = lines.into_iter();
+    let (opening, mut all) = lines.next()?;
+    let height = all[3] - all[1];
+    // The widest space that can be between two of its lines: room for double spacing, then little more than it has.
+    let mut widest = 1.5 * height;
+    for (text, rect) in lines {
+        // The lines an entry wraps to are often set in.
+        let next = rect[0] < all[0] + height && opens_next(opening, text);
+        let space = rect[1] - all[3];
+        let apart = space > widest || rect[3] < all[1];
+        let aside = rect[0] >= all[2] || rect[2] <= all[0];
+        if next || apart || aside {
+            break;
+        }
+        widest = space.max(0.0) + height / 2.0;
+        all = [all[0].min(rect[0]), all[1].min(rect[1]), all[2].max(rect[2]), all[3].max(rect[3])];
+    }
+    Some(all)
+}
+
 /// Everywhere a reference may point, most likely first: a page and the point `[x, y]` on it.
 pub fn find_definitions(reference: &Reference, pages: &[Vec<Line>]) -> Vec<(usize, [f32; 2])> {
     /// A common name can match a whole bibliography, and nobody steps through more than this.
@@ -1766,6 +1816,25 @@ mod tests {
             assert_eq!(caption_on(&figure, &lines).map(|l| l.y), Some(300.0), "{caption}");
         }
         assert!(caption_on(&figure, std::slice::from_ref(&mention)).is_none());
+    }
+
+    #[test]
+    fn the_box_of_an_entry_holds_its_wrapped_lines_and_nothing_after_it() {
+        // Each line's left, top and text, the lines 10 tall and 200 wide.
+        let height = |lines: &[(f32, f32, &str)]| {
+            let found = entry_box(lines.iter().map(|&(x, y, text)| (text, [x, y, x + 200.0, y + 10.0]))).unwrap();
+            found[3] - found[1]
+        };
+        // The next entry ends it, in each style, and not a wrapped line that starts with a bracket or a year, set in or not.
+        assert_eq!(height(&[(50.0, 100.0, "[1] A. Made"), (50.0, 111.0, "[Online]. At"), (50.0, 122.0, "[2] B. Up")]), 21.0);
+        assert_eq!(height(&[(50.0, 100.0, "[Ma19] A. Made"), (50.0, 111.0, "[Online]. At"), (50.0, 122.0, "[Up20] B. Up")]), 21.0);
+        assert_eq!(height(&[(50.0, 100.0, "9. A. Made"), (50.0, 111.0, "1986. Reprint"), (45.0, 122.0, "10. B. Up")]), 21.0);
+        assert_eq!(height(&[(50.0, 100.0, "(1) A. Made"), (50.0, 111.0, "(2012). Title"), (50.0, 122.0, "(2) B. Up")]), 21.0);
+        // So do a gap, though not the space of double spacing, and the top of the next column.
+        assert_eq!(height(&[(50.0, 100.0, "[1] A. Made"), (70.0, 111.0, "title"), (50.0, 130.0, "Index")]), 21.0);
+        assert_eq!(height(&[(50.0, 100.0, "[1] A. Made"), (70.0, 123.0, "title"), (70.0, 146.0, "of it"), (50.0, 169.0, "[2] B")]), 56.0);
+        assert_eq!(height(&[(50.0, 100.0, "[1] A. Made"), (320.0, 100.0, "title"), (320.0, 111.0, "of it")]), 10.0);
+        assert_eq!(height(&[(50.0, 400.0, "[1] A. Made"), (320.0, 50.0, "title")]), 10.0);
     }
 
     #[test]
