@@ -840,6 +840,37 @@ pub fn caption_on<'a>(reference: &Reference, lines: &'a [Line]) -> Option<&'a Li
     found.filter_map(|line| Some((rank(line)?, line))).min_by_key(|(rank, _)| *rank).map(|(_, line)| line)
 }
 
+/// Whether a line starts with a label and its number, such as "Chapter 1" or "Figure 3".
+pub fn opens_with_label(line: &str) -> bool {
+    labelled(&words_of(line), 0).is_some()
+}
+
+/// What follows the label of a line that reads like the start of a caption, such as "Figure 3: A curve". `None` for any other
+/// line, as a sentence that starts with "Figure 3 shows".
+pub fn caption_title(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let (found, _) = labelled(&words_of(line), 0)?;
+    let Reference::Labelled { kind: kind @ (Kind::Figure | Kind::Table | Kind::Algorithm | Kind::Listing), number } = found.reference else {
+        return None;
+    };
+    let opens = |rest: &&str| caption_rank(rest).is_some_and(|rank| rank < 2) || rest.trim_start().starts_with(char::is_uppercase);
+    let rest = after_label(line, kind, &number).find(opens)?;
+    Some(rest.trim_start_matches(|c: char| !c.is_alphanumeric()))
+}
+
+/// The line of one page's `lines` with the number of the equation `reference` names. `None` for other kinds.
+pub fn equation_on<'a>(reference: &Reference, lines: &'a [Line]) -> Option<&'a Line> {
+    let Reference::Labelled { kind: Kind::Equation, .. } = reference else { return None };
+    let on_page: Vec<(usize, &Line)> = lines.iter().map(|line| (0, line)).collect();
+    definition_lines(reference, &on_page).first().and_then(|i| lines.get(*i))
+}
+
+/// Whether `line` starts the item of a list that has the number of the equation `reference` names, as `(3)` can be either.
+pub fn numbers_item(reference: &Reference, line: &str) -> bool {
+    let Reference::Labelled { kind: Kind::Equation, number } = reference else { return false };
+    leading_key(line).is_some_and(|(_, key)| key == number)
+}
+
 /// The line that opens the bibliography entry the citation `reference` names, if exactly one of the `lines` of one page does.
 /// `None` for other kinds.
 pub fn entry_on<'a>(reference: &Reference, lines: &'a [Line]) -> Option<&'a Line> {

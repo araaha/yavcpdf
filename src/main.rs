@@ -47,6 +47,7 @@ mod textobj;
 mod view;
 mod visual;
 mod websearch;
+mod whole;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

@@ -32,12 +32,14 @@ use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
 use crate::smart::{
-    Line, LinkCheck, Reference, caption_on, check_link, definitions_on, entry_box, entry_on, find_definitions, heading_named, is_redirectable,
-    is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, places_of, reference_under, references_in, snap_line, touches,
+    Kind, Line, LinkCheck, Reference, caption_on, check_link, definitions_on, entry_box, entry_on, equation_on, find_definitions, heading_named,
+    is_redirectable, is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, numbers_item, places_of, reference_under, references_in,
+    snap_line, touches,
 };
 use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::textobj::{self, Selected};
 use crate::view::{Anchor, Layout, normalize_rotation};
+use crate::whole::{block_at, caption_around, caption_block, equation_block, footnote_block, is_mark, next_below, pieces};
 
 /// What picking a place to sign comes to.
 #[derive(Debug, PartialEq)]
@@ -1757,17 +1759,17 @@ impl App {
                 let y = self.doc.layout.shown_dest_y(page, Some(point[0]), Some(point[1]));
                 self.jump_to_point(Anchor { page, y, x: self.view.x })
             }
-            // Each place is the top of a line, and a citation's is the start of its whole entry.
+            // Each place is the top of a line, which may be only the start of an entry or a heading, or the number of an equation.
             Landing::Overview => {
-                let cited = matches!(reference, Reference::Citation(_));
-                let line = |&(page, [x, y]): &(usize, [f32; 2])| {
-                    if cited && let Some(place) = self.entry_at(page, [x, y]) {
-                        return place;
-                    }
-                    let (shown, band) = self.spot_line(page, &Spot { x: Some(x), y: Some(y), rect: None });
-                    (page, shown, band)
+                let whole = |&(page, [x, y]): &(usize, [f32; 2])| {
+                    let found = match reference {
+                        Reference::Citation(_) => self.entry_at(page, [x, y]),
+                        Reference::Labelled { kind: Kind::Equation, .. } => self.equation_at(page, [x, y]),
+                        _ => None,
+                    };
+                    found.unwrap_or_else(|| self.spot_place(page, &Spot { x: Some(x), y: Some(y), rect: None }))
                 };
-                let shown = places.iter().map(line).collect();
+                let shown = places.iter().map(whole).collect();
                 self.open_overview(reference.describe(), shown)
             }
         }
@@ -1823,12 +1825,11 @@ impl App {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
         let spot = dest_spot(self.doc.info.pages.get(*page)?, *dest);
-        let (y, band) = self.spot_line(*page, &spot);
         if spot.y.is_some() || spot.rect.is_some() {
-            return Some((*page, y, band));
+            return Some(self.spot_place(*page, &spot));
         }
         // A destination that names only a page: mark what the link's text names there, or else nothing.
-        Some(self.named_place(link, *page).unwrap_or((*page, y, Some(Band::Unmarked))))
+        Some(self.named_place(link, *page).unwrap_or_else(|| (*page, self.spot_y(*page, &spot), Some(Band::Unmarked))))
     }
 
     /// The heading on `page` that the text under `link` names, if the text of both pages is in and one clearly matches.
@@ -1842,12 +1843,35 @@ impl App {
         let elsewhere = |line: &Line| page != link.page || !line.glyphs.iter().any(|g| under.contains(g));
         let lines: Vec<_> = lines_of(target).into_iter().filter(elsewhere).filter_map(boxed).collect();
         let (rect, _) = heading_named(&entry, &lines)?;
-        let (y, band) = text_place(&self.doc.layout, page, rect);
-        Some((page, y, Some(band)))
+        Some(self.marked(page, rect))
     }
 
-    /// The caption line of the figure, table, algorithm or listing a link's text names, if it is on the page the link
-    /// points to. Needs the text of those two pages only.
+    /// The footnote a link points to, all its lines on the page, when the link is on a raised mark such as `4` or `∗`. Such a
+    /// link can point a little above its footnote, at the end of the one before.
+    fn footnote_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
+        let link = self.doc.info.links.get(index)?;
+        let LinkTarget::Page(page, dest) = &link.target else { return None };
+        let y = dest_spot(self.doc.info.pages.get(*page)?, *dest).y?;
+        let (text, under) = self.glyphs_under(link)?;
+        let line = lines_of(text).into_iter().find(|line| line.glyphs.iter().any(|g| under.contains(g)))?;
+        let covered = line.text.chars().zip(&line.glyphs).filter(|(_, g)| under.contains(g));
+        let mark: String = covered.map(|(c, _)| c).filter(|c| !c.is_whitespace()).collect();
+        let is_number = mark.len() <= 3 && mark.chars().all(|c| c.is_ascii_digit());
+        if mark.is_empty() || !(is_number || mark.chars().all(is_mark)) {
+            return None;
+        }
+        let height = |g: &usize| text.glyph(*g).map_or(0.0, |g| g.rect[3] - g.rect[1]);
+        let tallest = |heights: &mut dyn Iterator<Item = f32>| heights.fold(0.0, f32::max);
+        // A page number in a table of contents is as large as the rest of its line.
+        if tallest(&mut under.iter().map(height)) > 0.85 * tallest(&mut line.glyphs.iter().map(height)) {
+            return None;
+        }
+        let pieces = pieces(self.doc.text.get(*page)?.as_ref()?);
+        Some(self.marked(*page, footnote_block(&pieces, &mark, y)?))
+    }
+
+    /// The caption of the figure, table, algorithm or listing a link's text names, all its lines, if it is on the page the
+    /// link points to. Needs the text of those two pages only.
     fn caption_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, _) = &link.target else { return None };
@@ -1855,24 +1879,32 @@ impl App {
         let reference = reference_under(&lines_of(text), &under)?;
         // The band is over the caption's own box: snapping to its corner again can take an overlapping line above.
         let text = self.doc.text.get(*page)?.as_ref()?;
-        let (rect, _) = line_box(text, caption_on(&reference, &lines_of(text))?)?;
-        let (y, band) = text_place(&self.doc.layout, *page, rect);
-        Some((*page, y, Some(band)))
+        let lines = lines_of(text);
+        let line = caption_on(&reference, &lines)?;
+        let (rect, _) = line_box(text, line)?;
+        let pieces = pieces(text);
+        let whole = pieces.iter().find(|p| p.rect == rect && p.text == line.text).map_or(rect, |first| caption_block(&pieces, first));
+        Some(self.marked(*page, whole))
     }
 
     /// The page, and the point on it, of the first line of the bibliography entry a link's text cites, if it is on the page the
     /// link points to: the spot such a link gives can be more than a line above its entry. Needs the text of those two pages only.
     fn cited_line(&self, index: usize) -> Option<(usize, [f32; 2])> {
+        self.named_line(index, entry_on)
+    }
+
+    /// The page a link points to, and the point on it of the line `find` picks there for the reference in the link's text.
+    fn named_line(&self, index: usize, find: impl for<'a> Fn(&Reference, &'a [Line]) -> Option<&'a Line>) -> Option<(usize, [f32; 2])> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, _) = &link.target else { return None };
         let (text, under) = self.glyphs_under(link)?;
         let reference = reference_under(&lines_of(text), &under)?;
         let text = self.doc.text.get(*page)?.as_ref()?;
-        // On the link's own page, a line that starts with the citation itself is not the entry.
+        // On the link's own page, the line with the link itself is not what it names.
         let elsewhere = |line: &Line| *page != link.page || !line.glyphs.iter().any(|g| under.contains(g));
         let lines: Vec<Line> = lines_of(text).into_iter().filter(elsewhere).collect();
-        let first = entry_on(&reference, &lines)?;
-        Some((*page, [first.x, first.y]))
+        let line = find(&reference, &lines)?;
+        Some((*page, [line.x, line.y]))
     }
 
     /// The bibliography entry whose first line is at the point `at` of `page`, all of it that is on the page. One written down
@@ -1887,32 +1919,77 @@ impl App {
         } else {
             rect
         };
+        Some(self.marked(page, rect))
+    }
+
+    /// The place of the text in `rect` on `page`, marked.
+    fn marked(&self, page: usize, rect: [f32; 4]) -> (usize, f32, Option<Band>) {
         let (y, band) = text_place(&self.doc.layout, page, rect);
-        Some((page, y, Some(band)))
+        (page, y, Some(band))
     }
 
-    /// Where a destination lands: its y, snapped to the line of text it points at when the page's text is loaded.
+    /// The equation a link's text names by its number, if it is on the page the link points to. `None` if the link points at
+    /// the item of a list with that number instead. Needs the text of those two pages only.
+    fn linked_equation(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
+        let LinkTarget::Page(page, dest) = &self.doc.info.links.get(index)?.target else { return None };
+        let spot = self.doc.info.pages.get(*page).map(|info| dest_spot(info, *dest))?;
+        let target = self.spot_line(*page, &spot);
+        let text = self.doc.text.get(*page)?.as_ref()?;
+        let item = lines_of(text).into_iter().find(|line| target.is_some() && line_box(text, line).map(|(rect, _)| rect) == target);
+        let (page, at) = self.named_line(index, |reference, lines| {
+            let line = equation_on(reference, lines)?;
+            let is_item = item.as_ref().is_some_and(|item| item.text != line.text && numbers_item(reference, &item.text));
+            (!is_item).then_some(line)
+        })?;
+        self.equation_at(page, at)
+    }
+
+    /// The equation whose number is in the line at the point `at` of `page`, all its parts.
+    fn equation_at(&self, page: usize, at: [f32; 2]) -> Option<(usize, f32, Option<Band>)> {
+        let text = self.doc.text.get(page)?.as_ref()?;
+        let line = lines_of(text).into_iter().find(|line| [line.x, line.y] == at)?;
+        let (rect, _) = line_box(text, &line)?;
+        let pieces = pieces(text);
+        let whole = pieces.iter().find(|p| p.rect == rect && p.text == line.text).map_or(rect, |number| equation_block(&pieces, number));
+        Some(self.marked(page, whole))
+    }
+
+    /// Where a destination lands: its y as shown, at the top of the line of text it points at when the page's text is loaded.
     fn spot_y(&self, page: usize, spot: &Spot) -> f32 {
-        self.spot_line(page, spot).0
+        match self.spot_line(page, spot) {
+            Some(rect) => self.marked(page, rect).1,
+            None => self.doc.layout.shown_spot_y(page, spot.x, spot.y, spot.rect),
+        }
     }
 
-    /// Where a destination lands, and the band over the line it snapped to, if it did, both as the page is shown: a line
-    /// snapped to is landed on at its top as shown, however the pages are turned.
-    fn spot_line(&self, page: usize, spot: &Spot) -> (f32, Option<Band>) {
-        let line = match (spot.y, spot.rect) {
-            (Some(y), None) => self.doc.text.get(page).and_then(|t| t.as_ref()).and_then(|t| {
-                let lines = line_boxes(t);
-                snap_line(&lines, spot.x, y).map(|i| lines[i])
-            }),
-            _ => None,
-        };
-        let layout = &self.doc.layout;
-        match line {
-            Some((rect, _)) => {
-                let (y, band) = text_place(layout, page, rect);
-                (y, Some(band))
+    /// The box of the line a destination snaps to, if the page's text is loaded and it does.
+    fn spot_line(&self, page: usize, spot: &Spot) -> Option<[f32; 4]> {
+        let (Some(y), None) = (spot.y, spot.rect) else { return None };
+        let lines = line_boxes(self.doc.text.get(page)?.as_ref()?);
+        snap_line(&lines, spot.x, y).map(|i| lines[i].0)
+    }
+
+    /// The text a destination points at, marked: the line it snaps to or else the next one below it, and the rest of the
+    /// heading, caption or equation that line is part of. Unlike a jump, which shows the blank space a chapter's link often points at.
+    fn spot_place(&self, page: usize, spot: &Spot) -> (usize, f32, Option<Band>) {
+        let pieces = self.doc.text.get(page).and_then(|t| t.as_ref()).map(|t| pieces(t)).unwrap_or_default();
+        let line = self.spot_line(page, spot);
+        let caption = spot.y.filter(|_| spot.rect.is_none()).and_then(|y| caption_around(&pieces, line, spot.x, y));
+        if let Some(caption) = caption {
+            return self.marked(page, caption);
+        }
+        let first = match (line, spot.rect) {
+            (Some(rect), _) => pieces.iter().find(|p| p.rect == rect),
+            (None, Some([x0, y0, x1, y1])) => {
+                let inside = pieces.iter().filter(|p| p.rect[0] < x1 && p.rect[2] > x0 && p.rect[1] < y1 && p.rect[3] > y0);
+                inside.filter(|p| !p.text.trim().is_empty()).min_by(|a, b| a.rect[1].total_cmp(&b.rect[1]))
             }
-            None => (layout.shown_spot_y(page, spot.x, spot.y, spot.rect), None),
+            (None, None) => spot.y.and_then(|y| next_below(&pieces, y)),
+        };
+        match first.map(|first| block_at(&pieces, first)).or(line) {
+            Some(rect) => self.marked(page, rect),
+            // The blank space at the foot of a page of text. A page with no text to mark, or none yet, gets a strip.
+            None => (page, self.spot_y(page, spot), (!pieces.is_empty()).then_some(Band::Unmarked)),
         }
     }
 
@@ -1924,6 +2001,8 @@ impl App {
         match self
             .caption_place(index)
             .or_else(|| self.cited_line(index).and_then(|(page, at)| self.entry_at(page, at)))
+            .or_else(|| self.linked_equation(index))
+            .or_else(|| self.footnote_place(index))
             .or_else(|| self.link_place(index))
         {
             Some(place) => self.open_overview("link".to_owned(), vec![place]),

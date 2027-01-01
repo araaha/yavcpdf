@@ -3138,6 +3138,39 @@ mod render_ahead_tests {
     }
 
     #[test]
+    fn the_overview_of_a_link_on_a_raised_mark_marks_its_whole_footnote() {
+        // Text that ends a text object of its own, to set a mark raised or a line in smaller type.
+        let raised = ") Tj ET BT /F1 8 Tf 73 705 Td (1";
+        let from: &[(f32, f32, &str)] = &[(46.0, 700.0, "word"), (73.0, 700.0, raised)];
+        let small = |x: u8, y: u8, text: &str| format!(") Tj ET BT /F1 9 Tf {x} {y} Td ({text}");
+        let (first, second, next) = (small(90, 100, "1The footnote starts here and"), small(72, 89, "ends here."), small(90, 78, "2The next one."));
+        let body = "The text of the page, which is most of what is written on it.";
+        let page: &[(f32, f32, &str)] =
+            &[(72.0, 600.0, body), (72.0, 586.0, body), (90.0, 100.0, &first), (72.0, 89.0, &second), (90.0, 78.0, &next)];
+        // The link points a little above the footnote.
+        let (at, y, band) = first_overview_place("footnote", text_pdf(&[from, page], Some(([70.0, 696.0, 100.0, 712.0], 1, Some(116.0)))));
+        let Some(Band::Over(footnote)) = band else { panic!("{band:?}") };
+        assert_eq!(at, 1);
+        let bottom = y + footnote.height;
+        assert!(y < 792.0 - 100.0 && bottom > 792.0 - 89.0 && bottom < 792.0 - 78.0, "{y} to {bottom}");
+    }
+
+    #[test]
+    fn the_overview_of_a_link_to_the_foot_of_a_caption_marks_the_caption_and_not_what_follows() {
+        let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "Look here")];
+        let page: &[(f32, f32, &str)] = &[
+            (72.0, 400.0, "Figure 1: A caption that is long enough to wrap onto a"),
+            (72.0, 386.0, "second line."),
+            (72.0, 352.0, "The text that follows the figure."),
+        ];
+        let (at, y, band) = first_overview_place("caption-foot", text_pdf(&[from, page], Some(([70.0, 696.0, 100.0, 712.0], 1, Some(382.0)))));
+        let Some(Band::Over(caption)) = band else { panic!("{band:?}") };
+        assert_eq!(at, 1);
+        let bottom = y + caption.height;
+        assert!(y < 792.0 - 400.0 && bottom > 792.0 - 386.0 && bottom < 792.0 - 364.0, "{y} to {bottom}");
+    }
+
+    #[test]
     fn the_overview_of_a_citation_marks_its_whole_entry_with_or_without_a_link() {
         let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "[1] shows it")];
         let list: &[(f32, f32, &str)] = &[
@@ -3163,9 +3196,67 @@ mod render_ahead_tests {
     fn the_overview_of_a_section_reference_marks_its_heading_and_not_as_an_entry() {
         let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "Section 2 shows it")];
         let section: &[(f32, f32, &str)] = &[(72.0, 500.0, "2. Methods"), (72.0, 486.0, "The text of the section.")];
-        let (page, _, band) = first_overview_place("section", text_pdf(&[from, section], None));
+        let (page, y, band) = first_overview_place("section", text_pdf(&[from, section], None));
         assert_eq!(page, 1);
-        assert!(matches!(band, Some(Band::Over(_))), "{band:?}");
+        let Some(Band::Over(heading)) = band else { panic!("{band:?}") };
+        assert!(y + heading.height < 792.0 - 486.0, "it takes in the text below: {band:?}");
+    }
+
+    #[test]
+    fn the_overview_of_a_link_to_the_space_above_a_heading_marks_the_heading() {
+        let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "Look here")];
+        let chapter: &[(f32, f32, &str)] = &[(72.0, 500.0, "Chapter 1"), (72.0, 400.0, "The text of the chapter.")];
+        let (page, y, band) = first_overview_place("chapter", text_pdf(&[from, chapter], Some(([70.0, 696.0, 100.0, 712.0], 1, Some(740.0)))));
+        assert_eq!(page, 1);
+        let Some(Band::Over(heading)) = band else { panic!("{band:?}") };
+        assert!(y < 792.0 - 500.0 && y + heading.height > 792.0 - 500.0, "{y} {heading:?}");
+    }
+
+    #[test]
+    fn the_overview_of_an_equation_marks_its_pieces_with_or_without_a_link() {
+        let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "Equation (1) shows it")];
+        let page: &[(f32, f32, &str)] = &[
+            (72.0, 540.0, "A sentence that comes before the equation"),
+            (200.0, 510.0, "x + 1"),
+            (200.0, 498.0, "y + 2"),
+            (400.0, 504.0, "(1)"),
+            (72.0, 470.0, "A sentence that comes after the equation"),
+        ];
+        for (name, link) in [("eq-link", Some(([70.0, 696.0, 140.0, 712.0], 1, Some(518.0)))), ("eq-smart", None)] {
+            let (at, y, band) = first_overview_place(name, text_pdf(&[from, page], link));
+            let Some(Band::Over(equation)) = band else { panic!("{name}: {band:?}") };
+            assert_eq!(at, 1, "{name}");
+            assert!(y < 792.0 - 510.0 && y > 792.0 - 540.0, "{name}: starts at {y}");
+            let bottom = y + equation.height;
+            assert!(bottom > 792.0 - 498.0 && bottom < 792.0 - 480.0, "{name}: ends at {bottom}");
+            assert!(equation.left <= 200.0 && equation.left + equation.width < 400.0, "{name}: {equation:?}");
+        }
+    }
+
+    #[test]
+    fn the_overview_of_an_equation_leaves_out_a_number_on_the_same_line() {
+        let page: &[(f32, f32, &str)] = &[(72.0, 540.0, "A sentence that comes before"), (200.0, 504.0, "x + 1 = f(2)                    (1)")];
+        // By its number, and by where the link points.
+        for (name, label) in [("eq-line", "Equation (1) shows it"), ("eq-line-spot", "This shows it")] {
+            let from: &[(f32, f32, &str)] = &[(72.0, 700.0, label)];
+            let (_, _, band) = first_overview_place(name, text_pdf(&[from, page], Some(([70.0, 696.0, 140.0, 712.0], 1, Some(514.0)))));
+            let Some(Band::Over(equation)) = band else { panic!("{name}: {band:?}") };
+            // Past the "f(2)", but not as far as the number.
+            assert!(equation.width > 45.0 && equation.width < 100.0, "{name}: {equation:?}");
+        }
+    }
+
+    #[test]
+    fn the_overview_of_a_link_to_an_item_of_a_list_is_not_the_equation_with_its_number() {
+        let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "(1) shows it")];
+        let page: &[(f32, f32, &str)] = &[
+            (72.0, 600.0, "(1) An item of a list, which the link is to"),
+            (72.0, 540.0, "A sentence that comes before the equation"),
+            (200.0, 504.0, "x + 1"),
+            (400.0, 504.0, "(1)"),
+        ];
+        let (_, y, _) = first_overview_place("eq-item", text_pdf(&[from, page], Some(([70.0, 696.0, 90.0, 712.0], 1, Some(610.0)))));
+        assert!(y < 792.0 - 540.0, "starts at {y}");
     }
 
     #[test]

@@ -296,12 +296,13 @@ text is marked straight away; otherwise <kbd>y</kbd> copies it.
 follow it. It's taken as soon as no longer number could match, and
 <kbd>Enter</kbd> takes it at once (useful for 1 when there's also a 12).
 
-A link to a spot in the document lands on the top of that spot's line of text,
-here and in the overview. If the page's text isn't loaded yet, it uses the exact
+A link to a spot in the document lands on the top of that spot's line of text.
+The overview can go a little further, to the heading or caption the spot belongs
+to. If the page's text isn't loaded yet, it uses the exact
 spot the link gives.
 
 The overview of a link to a figure, table, algorithm or listing marks its
-caption line instead, when the caption is on that page. See
+caption instead, when the caption is on that page. See
 [Overview](#overview).
 
 A link on a citation like `[12]` lands on the start of that entry in the
@@ -415,9 +416,16 @@ so you can read a figure or a citation without losing your place. It finds the
 same targets as smart jump.
 
 Open it with <kbd>g</kbd> <kbd>o</kbd> and a hint, or a right click. The place
-it points to is marked by a band over its line of text, and no wider than that
-text. For a link to a figure, table, algorithm or listing, the band marks its
-caption line when the caption is on that page, and <kbd>Enter</kbd> goes there.
+it points to is marked by a band over its text, and no wider than that text.
+
+- A heading in larger type than the text is marked with all its lines. For a
+  chapter, that includes both "Chapter 1" and the title under it. A heading in
+  type about as large as the text has one line marked.
+- A numbered equation is marked at its full height, without its number.
+- A figure, table, algorithm or listing has its whole caption marked, when the
+  caption is on that page, and <kbd>Enter</kbd> goes there.
+- A footnote is marked with all its lines on that page, when you open the link
+  on its raised number or symbol.
 
 For a citation such as `[12]`, the whole entry is marked, not just its first
 line. An entry that continues in the next column or on the next page is marked
@@ -430,7 +438,8 @@ The window moves sideways if needed to show what is marked.
 Some links, often in a table of contents, name a page but no spot on it. The
 overview then marks the heading on that page that reads like the link's text,
 all of its lines if it wraps. If no heading clearly matches, it shows the top of
-the page with no band.
+the page with no band. There is no band either when a link points
+at blank space with no heading or caption next to it.
 
 While it's open:
 
