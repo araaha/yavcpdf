@@ -290,7 +290,7 @@ cover what's on screen:
 - If the top or bottom of the current page is cut off, every page showing gets
   hints. So when you're between two pages, both do.
 - If you can see the current page from top to bottom, only that page gets hints,
-  however far you zoom out.
+  however far you zoom out. In two-page view, the page beside it gets them too.
 
 The current page is the one whose number the status bar shows.
 

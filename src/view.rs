@@ -434,14 +434,14 @@ impl View {
         PageTransform { origin: pos2(left, top), scale: self.zoom, rotation: layout.rotation, size: layout.page_sizes[page] }
     }
 
-    /// The pages hints go on, each with the part of it on screen, in page points as `[x0, y0, x1, y1]`: the current page alone
-    /// while its top and bottom both show, however far out the zoom is, else every page showing.
+    /// The pages hints go on, each with the part of it on screen, in page points as `[x0, y0, x1, y1]`: those of the current
+    /// row alone while its top and bottom both show, however far out the zoom is, else every page showing.
     pub fn hint_areas(&self, layout: &Layout) -> Vec<(usize, [f32; 4])> {
-        let current = self.current_page(layout);
-        let shown = self.transform(layout, current).rect([0.0, 0.0, layout.page_sizes[current][0], layout.page_sizes[current][1]]);
-        // A page fitted to the window can be past its edge by rounding.
-        let whole = shown.top() >= self.rect.top() - 1.0 && shown.bottom() <= self.rect.bottom() + 1.0;
-        let pages = if whole { current..=current } else { self.visible_pages(layout) };
+        let row = layout.rows[layout.row_of[self.current_page(layout)]];
+        let (top, bottom) = ((row.top - self.y) * self.zoom, (row.top + row.height - self.y) * self.zoom);
+        // A row fitted to the window can be past its edge by rounding.
+        let whole = top >= -1.0 && bottom <= self.rect.height() + 1.0;
+        let pages = if whole { row.first..=row.last } else { self.visible_pages(layout) };
         pages.map(|page| (page, self.shown_part(layout, page))).filter(|(_, area)| area[2] > area[0] && area[3] > area[1]).collect()
     }
 
@@ -609,6 +609,25 @@ mod tests {
                 assert!((area[2] - area[0]) * (area[3] - area[1]) < w * h, "rotation {rotation}: only a part of page {page} shows");
             }
         }
+    }
+
+    #[test]
+    fn hints_go_on_both_pages_of_the_current_row_alone_in_two_page_view() {
+        // Of different heights, so that the row is as tall as its second page.
+        let mut l = Layout::new([[600.0, 400.0], [600.0, 800.0]].repeat(3), 10.0);
+        l.set_two_page(true, false);
+        let mut v = view(1000.0, 1000.0);
+        v.zoom = 0.5;
+        v.y = l.tops[3] - 300.0;
+        assert!(v.visible_pages(&l).count() > 2);
+        let pages = |v: &View| v.hint_areas(&l).iter().map(|(page, _)| *page).collect::<Vec<_>>();
+        assert_eq!(pages(&v), [2, 3]);
+        // Panned to one page of the row, the other is off screen.
+        v.zoom = 1.0;
+        v.x = 600.0;
+        v.rect = Rect::from_min_size(Pos2::ZERO, vec2(500.0, 1000.0));
+        v.y = l.tops[3] - 50.0;
+        assert_eq!(pages(&v), [3]);
     }
 
     #[test]
