@@ -1138,12 +1138,8 @@ impl App {
     }
 
     pub fn link_at(&self, page: usize, at: [f32; 2]) -> Option<usize> {
-        let info = self.doc.info.pages.get(page)?;
-        self.doc.info.links.iter().position(|link| {
-            let (a, b) = (info.user_to_view(link.rect[0], link.rect[1]), info.user_to_view(link.rect[2], link.rect[3]));
-            let inside = (a[0].min(b[0])..=a[0].max(b[0])).contains(&at[0]) && (a[1].min(b[1])..=a[1].max(b[1])).contains(&at[1]);
-            link.page == page && inside
-        })
+        let inside = |r: &[f32; 4]| (r[0]..=r[2]).contains(&at[0]) && (r[1]..=r[3]).contains(&at[1]);
+        self.doc.info.links.iter().zip(&self.doc.link_boxes).position(|(link, rect)| link.page == page && inside(rect))
     }
 
     fn hover_icon(&self, response: &Response) -> CursorIcon {

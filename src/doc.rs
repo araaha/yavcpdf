@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use craft_pdf::syntax::page::Rotation;
 use craft_pdf::syntax::{DecryptionError, LoadPdfError};
 use pdfcraft_render::{
-    DestView, DocInfo, LinkTarget, OpenError, OutlineItem, PageInfo, ReadingColors, ReadingParams, RenderConfig, RenderPool, RenderRequest, inspect,
+    DestView, DocInfo, Link, LinkTarget, OpenError, OutlineItem, PageInfo, ReadingColors, ReadingParams, RenderConfig, RenderPool, RenderRequest,
+    inspect,
 };
 
 use crate::config::Theme;
@@ -21,7 +22,7 @@ use crate::reader::TextReader;
 use crate::smart::{Line, Written};
 use crate::text::PageText;
 use crate::view::Layout;
-use crate::whole::pieces;
+use crate::whole::{pieces, union};
 
 /// An outline entry, flattened for the table of contents.
 #[derive(Clone, Debug, PartialEq)]
@@ -243,6 +244,8 @@ pub struct Doc {
     printed_unread: bool,
     /// What they come to.
     pub printed: Printed,
+    /// The box of each of `info.links`, in page points: see `link_box`.
+    pub link_boxes: Vec<[f32; 4]>,
     /// Each page's links to places in the document, in page points.
     pub internal_links: Vec<Vec<[f32; 4]>>,
     /// The text annotations the PDF carries, to read.
@@ -357,27 +360,55 @@ pub fn dest_spot(page: &PageInfo, view: DestView) -> Spot {
     }
 }
 
-/// The rectangles of links to places in the document, by page.
-fn internal_links(info: &DocInfo) -> Vec<Vec<[f32; 4]>> {
-    let mut out = vec![Vec::new(); info.pages.len()];
-    for link in info.links.iter().filter(|l| matches!(l.target, LinkTarget::Page(..))) {
-        let (Some(page), Some(rects)) = (info.pages.get(link.page), out.get_mut(link.page)) else { continue };
-        let (a, b) = (page.user_to_view(link.rect[0], link.rect[1]), page.user_to_view(link.rect[2], link.rect[3]));
-        rects.push([a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]);
+/// Whether the centre of the box `glyph` is in `rect`.
+pub fn centred_in(glyph: &[f32; 4], rect: &[f32; 4]) -> bool {
+    let (x, y) = ((glyph[0] + glyph[2]) / 2.0, (glyph[1] + glyph[3]) / 2.0);
+    rect[0] <= x && x < rect[2] && rect[1] <= y && y < rect[3]
+}
+
+/// The rectangle of a link in page points, or an empty one for a page that is not there.
+fn link_rect(link: &Link, pages: &[PageInfo]) -> [f32; 4] {
+    let Some(page) = pages.get(link.page) else { return [0.0; 4] };
+    let (a, b) = (page.user_to_view(link.rect[0], link.rect[1]), page.user_to_view(link.rect[2], link.rect[3]));
+    [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
+}
+
+/// The box of the text that `rect` is for when that is a strip between two lines with no text in it, as some books have for a
+/// "CHAPTER 1" and the title under it: both lines, as far as it is wide. `None` unless both start where it does and are next
+/// to it. `lines` are those of its page.
+fn lines_around(rect: [f32; 4], text: &PageText, lines: &[Line]) -> Option<[f32; 4]> {
+    if text.glyphs().any(|g| centred_in(&g.rect, &rect)) {
+        return None;
     }
-    out
+    let within = |r: &[f32; 4]| (rect[0]..=rect[2]).contains(&((r[0] + r[2]) / 2.0));
+    let boxed = |line: &Line| {
+        let part = line.glyphs.iter().filter_map(|g| text.glyph(*g)).map(|g| g.rect).filter(within).reduce(union)?;
+        ((line.x - rect[0]).abs() <= 3.0).then_some(part)
+    };
+    let middle = (rect[1] + rect[3]) / 2.0;
+    let (above, below): (Vec<[f32; 4]>, Vec<[f32; 4]>) = lines.iter().filter_map(boxed).partition(|r| (r[1] + r[3]) / 2.0 < middle);
+    let above = above.into_iter().max_by(|a, b| a[3].total_cmp(&b[3])).filter(|r| middle - r[3] < r[3] - r[1])?;
+    let below = below.into_iter().min_by(|a, b| a[1].total_cmp(&b[1])).filter(|r| r[1] - middle < r[3] - r[1])?;
+    Some(union(above, below))
+}
+
+/// Whether the link box `other` is in `lines`, the box of two lines, or right at its edge. Strips under each entry of a list are
+/// such boxes: each is for the line above it alone, so none may take in both lines around it.
+fn is_by(other: &[f32; 4], lines: &[f32; 4]) -> bool {
+    // About half the height of a line.
+    let margin = (lines[3] - lines[1]) / 6.0;
+    let middle = (other[1] + other[3]) / 2.0;
+    other[0] < lines[2] && lines[0] < other[2] && (lines[1] - margin..=lines[3] + margin).contains(&middle)
 }
 
 /// Links to places in the document, as rows for finding its printed contents.
 fn link_rows(info: &DocInfo) -> Vec<Row> {
-    let row = |link: &pdfcraft_render::Link| {
+    let row = |link: &Link| {
         let LinkTarget::Page(target, dest) = &link.target else { return None };
-        let (from, to) = (info.pages.get(link.page)?, info.pages.get(*target)?);
-        let (a, b) = (from.user_to_view(link.rect[0], link.rect[1]), from.user_to_view(link.rect[2], link.rect[3]));
-        let rect = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
+        let to = info.pages.get(*target).filter(|_| link.page < info.pages.len())?;
         Some(Row {
             page: link.page,
-            rect,
+            rect: link_rect(link, &info.pages),
             target: (*target, dest_y(to, *dest)),
             target_x: dest_spot(to, *dest).x,
             target_rect: dest_spot(to, *dest).rect,
@@ -502,6 +533,7 @@ impl Doc {
             unread: None,
             own_labels: info.pages.iter().map(|p| p.label.clone()).collect(),
             label_offset: 0,
+            link_boxes: Vec::new(),
             internal_links: vec![Vec::new(); info.pages.len()],
             notes: Vec::new(),
             render_bytes: bytes.clone(),
@@ -568,9 +600,15 @@ impl Doc {
         self.contents = if toc.is_empty() { contents_rows(link_rows(&info)) } else { Vec::new() };
         self.printed_unread = toc.is_empty() && self.contents.is_empty();
         self.toc = toc;
-        self.internal_links = internal_links(&info);
         self.notes = pdf_notes(&info);
         self.info = info;
+        self.link_boxes = self.info.links.iter().map(|link| self.link_box(link)).collect();
+        self.internal_links = vec![Vec::new(); self.info.pages.len()];
+        for (link, rect) in self.info.links.iter().zip(&self.link_boxes).filter(|(link, _)| matches!(link.target, LinkTarget::Page(..))) {
+            if let Some(rects) = self.internal_links.get_mut(link.page) {
+                rects.push(*rect);
+            }
+        }
         self.set_label_offset(self.label_offset);
         Ok(())
     }
@@ -585,6 +623,32 @@ impl Doc {
         }
     }
 
+    /// The box of `link` in page points: its rectangle, or the text that is meant if it misses that; see `lines_around`.
+    fn link_box(&self, link: &Link) -> [f32; 4] {
+        let rect = link_rect(link, &self.info.pages);
+        let text = self.text.get(link.page).and_then(Option::as_ref).filter(|_| matches!(link.target, LinkTarget::Page(..)));
+        let grown = text.zip(self.lines.get(link.page)).and_then(|(text, lines)| lines_around(rect, text, lines));
+        let others = || self.info.links.iter().filter(|other| other.page == link.page && !std::ptr::eq(*other, link));
+        grown.filter(|grown| !others().any(|other| is_by(&link_rect(other, &self.info.pages), grown))).unwrap_or(rect)
+    }
+
+    /// Fits the boxes of the links on `page` to its text, once that is in.
+    fn fit_links(&mut self, page: usize) {
+        let mut internal = Vec::new();
+        for (index, link) in self.info.links.iter().enumerate().filter(|(_, link)| link.page == page) {
+            let rect = self.link_box(link);
+            if let Some(slot) = self.link_boxes.get_mut(index) {
+                *slot = rect;
+            }
+            if matches!(link.target, LinkTarget::Page(..)) {
+                internal.push(rect);
+            }
+        }
+        if let Some(rects) = self.internal_links.get_mut(page) {
+            *rects = internal;
+        }
+    }
+
     /// Takes in the pages whose text has been read.
     pub fn take_text(&mut self) {
         for read in self.reader.take() {
@@ -593,6 +657,7 @@ impl Doc {
                 self.written[read.page] = read.written;
                 self.lines[read.page] = read.lines;
                 *slot = Some(read.text);
+                self.fit_links(read.page);
             }
         }
     }
@@ -760,6 +825,17 @@ mod tests {
         };
         doc.set_encryption(&encryption).unwrap();
         write_full(&doc, &SaveOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn a_strip_under_each_entry_of_a_list_is_by_the_lines_of_the_next() {
+        // Two lines with the strip between them, and the strips of the entries after and before them.
+        let lines = [72.0, 100.0, 200.0, 124.0];
+        for middle in [126.0, 98.0] {
+            assert!(super::is_by(&[72.0, middle - 1.0, 200.0, middle + 1.0], &lines));
+        }
+        assert!(!super::is_by(&[72.0, 148.0, 200.0, 152.0], &lines), "further down");
+        assert!(!super::is_by(&[300.0, 110.0, 320.0, 114.0], &lines), "in another column");
     }
 
     #[test]

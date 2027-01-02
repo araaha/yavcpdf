@@ -3059,6 +3059,24 @@ mod render_ahead_tests {
     }
 
     #[test]
+    fn a_link_in_the_gap_between_two_lines_takes_in_both() {
+        let entry: &[(f32, f32, &str)] = &[(72.0, 700.0, "CHAPTER I"), (72.0, 680.0, "Round Things"), (500.0, 680.0, "17"), (72.0, 640.0, "Other")];
+        let boxed = |name: &str, rect: [f32; 4]| {
+            let (mut app, ctx, data) = app_on(name, text_pdf(&[entry, &[(72.0, 700.0, "Round Things")]], Some((rect, 1, None))));
+            frames_until(&mut app, &ctx, |app| app.doc.text.iter().all(Option::is_some), |_| {});
+            app.finish_structure();
+            let _ = std::fs::remove_dir_all(data);
+            app.doc.internal_links[0][0]
+        };
+        // As shown, y runs down from the top of the page.
+        let gap = boxed("link-gap", [72.0, 691.0, 160.0, 695.0]);
+        assert!(gap[1] < 792.0 - 700.0 && gap[3] >= 792.0 - 680.0, "both lines are in {gap:?}");
+        assert!(gap[2] < 500.0 && gap[3] < 792.0 - 650.0, "the page number and the next entry are not in {gap:?}");
+        let over = boxed("link-over", [72.0, 678.0, 160.0, 692.0]);
+        assert!(over[1] > 792.0 - 700.0, "a link over its text stays as it is, not {over:?}");
+    }
+
+    #[test]
     fn the_overview_of_a_link_on_a_bare_number_marks_what_starts_with_it_on_the_next_page_too() {
         let from: &[(f32, f32, &str)] = &[(72.0, 700.0, "2.17 is subtler")];
         let foot: &[(f32, f32, &str)] = &[(72.0, 300.0, "Some text."), (72.0, 100.0, "The last line of the page.")];

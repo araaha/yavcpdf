@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use crate::text::PageText;
 use egui::Pos2;
-use pdfcraft_render::{Link, LinkTarget};
+use pdfcraft_render::LinkTarget;
 
 use crate::app::{
     After, App, Bar, BarKind, Edit, Entry, EntryKind, FieldSign, FillItem, Fit, Landing, MarkOp, MarkedText, Mode, NewMarks, PasswordState,
@@ -18,7 +18,7 @@ use crate::app::{
 };
 use crate::block::{self, Block, Reach};
 use crate::config::{Theme, expand_home};
-use crate::doc::{Spot, dest_spot};
+use crate::doc::{Spot, centred_in, dest_spot};
 use crate::field::Field;
 use crate::form::Report;
 use crate::hint::{self, HintState, Purpose, Target, TargetKind};
@@ -1800,19 +1800,11 @@ impl App {
         self.marked_link_place(index)
     }
 
-    /// The text of a link's page and the glyphs of it whose centres lie inside the link's rectangle, if the text is in.
-    fn glyphs_under(&self, link: &Link) -> Option<(&PageText, HashSet<usize>)> {
-        let (a, b) = {
-            let page = self.doc.info.pages.get(link.page)?;
-            (page.user_to_view(link.rect[0], link.rect[1]), page.user_to_view(link.rect[2], link.rect[3]))
-        };
-        let rect = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
-        let text = self.doc.text.get(link.page)?.as_ref()?;
-        let inside = |g: &[f32; 4]| {
-            let (x, y) = ((g[0] + g[2]) / 2.0, (g[1] + g[3]) / 2.0);
-            rect[0] <= x && x < rect[2] && rect[1] <= y && y < rect[3]
-        };
-        let under = text.glyphs().enumerate().filter(|(_, g)| inside(&g.rect)).map(|(i, _)| i).collect();
+    /// The text of a link's page and the glyphs of it whose centres lie inside the link's box, if the text is in.
+    fn glyphs_under(&self, index: usize) -> Option<(&PageText, HashSet<usize>)> {
+        let rect = self.doc.link_boxes.get(index)?;
+        let text = self.doc.text.get(self.doc.info.links.get(index)?.page)?.as_ref()?;
+        let under = text.glyphs().enumerate().filter(|(_, g)| centred_in(&g.rect, rect)).map(|(i, _)| i).collect();
         Some((text, under))
     }
 
@@ -1821,7 +1813,7 @@ impl App {
     fn corrected_link(&self, index: usize) -> Option<(usize, LinkCheck)> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(to, _) = &link.target else { return None };
-        let (text, under) = self.glyphs_under(link)?;
+        let (text, under) = self.glyphs_under(index)?;
         // Cheap checks first: the whole text is looked through only for a link that names a reference.
         if under.is_empty() {
             return None;
@@ -1854,12 +1846,13 @@ impl App {
             return Some(self.spot_place(*page, &spot));
         }
         // A destination that names only a page: mark what the link's text names there, or else nothing.
-        Some(self.named_place(link, *page).unwrap_or_else(|| (*page, self.spot_y(*page, &spot), Some(Band::Unmarked))))
+        Some(self.named_place(index, *page).unwrap_or_else(|| (*page, self.spot_y(*page, &spot), Some(Band::Unmarked))))
     }
 
-    /// The heading on `page` that the text under `link` names, if the text of both pages is in and one clearly matches.
-    fn named_place(&self, link: &Link, page: usize) -> Option<(usize, f32, Option<Band>)> {
-        let (text, under) = self.glyphs_under(link)?;
+    /// The heading on `page` that the text under a link names, if the text of both pages is in and one clearly matches.
+    fn named_place(&self, index: usize, page: usize) -> Option<(usize, f32, Option<Band>)> {
+        let link = self.doc.info.links.get(index)?;
+        let (text, under) = self.glyphs_under(index)?;
         let covered = |line: Line| line.text.chars().zip(&line.glyphs).filter(|(_, g)| under.contains(g)).map(|(c, _)| c).collect::<String>();
         let entry: Vec<String> = lines_of(text).into_iter().map(covered).filter(|l| !l.trim().is_empty()).collect();
         let target = self.doc.text.get(page)?.as_ref()?;
@@ -1877,7 +1870,7 @@ impl App {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
         let y = dest_spot(self.doc.info.pages.get(*page)?, *dest).y?;
-        let (text, under) = self.glyphs_under(link)?;
+        let (text, under) = self.glyphs_under(index)?;
         let line = lines_of(text).into_iter().find(|line| line.glyphs.iter().any(|g| under.contains(g)))?;
         let covered = line.text.chars().zip(&line.glyphs).filter(|(_, g)| under.contains(g));
         let mark: String = covered.map(|(c, _)| c).filter(|c| !c.is_whitespace()).collect();
@@ -1900,7 +1893,7 @@ impl App {
     fn caption_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, _) = &link.target else { return None };
-        let (text, under) = self.glyphs_under(link)?;
+        let (text, under) = self.glyphs_under(index)?;
         let reference = reference_under(&lines_of(text), &under)?;
         // The band is over the caption's own box: snapping to its corner again can take an overlapping line above.
         let text = self.doc.text.get(*page)?.as_ref()?;
@@ -1917,7 +1910,7 @@ impl App {
     fn statement_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
-        let (text, under) = self.glyphs_under(link)?;
+        let (text, under) = self.glyphs_under(index)?;
         let reference = reference_under(&lines_of(text), &under)?;
         let spot = dest_spot(self.doc.info.pages.get(*page)?, *dest);
         let text = self.doc.text.get(*page)?.as_ref()?;
@@ -1944,7 +1937,7 @@ impl App {
     fn named_line(&self, index: usize, find: impl for<'a> Fn(&Reference, &'a [Line]) -> Option<&'a Line>) -> Option<(usize, [f32; 2])> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, _) = &link.target else { return None };
-        let (text, under) = self.glyphs_under(link)?;
+        let (text, under) = self.glyphs_under(index)?;
         let reference = reference_under(&lines_of(text), &under)?;
         let text = self.doc.text.get(*page)?.as_ref()?;
         // On the link's own page, the line with the link itself is not what it names.
@@ -1997,7 +1990,7 @@ impl App {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
         let y = dest_spot(self.doc.info.pages.get(*page)?, *dest).y?;
-        let (text, under) = self.glyphs_under(link)?;
+        let (text, under) = self.glyphs_under(index)?;
         let linked: Vec<Line> = lines_of(text).into_iter().filter(|line| line.glyphs.iter().any(|g| under.contains(g))).collect();
         let covered = |line: &Line| line.text.chars().zip(&line.glyphs).filter(|(_, g)| under.contains(g)).map(|(c, _)| c).collect::<String>();
         let covered = linked.iter().map(covered).collect::<Vec<_>>().join(" ");
@@ -2287,9 +2280,7 @@ impl App {
         let mut out = Vec::new();
         for (index, link) in info.links.iter().enumerate() {
             let Some((_, area)) = areas.iter().find(|(page, _)| *page == link.page) else { continue };
-            let Some(page) = info.pages.get(link.page) else { continue };
-            let (a, b) = (page.user_to_view(link.rect[0], link.rect[1]), page.user_to_view(link.rect[2], link.rect[3]));
-            let rect = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
+            let Some(&rect) = self.doc.link_boxes.get(index) else { continue };
             if hint::intersects(rect, *area) {
                 out.push(Target { label: String::new(), page: link.page, rect, kind: TargetKind::Link(index) });
             }

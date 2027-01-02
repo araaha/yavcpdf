@@ -318,6 +318,9 @@ off. This needs the entry to be on the page the link points to, and only one
 line there to start with that number. It also works when the brackets are split
 over two lines, as in `[12,` and `14]`.
 
+Some books put the link for a chapter in the gap between "CHAPTER 1" and its title
+on the contents page. The link then covers both lines.
+
 Some PDFs have links that point to the wrong page. When a link's text names
 a section, figure or table, like `[9.3]` or `Table 4`, and the page it points to
 doesn't have it but another page does, the viewer goes to that page and says so
