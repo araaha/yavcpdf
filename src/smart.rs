@@ -1018,6 +1018,24 @@ fn broken_brackets(line: &str) -> Vec<Found> {
     out
 }
 
+/// The title that goes on after the reference under a link, as in the "3. Made Up Things" of a printed contents list: its first
+/// words that are under the link too, without dot leaders and a page number. `None` when other words come before the reference,
+/// or no title after it.
+fn title_under(line: &Line, found: &Found, under: &HashSet<usize>) -> Option<String> {
+    const WORDS: usize = 2;
+    let covered = |i: &usize| line.glyphs.get(*i).is_some_and(|g| under.contains(g));
+    let chars: Vec<char> = line.text.chars().collect();
+    if (0..found.range.start).filter(covered).any(|i| chars.get(i).is_some_and(|c| c.is_alphanumeric())) {
+        return None;
+    }
+    let rest: String = (found.range.end..chars.len()).filter(covered).filter_map(|i| chars.get(i)).collect();
+    let title = without_leaders(&rest).trim_start_matches(|c: char| !c.is_alphanumeric());
+    // In lower case it is only told from the rest of a sentence, as in "see [9.3] for", where the reference starts the line.
+    let first = !chars.iter().take(found.range.start).any(|c| c.is_alphanumeric());
+    let worded = title.starts_with(char::is_uppercase) || first && title.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+    worded.then(|| title.split_whitespace().take(WORDS).collect::<Vec<_>>().join(" "))
+}
+
 /// Checks a link against the text under it. `pages` are the lines of each page, `None` while the text of any is not in; `under`
 /// holds the glyphs of page `from` whose centres lie inside the link's rectangle, and `to` is the page it points at.
 ///
@@ -1025,16 +1043,25 @@ fn broken_brackets(line: &str) -> Vec<Found> {
 /// such as equations and citations, are not found reliably enough to override a link), when the destination page is one of the
 /// places `find_definitions` lists for that reference (not only the first: a caption, heading or entry on the page counts as the
 /// link being right, so a link to a second candidate is never second-guessed), when the first place is on the link's own page, or
-/// when nothing defines the reference anywhere. Only when the reference is defined elsewhere and not on `to` does the link go to
-/// the first definition instead.
+/// when nothing defines the reference anywhere, with the title that follows it if the link has one. Only when the reference is
+/// defined elsewhere and not on `to` does the link go to the first definition instead.
 pub fn check_link(pages: Option<&[Vec<Line>]>, from: usize, under: &HashSet<usize>, to: usize) -> LinkCheck {
     let Some(pages) = pages else { return LinkCheck::Keep };
     let Some(lines) = pages.get(from) else { return LinkCheck::Keep };
-    let Some(reference) = reference_under(lines, under) else { return LinkCheck::Keep };
-    if !is_redirectable(&reference) {
+    let Some((line, found)) = found_under(lines, under) else { return LinkCheck::Keep };
+    if !is_redirectable(&found.reference) {
         return LinkCheck::Keep;
     }
-    let places = find_definitions(&reference, pages);
+    let title = title_under(line, &found, under).map(|title| plain(&title));
+    let reference = found.reference;
+    let mut places = find_definitions(&reference, pages);
+    if let Some(title) = title {
+        // The chapters of a book can each have a section 1, and lists have items 1: only one with the same title is it.
+        let titled = |(page, at): &(usize, [f32; 2])| {
+            pages.get(*page).is_some_and(|lines| lines.iter().any(|line| [line.x, line.y] == *at && plain(&line.text).contains(&title)))
+        };
+        places.retain(titled);
+    }
     match places.first() {
         Some(&(page, _)) if page != from && !places.iter().any(|p| p.0 == to) => LinkCheck::Redirect { reference, places },
         _ => LinkCheck::Keep,
@@ -1743,6 +1770,22 @@ mod tests {
             assert!(refs(line).is_empty(), "{line}");
         }
         assert_eq!(refs("the history of copyright (Smith 2009) is").len(), 1, "a work about copyright");
+    }
+
+    #[test]
+    fn a_contents_link_is_only_redirected_to_a_heading_with_its_title() {
+        let (pages, under) = linked(&[&["§1. Round Things"], &["I.1 Round Things", "text of it"], &["1. Show that it is round.", "more"]]);
+        assert_eq!(check_link(pages, 0, &under, 1), LinkCheck::Keep);
+        let (pages, under) = linked(&[&["§1. Round Things"], &["other topics", "text of it"], &["1. Round Things", "text of it"]]);
+        let LinkCheck::Redirect { places, .. } = check_link(pages, 0, &under, 1) else { panic!("kept") };
+        assert!(places.iter().all(|p| p.0 == 2));
+        // A title in lower case counts too, and the leaders and page number after one do not.
+        let (pages, under) = linked(&[&["§1. round things"], &["I.1 round things", "text of it"], &["1. Show that it is round.", "more"]]);
+        assert_eq!(check_link(pages, 0, &under, 1), LinkCheck::Keep);
+        for entry in ["§3.1 Methods 12", "§3.1 Methods . . . . . 12"] {
+            let (pages, under) = linked(&[&[entry], &["other topics", "text of it"], &["3.1 Methods", "text of it"]]);
+            assert!(matches!(check_link(pages, 0, &under, 1), LinkCheck::Redirect { .. }), "{entry}");
+        }
     }
 
     #[test]

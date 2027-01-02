@@ -321,7 +321,8 @@ over two lines, as in `[12,` and `14]`.
 Some PDFs have links that point to the wrong page. When a link's text names
 a section, figure or table, like `[9.3]` or `Table 4`, and the page it points to
 doesn't have it but another page does, the viewer goes to that page and says so
-in the status bar. Equations, citations and other references are not checked for
+in the status bar. If the link's text has a title too, like `§1. Curves` on a
+contents page, the other page must have that title with the number. Equations, citations and other references are not checked for
 a wrong page.
 Until the text of the whole document has been read, a link is followed as it is.
 With `view.prefetch_text = false`, the whole text is read only on <kbd>g</kbd>
