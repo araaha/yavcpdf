@@ -429,12 +429,17 @@ Open it with <kbd>g</kbd> <kbd>o</kbd> and a hint, or a right click. The place
 it points to is marked by a band over its text, and no wider than that text.
 
 - A heading in larger type than the text is marked with all its lines. For a
-  chapter, that includes both "Chapter 1" and the title under it. A heading in
-  type about as large as the text has one line marked.
+  chapter, that includes both "Chapter 1" and the title under it.
+- Other text is marked from the line the link points at to the line where the
+  sentence ends, with any equations in between. That is a guess from the periods
+  and the spacing. A mark never goes on to the next page.
+- Only the first line is marked for a heading in type about as large as the text,
+  an entry of a list of contents, or a sentence that is very long.
 - A numbered equation is marked at its full height, without its number.
 - A figure, table, algorithm or listing has its whole caption marked, when the
   caption is on that page, and <kbd>Enter</kbd> goes there.
-- A theorem, lemma, definition or similar has its first line marked.
+- A theorem, lemma, definition or similar is marked up to the end of its first
+  sentence.
 - For a link on a number such as `2.17`, a heading or statement that starts with
   that number is marked, if it is near where the link points. If the link points
   at the foot of a page, that can be the top of the next page.
@@ -443,8 +448,8 @@ it points to is marked by a band over its text, and no wider than that text.
 
 For a citation such as `[12]`, the whole entry is marked, not just its first
 line. An entry that continues in the next column or on the next page is marked
-only up to where it breaks off. A citation by author and year, such as
-"Smith (2019)", has one line marked.
+only up to where it breaks off. For a citation by author and year, such as
+"Smith (2019)", often only the first line or two are marked.
 
 Set `overview.mark = "box"` to get an outline around the text instead of a band.
 The window moves sideways if needed to show what is marked.

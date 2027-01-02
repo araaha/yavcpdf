@@ -40,6 +40,7 @@ mod repeat;
 mod scanner;
 mod search;
 mod select;
+mod sentence;
 mod smart;
 mod status;
 mod store;

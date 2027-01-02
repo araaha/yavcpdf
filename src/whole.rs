@@ -1,7 +1,11 @@
 //! How much of a page the thing a place names takes up: a heading, caption or footnote of several lines, or an equation in
 //! many pieces.
+use crate::sentence::sentence_block;
 use crate::smart::{Line, caption_title, line_box, lines_of, opens_with_label, opens_with_named_number, opens_with_number};
 use crate::text::PageText;
+
+/// Type larger than the page's text by more than this is a heading's.
+const HEADING: f32 = 1.15;
 
 /// A line of text written across its page. Parts of an equation, such as a fraction's numerator, are lines of their own.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,17 +46,17 @@ fn before_number(text: &PageText, line: &Line, size: f32) -> Option<[f32; 4]> {
     (number[0] - all[2] >= 0.6 * size).then_some(all)
 }
 
-fn median(mut values: Vec<f32>) -> Option<f32> {
+pub fn median(mut values: Vec<f32>) -> Option<f32> {
     values.sort_by(f32::total_cmp);
     values.get(values.len() / 2).copied()
 }
 
 /// Whether two boxes share some of the page's width.
-fn stacked(a: &[f32; 4], b: &[f32; 4]) -> bool {
+pub fn stacked(a: &[f32; 4], b: &[f32; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2]
 }
 
-fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
@@ -112,7 +116,7 @@ fn level(p: &Piece, line: &Piece) -> bool {
 }
 
 /// About how wide the first word of a line is.
-fn first_word_width(line: &Piece) -> f32 {
+pub fn first_word_width(line: &Piece) -> f32 {
     let text = line.text.trim();
     let word = text.split_whitespace().next().unwrap_or_default();
     width(&line.rect) * word.chars().count() as f32 / text.chars().count().max(1) as f32
@@ -175,8 +179,8 @@ fn body_size(pieces: &[Piece]) -> Option<f32> {
     median(pieces.iter().flat_map(|p| std::iter::repeat_n(p.size, p.text.chars().count())).collect())
 }
 
-/// The box of what the line `first` is part of: a caption, an equation with a number beside it, even one such as `(∗)`, or
-/// a heading.
+/// The box of what the line `first` is part of: a caption, an equation with a number beside it, even one such as `(∗)`, a
+/// heading, or the sentence that starts there.
 pub fn block_at(pieces: &[Piece], first: &Piece) -> [f32; 4] {
     if caption_title(&first.text).is_some() {
         return caption_block(pieces, first);
@@ -199,7 +203,8 @@ pub fn block_at(pieces: &[Piece], first: &Piece) -> [f32; 4] {
     };
     // A number in another column is not this line's.
     let equation = number.map(whole).filter(|all| union(*all, first.rect) == *all);
-    equation.unwrap_or_else(|| heading_block(pieces, first))
+    let larger = body_size(pieces).is_some_and(|body| first.size > HEADING * body);
+    equation.unwrap_or_else(|| if larger { heading_block(pieces, first) } else { sentence_block(pieces, first) })
 }
 
 /// The box of what starts with `number` close to `y`, no further off than a spot snaps to a line below it: the nearest line
@@ -239,7 +244,7 @@ pub fn numbered_after(here: &[Piece], next: &[Piece], number: &str, y: f32) -> O
 fn heading_block(pieces: &[Piece], first: &Piece) -> [f32; 4] {
     let body = body_size(pieces).unwrap_or(first.size);
     let (mut all, mut last) = (first.rect, first);
-    while last.size > 1.15 * body {
+    while last.size > HEADING * body {
         let under = pieces.iter().filter(|p| p.rect[1] >= last.rect[3] - 0.3 * last.size && stacked(&p.rect, &all));
         let Some(next) = under.min_by(|a, b| a.rect[1].total_cmp(&b.rect[1])) else { break };
         // A title is larger than the "Chapter 1" above it, and further from it than the lines of one heading are apart.
@@ -257,7 +262,7 @@ fn heading_block(pieces: &[Piece], first: &Piece) -> [f32; 4] {
 }
 
 /// Whether most of `text` is words, as in a sentence and unlike in an equation.
-fn is_prose(text: &str) -> bool {
+pub fn is_prose(text: &str) -> bool {
     let letters: usize = text.split(|c: char| !c.is_alphabetic()).map(|word| word.chars().count()).filter(|n| *n >= 3).sum();
     2 * letters >= text.chars().filter(|c| !c.is_whitespace()).count()
 }

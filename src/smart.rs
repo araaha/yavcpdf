@@ -776,6 +776,14 @@ fn is_statement(kind: Kind) -> bool {
     matches!(kind, Theorem | Lemma | Proposition | Corollary | Definition | Remark | Example)
 }
 
+/// Whether `text` is only the label of a theorem, a remark or the like, such as "Theorem 1.2." or "2.16 Lemma".
+pub fn names_statement(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().map(bare).collect();
+    let [one, other] = words[..] else { return false };
+    let named = |name: &str, number: &str| kind_named(name).is_some_and(is_statement) && is_number(number);
+    named(one, other) || named(other, one)
+}
+
 /// The number with a dot in it, such as `2.17`, that the text under a link names a place by, without the letter of a part,
 /// as in `4.4d`. One in brackets, as in `(2.17)`, is an equation's.
 pub fn dotted_number(text: &str) -> Option<&str> {

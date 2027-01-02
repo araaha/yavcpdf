@@ -31,6 +31,7 @@ use crate::protect::{Job, Security};
 use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
+use crate::sentence::sentence_block;
 use crate::smart::{
     Kind, Line, LinkCheck, Reference, Written, caption_on, check_link, definitions_on, dotted_number, entry_box, entry_on, equation_on,
     find_definitions, heading_named, is_redirectable, is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, numbers_item, places_of,
@@ -1894,8 +1895,8 @@ impl App {
         Some(self.marked(*page, whole))
     }
 
-    /// The first line of the theorem, lemma, definition or the like a link's text names, if it is close to the spot the link
-    /// points at, or anywhere on the page when the link names only that. Needs the text of those two pages only.
+    /// The theorem, lemma, definition or the like a link's text names, up to the end of its first sentence, if it is close to
+    /// the spot the link points at, or anywhere on the page when the link names only that. Needs the text of those two pages only.
     fn statement_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
@@ -1910,7 +1911,10 @@ impl App {
         let off = |rect: &[f32; 4]| spot.y.map_or(0.0, |y| (rect[1] - y).abs());
         // As far as a spot snaps to a line below it.
         let near = boxes.filter(|rect| off(rect) <= 3.0 * (rect[3] - rect[1]));
-        Some(self.marked(*page, near.min_by(|a, b| off(a).total_cmp(&off(b)))?))
+        let rect = near.min_by(|a, b| off(a).total_cmp(&off(b)))?;
+        let pieces = pieces(text);
+        let whole = pieces.iter().find(|p| p.rect == rect).map_or(rect, |first| sentence_block(&pieces, first));
+        Some(self.marked(*page, whole))
     }
 
     /// The page, and the point on it, of the first line of the bibliography entry a link's text cites, if it is on the page the
