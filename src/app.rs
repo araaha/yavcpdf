@@ -7,7 +7,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Pos2, Rect, Vec2, pos2};
-use pdfcraft_render::{Pixels, RenderRequest, RequestKind};
+use pdfcraft_render::{Pixels, RenderRequest};
 
 use crate::cache::{TileCache, TileKey};
 use crate::config::{Config, Theme};
@@ -37,8 +37,6 @@ const ZOOM_FOLLOW: Duration = Duration::from_millis(60);
 const SLOW_MILLIS: u32 = 500;
 /// How long saved state may lag behind.
 const SAVE_EVERY: Duration = Duration::from_secs(2);
-/// How long one frame spends taking in pages' text.
-const TEXT_BUDGET: Duration = Duration::from_millis(4);
 /// How serious a status bar message is; it picks the colour of the message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Severity {
@@ -1507,7 +1505,7 @@ impl App {
                 // Nothing it was asked for is needed while it is aside.
                 let at = if stale { None } else { modified(path) };
                 left.release_render_pool(&self.render_theme());
-                left.idle_text_pool();
+                left.reader.set_queue(Vec::new());
                 Some(Parked { modified: at, doc: left, key: left_key, cache: rendered })
             }
             _ => None,
@@ -1621,15 +1619,7 @@ impl App {
             let texture = ctx.load_texture("tile", texture_image(size, done.rgba), egui::TextureOptions::LINEAR);
             self.cache.insert(key, texture, done.width, done.height);
         }
-        let began = Instant::now();
-        while let Some(done) = self.doc.text_pool.try_recv() {
-            self.doc.take_text(done);
-            if began.elapsed() >= TEXT_BUDGET {
-                // The pool holds only so many results, so the rest is taken in soon.
-                ctx.request_repaint();
-                break;
-            }
-        }
+        self.doc.take_text();
     }
 
     /// Has pages that have arrived searched, nearest first, takes in the matches and settles a waiting jump.
@@ -1662,19 +1652,6 @@ impl App {
             || self.config.view.prefetch_text && matches!(&self.mode, Mode::Hint(h) if h.follows_references())
     }
 
-    /// Reads text on more threads while something waits for it.
-    fn size_text_pool(&mut self, ctx: &egui::Context) {
-        let (replaced, again) = self.doc.size_text_pool(self.waiting_for_text(), Instant::now());
-        if replaced {
-            self.queued_text.clear();
-            // The last pages may have come from the old pool, after what waits for them looked.
-            ctx.request_repaint();
-        }
-        if let Some(again) = again {
-            ctx.request_repaint_after(again);
-        }
-    }
-
     /// The pages whose text is wanted, most urgent first. Reading the rest of the document comes last,
     /// and is always on with `prefetch_text`, or else only while a search or smart lookup waits.
     fn wanted_text(&self) -> Vec<usize> {
@@ -1695,8 +1672,7 @@ impl App {
         }
         let text = self.wanted_text();
         if text != self.queued_text {
-            let request = |&page: &usize| RenderRequest { page, kind: RequestKind::Text, scale: 1.0, ..Default::default() };
-            self.doc.text_pool.set_queue(text.iter().map(request).collect());
+            self.doc.reader.set_queue(text.clone());
             self.queued_text = text;
         }
     }
@@ -1751,7 +1727,7 @@ impl App {
             || matches!(&self.mode, Mode::Hint(state) if !state.ready && state.purpose.needs_text())
             || self.view.visible_pages(&self.doc.layout).any(|page| self.doc.text[page].is_none());
         let prefetch = self.config.view.prefetch_text;
-        let hurried = !prefetch || urgent || self.doc.text_workers.boosted();
+        let hurried = !prefetch || urgent || self.waiting_for_text();
         if !self.queued.is_empty() || hurried && !self.queued_text.is_empty() || searching {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else if !self.queued_text.is_empty() {
@@ -1899,7 +1875,6 @@ impl eframe::App for App {
         if load_held && !self.holds_load() {
             ctx.request_repaint();
         }
-        self.size_text_pool(&ctx);
         self.send_requests();
         // Again after the requests are sent: nothing may wake the app once the last of them is in.
         self.release_idle_workers(&ctx);

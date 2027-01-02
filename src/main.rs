@@ -35,6 +35,7 @@ mod present;
 mod print;
 mod printed;
 mod protect;
+mod reader;
 mod recent;
 mod reflow;
 mod repeat;
