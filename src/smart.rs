@@ -841,12 +841,55 @@ fn is_statement(kind: Kind) -> bool {
     matches!(kind, Theorem | Lemma | Proposition | Corollary | Definition | Remark | Example)
 }
 
-/// Whether `text` is only the label of a theorem, a remark or the like, such as "Theorem 1.2." or "2.16 Lemma".
-pub fn names_statement(text: &str) -> bool {
-    let words: Vec<&str> = text.split_whitespace().map(bare).collect();
-    let [one, other] = words[..] else { return false };
-    let named = |name: &str, number: &str| kind_named(name).is_some_and(is_statement) && is_number(number);
-    named(one, other) || named(other, one)
+/// The characters of the label that a theorem, a remark or the like starts `line` with, such as "Theorem 1.2.", "2.16 Lemma.",
+/// "Definition." or "Conjecture 1.2", whatever the name. `None` for a heading, as in "Chapter 1" or "4.1 Definitions", and for
+/// a sentence wrapped there, as in "Theorem 1.2 shows".
+pub fn statement_label(line: &str) -> Option<Range<usize>> {
+    let words = words_of(line);
+    let [first, second, ..] = &words[..] else { return None };
+    let (name, number) = (bare(&first.text), bare(&second.text));
+    // One without a number, as in "Definition. A curve is".
+    let unnumbered = first.text.ends_with(['.', ':']) && !number.contains(|c: char| c.is_ascii_digit());
+    if unnumbered && name.starts_with(char::is_uppercase) && kind_named(name).is_some_and(is_statement) {
+        return Some(first.start..first.end);
+    }
+    let after: String = line.chars().skip(second.end).collect();
+    let named = match kind_named(name) {
+        Some(kind) => is_statement(kind) && is_number(number),
+        None => name.chars().all(char::is_alphabetic) && is_place(number) && !second.text.ends_with(',') && !leads_in(name),
+    };
+    // What ends the number counts too, as in "Theorem 1.2. if".
+    let stopped = second.text.ends_with(['.', ':']) || caption_score(&after) > 0;
+    let named_first = named && name.starts_with(char::is_uppercase) && stopped;
+    let number_first = || is_number(name) && kind_named(number).is_some_and(|kind| is_number_first(line.trim_start(), kind, name));
+    (named_first || number_first()).then_some(first.start..second.end)
+}
+
+/// Whether a word leads in to a number in a sentence, as in "See 4.1. We now", and so names nothing.
+fn leads_in(word: &str) -> bool {
+    const WORDS: [&str; 14] = ["and", "as", "at", "by", "for", "from", "if", "in", "of", "on", "see", "to", "using", "with"];
+    WORDS.contains(&word.to_lowercase().as_str())
+}
+
+/// The characters of the number that an exercise or the like starts `line` with, as in "1.12. Let x be" and "1.12 Show that".
+/// `None` for a heading such as "4.1 Round Things": only what reads like a sentence counts.
+pub fn item_number(line: &str) -> Option<Range<usize>> {
+    // Words that titles hardly ever start with.
+    const OPENERS: &str =
+        "Assume Calculate Compute Consider Deduce Describe Determine Find Fix For Give Given If Let Prove Show Suppose Verify Write";
+    // A title is hardly ever this long.
+    const SENTENCE: usize = 9;
+    let words = words_of(line);
+    let (first, rest) = words.split_first()?;
+    let number = bare(&first.text);
+    let numbered = is_place(number) && number.starts_with(|c: char| c.is_ascii_digit());
+    let opener = rest.first()?;
+    // The first part of an exercise, or the star of a hard one.
+    let parted = opener.text == "(a)" || opener.text == "*";
+    let opens = OPENERS.split(' ').any(|word| word == bare(&opener.text));
+    let stops = line.trim_end().ends_with(['.', '?', ':', ',']);
+    let sentence = bare(&opener.text).starts_with(char::is_uppercase) && (opens || stops || rest.len() >= SENTENCE);
+    (numbered && (parted || sentence) && !has_leaders(line)).then_some(first.start..first.end)
 }
 
 /// The number with a dot in it, such as `2.17`, that the text under a link names a place by, without the letter of a part,
@@ -1748,6 +1791,24 @@ mod tests {
     }
 
     #[test]
+    fn the_number_of_an_exercise_is_told_from_that_of_a_heading() {
+        for line in [
+            "1.12. Let V be",
+            "1.12. (a) Let V",
+            "1.12. * Let V",
+            "1.12. The index is finite.",
+            "1.12. Every one of the round things here has an index in",
+        ] {
+            assert_eq!(item_number(line), Some(0..line.find(' ').unwrap()), "{line}");
+        }
+        for line in
+            ["4.1 Round Things", "4.1 A Round Thing", "4.1. Round things and squares", "4.1 Let It Be . . . . . 12", "2.17 shows that.", "1.12"]
+        {
+            assert_eq!(item_number(line), None, "{line}");
+        }
+    }
+
+    #[test]
     fn a_long_list_of_citations_is_read_to_its_end() {
         let keys: Vec<String> = (100..120).map(|n| n.to_string()).collect();
         assert_eq!(refs(&format!("see [{}].", keys.join(", "))).len(), keys.len());
@@ -1785,6 +1846,23 @@ mod tests {
         for entry in ["§3.1 Methods 12", "§3.1 Methods . . . . . 12"] {
             let (pages, under) = linked(&[&[entry], &["other topics", "text of it"], &["3.1 Methods", "text of it"]]);
             assert!(matches!(check_link(pages, 0, &under, 1), LinkCheck::Redirect { .. }), "{entry}");
+        }
+    }
+
+    #[test]
+    fn the_label_of_a_statement_is_told_from_headings_and_sentences() {
+        let labelled = |line: &str| statement_label(line).map(|r| line.chars().skip(r.start).take(r.len()).collect::<String>());
+        for (line, label) in [
+            ("Theorem 1.2. Let x be", "Theorem 1.2."),
+            ("Remark 1.1 (Smith) Note", "Remark 1.1"),
+            ("2.16 Lemma. The index", "2.16 Lemma."),
+            ("Conjecture 1.2. Every", "Conjecture 1.2."),
+            ("Definition. A curve is", "Definition."),
+        ] {
+            assert_eq!(labelled(line).as_deref(), Some(label));
+        }
+        for line in ["Chapter 1", "4.1 Definitions", "Theorem 1.2 shows that", "The index is finite.", "In 4.1, Smith proves", "See 4.1. We now"] {
+            assert_eq!(labelled(line), None, "{line}");
         }
     }
 

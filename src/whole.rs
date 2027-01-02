@@ -1,7 +1,8 @@
 //! How much of a page the thing a place names takes up: a heading, caption or footnote of several lines, or an equation in
 //! many pieces.
-use crate::sentence::sentence_block;
-use crate::smart::{Line, caption_title, line_box, lines_of, opens_with_label, opens_with_named_number, opens_with_number};
+use crate::smart::{
+    Line, caption_title, item_number, line_box, lines_of, opens_with_label, opens_with_named_number, opens_with_number, statement_label,
+};
 use crate::text::PageText;
 
 /// Type larger than the page's text by more than this is a heading's.
@@ -19,6 +20,15 @@ pub struct Piece {
     pub raised: bool,
     /// Its box without the number of an equation at its end, if it has both.
     pub unnumbered: Option<[f32; 4]>,
+    /// The box of the label it starts with, if it starts a theorem, a remark or the like, or of the number of an exercise.
+    pub label: Option<[f32; 4]>,
+}
+
+impl Piece {
+    /// The box of what it names: its label, or else all of it.
+    pub fn named(&self) -> [f32; 4] {
+        self.label.unwrap_or(self.rect)
+    }
 }
 
 /// The lines of `text` that are written across the page.
@@ -29,7 +39,9 @@ pub fn pieces(text: &PageText) -> Vec<Piece> {
         let first = *heights.first()?;
         let size = median(heights)?;
         let unnumbered = before_number(text, &line, size);
-        Some(Piece { text: line.text, rect, size, raised: first < 0.85 * size, unnumbered })
+        let named = statement_label(&line.text).or_else(|| item_number(&line.text)).and_then(|range| line.glyphs.get(range));
+        let label = named.and_then(|glyphs| glyphs.iter().filter_map(|g| text.glyph(*g)).map(|g| g.rect).reduce(union));
+        Some(Piece { text: line.text, rect, size, raised: first < 0.85 * size, unnumbered, label })
     };
     lines_of(text).into_iter().filter_map(piece).collect()
 }
@@ -46,13 +58,13 @@ fn before_number(text: &PageText, line: &Line, size: f32) -> Option<[f32; 4]> {
     (number[0] - all[2] >= 0.6 * size).then_some(all)
 }
 
-pub fn median(mut values: Vec<f32>) -> Option<f32> {
+fn median(mut values: Vec<f32>) -> Option<f32> {
     values.sort_by(f32::total_cmp);
     values.get(values.len() / 2).copied()
 }
 
 /// Whether two boxes share some of the page's width.
-pub fn stacked(a: &[f32; 4], b: &[f32; 4]) -> bool {
+fn stacked(a: &[f32; 4], b: &[f32; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2]
 }
 
@@ -116,7 +128,7 @@ fn level(p: &Piece, line: &Piece) -> bool {
 }
 
 /// About how wide the first word of a line is.
-pub fn first_word_width(line: &Piece) -> f32 {
+fn first_word_width(line: &Piece) -> f32 {
     let text = line.text.trim();
     let word = text.split_whitespace().next().unwrap_or_default();
     width(&line.rect) * word.chars().count() as f32 / text.chars().count().max(1) as f32
@@ -180,7 +192,7 @@ fn body_size(pieces: &[Piece]) -> Option<f32> {
 }
 
 /// The box of what the line `first` is part of: a caption, an equation with a number beside it, even one such as `(∗)`, a
-/// heading, or the sentence that starts there.
+/// heading, or the label of a theorem or the like. Just the line itself when it starts none of them.
 pub fn block_at(pieces: &[Piece], first: &Piece) -> [f32; 4] {
     if caption_title(&first.text).is_some() {
         return caption_block(pieces, first);
@@ -204,7 +216,7 @@ pub fn block_at(pieces: &[Piece], first: &Piece) -> [f32; 4] {
     // A number in another column is not this line's.
     let equation = number.map(whole).filter(|all| union(*all, first.rect) == *all);
     let larger = body_size(pieces).is_some_and(|body| first.size > HEADING * body);
-    equation.unwrap_or_else(|| if larger { heading_block(pieces, first) } else { sentence_block(pieces, first) })
+    equation.unwrap_or_else(|| if larger { heading_block(pieces, first) } else { first.named() })
 }
 
 /// The box of what starts with `number` close to `y`, no further off than a spot snaps to a line below it: the nearest line
@@ -262,7 +274,7 @@ fn heading_block(pieces: &[Piece], first: &Piece) -> [f32; 4] {
 }
 
 /// Whether most of `text` is words, as in a sentence and unlike in an equation.
-pub fn is_prose(text: &str) -> bool {
+fn is_prose(text: &str) -> bool {
     let letters: usize = text.split(|c: char| !c.is_alphabetic()).map(|word| word.chars().count()).filter(|n| *n >= 3).sum();
     2 * letters >= text.chars().filter(|c| !c.is_whitespace()).count()
 }
@@ -358,7 +370,7 @@ mod tests {
 
     /// A line 10 tall unless `size` says otherwise.
     fn piece(text: &str, x: [f32; 2], y: f32, size: f32) -> Piece {
-        Piece { text: text.to_owned(), rect: [x[0], y, x[1], y + size], size, raised: false, unnumbered: None }
+        Piece { text: text.to_owned(), rect: [x[0], y, x[1], y + size], size, raised: false, unnumbered: None, label: None }
     }
 
     fn contains(all: &[f32; 4], p: &Piece) -> bool {

@@ -3059,6 +3059,21 @@ mod render_ahead_tests {
     }
 
     #[test]
+    fn the_overview_of_a_theorem_marks_its_label_and_not_its_sentence() {
+        let target: &[(f32, f32, &str)] = &[(72.0, 300.0, "Theorem 3.4. The index is finite"), (72.0, 286.0, "whenever the group is.")];
+        let pdf = text_pdf(&[&[(72.0, 700.0, "Theorem 3.4 is subtler")], target], Some(([70.0, 696.0, 135.0, 712.0], 1, Some(314.0))));
+        let (mut app, ctx, data) = app_on("theorem-label", pdf);
+        frames_until(&mut app, &ctx, |app| app.doc.text.iter().all(Option::is_some), |_| {});
+        app.finish_structure();
+        let (page, _, band) = app.overview_link_place(0).unwrap();
+        let Some(Band::Over(mark)) = band else { panic!("no mark: {band:?}") };
+        let line = crate::whole::pieces(app.doc.text[page].as_ref().unwrap()).remove(0).rect;
+        assert!(mark.width > 0.0 && mark.width < (line[2] - line[0]) / 2.0, "the label alone, not {} wide", mark.width);
+        assert!(mark.height < 1.5 * (line[3] - line[1]), "one line, not {} tall", mark.height);
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
     fn a_link_in_the_gap_between_two_lines_takes_in_both() {
         let entry: &[(f32, f32, &str)] = &[(72.0, 700.0, "CHAPTER I"), (72.0, 680.0, "Round Things"), (500.0, 680.0, "17"), (72.0, 640.0, "Other")];
         let boxed = |name: &str, rect: [f32; 4]| {

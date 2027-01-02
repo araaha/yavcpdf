@@ -31,7 +31,6 @@ use crate::protect::{Job, Security};
 use crate::repeat::{self, Deed, Plan, Repeat};
 use crate::search::{Match, Search};
 use crate::select::{Lines, Run, Shape, covered, has_stacked};
-use crate::sentence::sentence_block;
 use crate::smart::{
     Kind, Line, LinkCheck, Reference, Written, caption_on, check_link, definitions_on, dotted_number, entry_box, entry_on, equation_on,
     find_definitions, heading_named, is_redirectable, is_unlabelled_number, line_box, line_boxes, lines_of, mentioned, numbers_item, places_of,
@@ -41,7 +40,7 @@ use crate::store::{self, Annotation, HighlightStyle, MarkKind, Portal, Sidecar};
 use crate::textobj::{self, Selected};
 use crate::view::{Anchor, Layout, normalize_rotation};
 use crate::whole::{
-    block_at, caption_around, caption_block, equation_block, footnote_block, is_mark, next_below, numbered_after, numbered_near, pieces,
+    Piece, block_at, caption_around, caption_block, equation_block, footnote_block, is_mark, next_below, numbered_after, numbered_near, pieces,
 };
 
 /// What picking a place to sign comes to.
@@ -1905,8 +1904,8 @@ impl App {
         Some(self.marked(*page, whole))
     }
 
-    /// The theorem, lemma, definition or the like a link's text names, up to the end of its first sentence, if it is close to
-    /// the spot the link points at, or anywhere on the page when the link names only that. Needs the text of those two pages only.
+    /// The label of the theorem, lemma, definition or the like a link's text names, if it is close to the spot the link points
+    /// at, or anywhere on the page when the link names only that. Needs the text of those two pages only.
     fn statement_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
         let link = self.doc.info.links.get(index)?;
         let LinkTarget::Page(page, dest) = &link.target else { return None };
@@ -1922,9 +1921,8 @@ impl App {
         // As far as a spot snaps to a line below it.
         let near = boxes.filter(|rect| off(rect) <= 3.0 * (rect[3] - rect[1]));
         let rect = near.min_by(|a, b| off(a).total_cmp(&off(b)))?;
-        let pieces = pieces(text);
-        let whole = pieces.iter().find(|p| p.rect == rect).map_or(rect, |first| sentence_block(&pieces, first));
-        Some(self.marked(*page, whole))
+        let label = pieces(text).iter().find(|p| p.rect == rect).map_or(rect, Piece::named);
+        Some(self.marked(*page, label))
     }
 
     /// The page, and the point on it, of the first line of the bibliography entry a link's text cites, if it is on the page the

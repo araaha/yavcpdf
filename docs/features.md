@@ -452,26 +452,24 @@ it points to is marked by a band over its text, and no wider than that text.
 
 - A heading in larger type than the text is marked with all its lines. For a
   chapter, that includes both "Chapter 1" and the title under it.
-- Other text is marked from the line the link points at to the line where the
-  sentence ends, with any equations in between. That is a guess from the periods
-  and the spacing. A mark never goes on to the next page.
-- Only the first line is marked for a heading in type about as large as the text,
-  an entry of a list of contents, or a sentence that is very long.
+- A theorem, lemma, definition, remark, example or similar has only its label
+  marked, such as "Theorem 1.2". An exercise that starts with a number like `1.12`
+  has only the number marked. This is a guess from how the line reads, so now and
+  then a heading in small type is marked that way too.
 - A numbered equation is marked at its full height, without its number.
 - A figure, table, algorithm or listing has its whole caption marked, when the
   caption is on that page, and <kbd>Enter</kbd> goes there.
-- A theorem, lemma, definition or similar is marked up to the end of its first
-  sentence.
 - For a link on a number such as `2.17`, a heading or statement that starts with
   that number is marked, if it is near where the link points. If the link points
   at the foot of a page, that can be the top of the next page.
 - A footnote is marked with all its lines on that page, when you open the link
   on its raised number or symbol.
+- For anything else, the one line the link points at is marked.
 
 For a citation such as `[12]`, the whole entry is marked, not just its first
 line. An entry that continues in the next column or on the next page is marked
 only up to where it breaks off. For a citation by author and year, such as
-"Smith (2019)", often only the first line or two are marked.
+"Smith (2019)", only the first line is marked.
 
 Set `overview.mark = "box"` to get an outline around the text instead of a band.
 The window moves sideways if needed to show what is marked.

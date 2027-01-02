@@ -355,7 +355,7 @@ mod tests {
     }
 
     fn piece(text: &str, x: [f32; 2], y: f32) -> Piece {
-        Piece { text: text.to_owned(), rect: [x[0], y, x[1], y + 10.0], size: 10.0, raised: false, unnumbered: None }
+        Piece { text: text.to_owned(), rect: [x[0], y, x[1], y + 10.0], size: 10.0, raised: false, unnumbered: None, label: None }
     }
 
     /// Titles and the page numbers set apart from them, 12 points a line.
