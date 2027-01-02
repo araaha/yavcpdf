@@ -1,5 +1,5 @@
 //! Drawing pages and what lies on them, and the portal window.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use egui::epaint::{TextShape, Vertex};
 use egui::{Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, ViewportBuilder, ViewportId, pos2, vec2};
@@ -388,6 +388,36 @@ impl App {
         true
     }
 
+    /// Asks for what `view` shows, without drawing it, if it fits in `room` (bytes), which it is taken off. What is in `counted`
+    /// has been taken off before.
+    pub fn want_view(&mut self, view: &View, ppp: f32, room: &mut usize, counted: &mut HashSet<TileKey>) {
+        let (mut wanted, mut backdrops, mut bytes) = (Vec::new(), Vec::new(), 0_usize);
+        for page in view.visible_pages(&self.doc.layout) {
+            let place = self.place(view, page, ppp, view.zoom);
+            let Some(Needs { backdrop, units }) = place.needs(&self.doc.layout, view.rect) else { continue };
+            backdrops.extend(backdrop);
+            for unit in units {
+                let key = place.key(unit);
+                if !counted.contains(&key) {
+                    let (width, height) = unit.map_or((place.width, place.height), |t| (t.w, t.h));
+                    bytes = bytes.saturating_add(width as usize * height as usize * 4);
+                    wanted.push((key, place.request(unit)));
+                }
+            }
+        }
+        let Some(left_over) = room.checked_sub(bytes) else { return };
+        *room = left_over;
+        for backdrop in backdrops {
+            self.keep_backdrop(backdrop);
+        }
+        for (key, request) in wanted {
+            counted.insert(key);
+            if self.cache.touch(&key).is_none() && !self.cache.settled(&key) {
+                self.wants.push(request);
+            }
+        }
+    }
+
     /// Draws the page presented, then asks for the ones around it, each fit to the screen as it
     /// will be shown, so turning to it finds it rendered.
     pub fn draw_presentation(&mut self, ui: &egui::Ui, page: usize) {
@@ -419,6 +449,7 @@ impl App {
         }
         // While zooming, every worker goes to what is showing.
         if self.zoom_changed.elapsed() >= ZOOM_SETTLE {
+            self.draw_ahead(ui.ctx());
             self.prefetch(&view, ppp);
         }
         self.draw_marks(&painter, &view);

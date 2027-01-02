@@ -216,6 +216,22 @@ pub struct Target {
     pub kind: TargetKind,
 }
 
+impl Target {
+    /// The middle of what the label is for, on its page.
+    pub fn middle(&self) -> [f32; 2] {
+        let [left, top, right, bottom] = self.rect;
+        [(left + right) / 2.0, (top + bottom) / 2.0]
+    }
+}
+
+/// Where a target leads in the overview.
+#[derive(Clone, Copy, Debug)]
+pub struct Lead {
+    pub place: Option<(usize, f32, Option<crate::overview::Band>)>,
+    /// Whether the text of every page was in when it was looked up, so that it is where picking the target leads.
+    pub text_was_in: bool,
+}
+
 /// What the hints are for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -277,11 +293,18 @@ pub struct HintState {
     pub start: Option<(usize, usize, usize)>,
     /// The visual mode to go back to when the hints end, for `Purpose::VisualCaret`.
     pub resume: Option<crate::app::VisualState>,
+    /// For `Purpose::Overview`, where the targets looked up so far lead, by their index: a page is drawn before it is picked.
+    pub leads: std::collections::HashMap<usize, Lead>,
 }
 
 impl HintState {
     pub fn new(purpose: Purpose) -> Self {
-        Self { purpose, targets: Vec::new(), ready: false, typed: String::new(), start: None, resume: None }
+        Self { purpose, targets: Vec::new(), ready: false, typed: String::new(), start: None, resume: None, leads: Default::default() }
+    }
+
+    /// Whether a reference that is looked for in the text of the document can be picked to go to, or to show.
+    pub fn follows_references(&self) -> bool {
+        matches!(self.purpose, Purpose::Smart | Purpose::Overview) && self.targets.iter().any(|t| matches!(t.kind, TargetKind::Reference(_)))
     }
 
     /// Gives the targets their labels in order: numbers for links, letters of `alphabet` otherwise.

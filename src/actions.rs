@@ -1769,18 +1769,35 @@ impl App {
             }
             // Each place is the top of a line, which may be only the start of an entry or a heading, or the number of an equation.
             Landing::Overview => {
-                let whole = |&(page, [x, y]): &(usize, [f32; 2])| {
-                    let found = match reference {
-                        Reference::Citation(_) => self.entry_at(page, [x, y]),
-                        Reference::Labelled { kind: Kind::Equation, .. } => self.equation_at(page, [x, y]),
-                        _ => None,
-                    };
-                    found.unwrap_or_else(|| self.spot_place(page, &Spot { x: Some(x), y: Some(y), rect: None }))
-                };
-                let shown = places.iter().map(whole).collect();
+                let shown = places.iter().map(|place| self.whole_place(reference, *place)).collect();
                 self.open_overview(reference.describe(), shown)
             }
         }
+    }
+
+    /// The place in the overview of what `reference` names, with all of it marked. It starts at a point on a page.
+    fn whole_place(&self, reference: &Reference, (page, [x, y]): (usize, [f32; 2])) -> (usize, f32, Option<Band>) {
+        let found = match reference {
+            Reference::Citation(_) => self.entry_at(page, [x, y]),
+            Reference::Labelled { kind: Kind::Equation, .. } => self.equation_at(page, [x, y]),
+            _ => None,
+        };
+        found.unwrap_or_else(|| self.spot_place(page, &Spot { x: Some(x), y: Some(y), rect: None }))
+    }
+
+    /// The first place the overview shows for a reference written at `from`. Needs the text of every page.
+    pub fn reference_place(&self, reference: &Reference, from: (usize, [f32; 2])) -> Option<(usize, f32, Option<Band>)> {
+        let mut places = find_definitions(reference, self.doc.all_lines()?);
+        self.doc.printed.put_first(reference, from, &mut places);
+        places.first().map(|place| self.whole_place(reference, *place))
+    }
+
+    /// The first place the overview shows for a link.
+    pub fn overview_link_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
+        if let Some((_, LinkCheck::Redirect { reference, places })) = self.corrected_link(index) {
+            return places.first().map(|place| self.whole_place(&reference, *place));
+        }
+        self.marked_link_place(index)
     }
 
     /// The text of a link's page and the glyphs of it whose centres lie inside the link's rectangle, if the text is in.
@@ -2053,18 +2070,21 @@ impl App {
         if self.follow_corrected(index, Landing::Overview) {
             return;
         }
-        match self
-            .caption_place(index)
+        match self.marked_link_place(index) {
+            Some(place) => self.open_overview("link".to_owned(), vec![place]),
+            None => self.say("this link doesn't lead to a place in the document"),
+        }
+    }
+
+    /// The place a link points to, with what it names there marked.
+    fn marked_link_place(&self, index: usize) -> Option<(usize, f32, Option<Band>)> {
+        self.caption_place(index)
             .or_else(|| self.statement_place(index))
             .or_else(|| self.cited_line(index).and_then(|(page, at)| self.entry_at(page, at)))
             .or_else(|| self.linked_equation(index))
             .or_else(|| self.numbered_place(index))
             .or_else(|| self.footnote_place(index))
             .or_else(|| self.link_place(index))
-        {
-            Some(place) => self.open_overview("link".to_owned(), vec![place]),
-            None => self.say("this link doesn't lead to a place in the document"),
-        }
     }
 
     /// What a middle or right click does: follows a link, or else the reference written there.
@@ -2891,8 +2911,7 @@ impl App {
             TargetKind::Reference(index) => {
                 self.mode = Mode::Normal;
                 if let Some(reference) = self.hint_references.get(index).cloned() {
-                    let [left, top, right, bottom] = target.rect;
-                    self.smart_follow(reference, (target.page, [(left + right) / 2.0, (top + bottom) / 2.0]), landing);
+                    self.smart_follow(reference, (target.page, target.middle()), landing);
                 }
             }
             TargetKind::Word(first, last) => {

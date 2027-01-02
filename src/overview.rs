@@ -159,10 +159,22 @@ impl App {
     /// Opens the overview on the first of `places`.
     /// The places are pages with the y they have as shown, and the band over the line there if known.
     pub fn open_overview(&mut self, title: String, places: Vec<(usize, f32, Option<Band>)>) {
-        let Some(first) = places.first().copied() else { return };
+        if let Some(overview) = self.overview_of(title, places) {
+            self.overview = Some(overview);
+        }
+    }
+
+    /// How the overview looks at the document when it opens at `place`.
+    pub fn view_when_opened(&self, place: (usize, f32, Option<Band>)) -> Option<View> {
+        self.overview_view(&self.overview_of(String::new(), vec![place])?)
+    }
+
+    /// The overview as it opens, at the first of `places`.
+    fn overview_of(&self, title: String, places: Vec<(usize, f32, Option<Band>)>) -> Option<Overview> {
+        let first = places.first().copied()?;
         let focus = y_of(&self.doc.layout, (first.0, first.1));
         let (top, share) = place_at(&self.doc.layout, focus, self.config.view.jump_position, self.overview_span(first.0));
-        self.overview = Some(Overview { title, places, index: 0, top, share });
+        Some(Overview { title, places, index: 0, top, share })
     }
 
     /// The zoom of the overview over `page`.

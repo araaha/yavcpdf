@@ -460,6 +460,10 @@ all of its lines if it wraps. If no heading clearly matches, it shows the top of
 the page with no band. There is no band either when a link points
 at blank space with no heading or caption next to it.
 
+While the hints show, the pages they lead to are drawn in the background, so the
+overview usually opens with its page ready. A right click gets no such head
+start, so a scanned page can take a moment to appear.
+
 While it's open:
 
 - <kbd>j</kbd>, <kbd>k</kbd>, the half-page and screen keys, and the wheel over

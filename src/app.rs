@@ -1658,6 +1658,8 @@ impl App {
             || self.transient.smart.is_some()
             || self.transient.toc_waiting && self.doc.contents.is_empty()
             || matches!(&self.mode, Mode::Hint(h) if h.purpose == crate::hint::Purpose::References)
+            // One of these is likely to be followed next. Without reading ahead, the text is left until it is.
+            || self.config.view.prefetch_text && matches!(&self.mode, Mode::Hint(h) if h.follows_references())
     }
 
     /// Reads text on more threads while something waits for it.
@@ -3170,6 +3172,49 @@ mod render_ahead_tests {
         let place = app.overview.as_ref().unwrap().places[0];
         let _ = std::fs::remove_dir_all(data);
         place
+    }
+
+    #[test]
+    fn the_page_a_hint_leads_to_is_drawn_before_it_is_picked() {
+        let filler: &[(f32, f32, &str)] = &[(72.0, 700.0, "Nothing much is on this page.")];
+        let (from, to): (&[_], &[_]) = (&[(72.0, 700.0, "See Theorem 4.2 for it.")], &[(72.0, 400.0, "Theorem 4.2. It holds.")]);
+        let (mut app, ctx, data) = app_on("drawn-ahead", text_pdf(&[from, filler, filler, filler, filler, filler, filler, to], None));
+        let settled = |app: &App| app.queued.is_empty() && app.doc.text.iter().all(Option::is_some);
+        frames_until(&mut app, &ctx, settled, |_| {});
+        assert!(!app.cache.has_page(7), "the page is too far off to be drawn for the view");
+        app.run(&ctx, Action::Overview, None);
+        frames_until(&mut app, &ctx, |app| app.cache.has_page(7), |_| {});
+        frames_until(&mut app, &ctx, settled, |_| {});
+        // Nothing is left to draw once the hint is picked.
+        let super::Mode::Hint(state) = &app.mode else { panic!("the hints stay") };
+        let reference = app.hint_references[0].clone();
+        let from = (0, state.targets[0].middle());
+        app.mode = super::Mode::Normal;
+        app.smart_follow(reference, from, super::Landing::Overview);
+        whole_frame(&mut app, &ctx);
+        assert!(app.overview.is_some() && app.queued.is_empty());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn the_page_a_wrong_link_is_corrected_to_is_drawn_once_the_text_is_in() {
+        let filler: &[(f32, f32, &str)] = &[(72.0, 700.0, "Nothing much is on this page.")];
+        let (from, to): (&[_], &[_]) = (&[(72.0, 700.0, "See Table 4 for it.")], &[(72.0, 400.0, "Table 4: What was counted")]);
+        let pdf = text_pdf(&[from, filler, filler, filler, filler, filler, filler, to], Some(([95.0, 695.0, 139.0, 715.0], 1, None)));
+        let (mut app, ctx, data) = app_on("corrected-ahead", pdf);
+        // Nothing is drawn ahead just after the zoom changed, as it does when the document opens.
+        let settled =
+            |app: &App| app.zoom_changed.elapsed() >= super::ZOOM_SETTLE && app.queued.is_empty() && app.doc.text.iter().all(Option::is_some);
+        frames_until(&mut app, &ctx, settled, |_| {});
+        // As if this page had not been read yet when the hints show.
+        app.doc.text[7] = None;
+        app.queued_text.clear();
+        app.run(&ctx, Action::Overview, None);
+        whole_frame(&mut app, &ctx);
+        assert!(matches!(&app.mode, super::Mode::Hint(state) if state.leads.values().any(|lead| !lead.text_was_in)));
+        assert!(!app.cache.has_page(7));
+        frames_until(&mut app, &ctx, |app| app.cache.has_page(7), |_| {});
+        let _ = std::fs::remove_dir_all(data);
     }
 
     #[test]

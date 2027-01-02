@@ -112,7 +112,8 @@ while it's drawn again.
 On a high-resolution screen, or when you zoom in a lot, each page takes much
 more memory. Raise this setting if pages flicker when you go back to them; try
 512 or 1024. Half of the budget at most goes to drawing the pages just before
-and after the view ahead of time.
+and after the view ahead of time. While the hints of the overview show, up to
+another quarter goes to the pages they lead to.
 
 ## Searching the web
 
