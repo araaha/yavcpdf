@@ -110,7 +110,7 @@ character or by line. These keys work only inside it, and are set under
 
 ### Visual block
 
-<kbd>Ctrl</kbd>+<kbd>Q</kbd> marks a box on the current page and copies the
+<kbd>Ctrl</kbd>+<kbd>Q</kbd> marks a box on a page and copies the
 text inside it. One hint label from the grid of the place keys picks where it
 starts; you then stretch it with the keys below. They work only while the box
 is marked, and are set under `[keys.block]`. A count in front repeats a move,

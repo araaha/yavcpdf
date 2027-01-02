@@ -2277,12 +2277,6 @@ impl App {
 
     // Hints.
 
-    /// What hints are shown on, in page points: the current page only, and the part of it showing.
-    fn visible_areas(&self) -> Vec<(usize, [f32; 4])> {
-        let (page, area) = self.view.current_area(&self.doc.layout);
-        if area[2] <= area[0] || area[3] <= area[1] { Vec::new() } else { vec![(page, area)] }
-    }
-
     fn grid_targets(&self, areas: &[(usize, [f32; 4])]) -> Vec<Target> {
         let size = self.config.hints.grid_size;
         areas.iter().flat_map(|(page, area)| hint::grid_targets(*page, *area, size)).collect()
@@ -2355,7 +2349,7 @@ impl App {
         targets
     }
 
-    /// The references written on the current page, and the links to places in the document. A
+    /// The references written in `areas`, and the links to places in the document. A
     /// reference that is a link already goes by the link, which needs no guessing.
     fn smart_targets(&self, areas: &[(usize, [f32; 4])]) -> (Vec<Target>, Vec<Reference>) {
         let is_internal =
@@ -2388,9 +2382,9 @@ impl App {
         self.doc.text.iter().all(Option::is_some).then_some(&self.doc.equations)
     }
 
-    /// The captions, headings, equation numbers and bibliography entries on the current page, which
+    /// The captions, headings, equation numbers and bibliography entries in `areas`, which
     /// need the text of every page to be told from the bibliography's entries, and the references
-    /// written on it, so that the places referring to "see [3.5]" are listed from where it is read.
+    /// written there, so that the places referring to "see [3.5]" are listed from where it is read.
     fn definition_targets(&self, areas: &[(usize, [f32; 4])]) -> (Vec<Target>, Vec<Reference>) {
         let (mut targets, mut references) = (Vec::new(), Vec::new());
         let Some(pages) = self.doc.all_lines() else { return (targets, references) };
@@ -2462,7 +2456,7 @@ impl App {
             return;
         }
         let purpose = state.purpose;
-        let areas = self.visible_areas();
+        let areas = self.view.hint_areas(&self.doc.layout);
         let needs_text = purpose.needs_text();
         // The form is read in the background: the labels wait for it.
         if (purpose == Purpose::Form && !self.doc.form.ready) || needs_text && areas.iter().any(|(page, _)| self.doc.text[*page].is_none())

@@ -434,14 +434,23 @@ impl View {
         PageTransform { origin: pos2(left, top), scale: self.zoom, rotation: layout.rotation, size: layout.page_sizes[page] }
     }
 
-    /// The current page and the part of it on screen, in page points as `[x0, y0, x1, y1]`.
-    pub fn current_area(&self, layout: &Layout) -> (usize, [f32; 4]) {
-        let page = self.current_page(layout);
+    /// The pages hints go on, each with the part of it on screen, in page points as `[x0, y0, x1, y1]`: the current page alone
+    /// while its top and bottom both show, however far out the zoom is, else every page showing.
+    pub fn hint_areas(&self, layout: &Layout) -> Vec<(usize, [f32; 4])> {
+        let current = self.current_page(layout);
+        let shown = self.transform(layout, current).rect([0.0, 0.0, layout.page_sizes[current][0], layout.page_sizes[current][1]]);
+        // A page fitted to the window can be past its edge by rounding.
+        let whole = shown.top() >= self.rect.top() - 1.0 && shown.bottom() <= self.rect.bottom() + 1.0;
+        let pages = if whole { current..=current } else { self.visible_pages(layout) };
+        pages.map(|page| (page, self.shown_part(layout, page))).filter(|(_, area)| area[2] > area[0] && area[3] > area[1]).collect()
+    }
+
+    /// The part of `page` on screen, in page points as `[x0, y0, x1, y1]`. It is empty or inside out if none of it is.
+    fn shown_part(&self, layout: &Layout, page: usize) -> [f32; 4] {
         let t = self.transform(layout, page);
         let (a, b) = (t.to_page(self.rect.min), t.to_page(self.rect.max));
         let [w, h] = layout.page_sizes[page];
-        let area = [a[0].min(b[0]).max(0.0), a[1].min(b[1]).max(0.0), a[0].max(b[0]).min(w), a[1].max(b[1]).min(h)];
-        (page, area)
+        [a[0].min(b[0]).max(0.0), a[1].min(b[1]).max(0.0), a[0].max(b[0]).min(w), a[1].max(b[1]).min(h)]
     }
 
     /// The page under a screen position, with the position in its points.
@@ -574,23 +583,41 @@ mod tests {
     }
 
     #[test]
-    fn current_area_is_the_whole_current_page_when_zoomed_out() {
+    fn hints_go_on_the_whole_current_page_alone_when_zoomed_out() {
         let l = layout();
         let mut v = view(1000.0, 1000.0);
         v.zoom = 0.2;
         assert!(v.visible_pages(&l).count() > 1);
-        let (page, area) = v.current_area(&l);
-        assert_eq!(page, v.current_page(&l));
+        let page = v.current_page(&l);
         let [w, h] = l.page_sizes[page];
-        assert_eq!(area, [0.0, 0.0, w, h]);
+        assert_eq!(v.hint_areas(&l), [(page, [0.0, 0.0, w, h])]);
     }
 
     #[test]
-    fn current_area_is_the_part_on_screen_when_zoomed_in() {
+    fn hints_go_on_both_pages_when_the_view_is_between_them() {
+        for rotation in [0, 90, 180, 270] {
+            let mut l = Layout::new(vec![[600.0, 800.0]; 3], 10.0);
+            l.set_rotation(rotation);
+            let mut v = view(1000.0, 500.0);
+            v.y = l.tops[1] - 200.0;
+            let areas = v.hint_areas(&l);
+            assert_eq!(areas.iter().map(|(page, _)| *page).collect::<Vec<_>>(), [0, 1], "rotation {rotation}");
+            for (page, area) in areas {
+                let shown = v.transform(&l, page).rect(area);
+                assert!(v.rect.expand(0.01).contains_rect(shown), "rotation {rotation}: {shown:?} is off screen");
+                let [w, h] = l.page_sizes[page];
+                assert!((area[2] - area[0]) * (area[3] - area[1]) < w * h, "rotation {rotation}: only a part of page {page} shows");
+            }
+        }
+    }
+
+    #[test]
+    fn hints_go_on_the_part_on_screen_when_zoomed_in() {
         let l = layout();
         let mut v = view(300.0, 200.0);
         v.zoom = 2.0;
-        let (page, area) = v.current_area(&l);
+        let areas = v.hint_areas(&l);
+        let [(page, area)] = areas[..] else { panic!("one page shows: {areas:?}") };
         assert_eq!(page, v.current_page(&l));
         let [w, h] = l.page_sizes[page];
         assert!(area[2] - area[0] < w && area[3] - area[1] < h);

@@ -359,18 +359,28 @@ pub fn word_targets(text: &PageText, page: usize, area: [f32; 4]) -> Vec<Target>
     out
 }
 
+/// How many cells of side `size` cut `length`. What is left at the end is a cell of its own, unless it is under a quarter of one:
+/// then the last cell takes it in, as its label would hang over the labels of the page after it.
+fn cells_along(length: f32, size: f32) -> usize {
+    let whole = (length / size).floor();
+    let rest = length / size - whole;
+    whole as usize + usize::from(whole < 1.0 || rest >= 0.25)
+}
+
 /// The cells of side `size` that cut `area` (`[x0, y0, x1, y1]` on `page`) into rows, as targets without labels yet. Cells at
-/// the right and bottom edges are clipped to the area.
+/// the right and bottom edges end where the area does.
 pub fn grid_targets(page: usize, area: [f32; 4], size: f32) -> Vec<Target> {
     let mut out = Vec::new();
     if size <= 0.0 || area[2] <= area[0] || area[3] <= area[1] {
         return out;
     }
-    let (cols, rows) = (((area[2] - area[0]) / size).ceil() as usize, ((area[3] - area[1]) / size).ceil() as usize);
+    let (cols, rows) = (cells_along(area[2] - area[0], size), cells_along(area[3] - area[1], size));
     for row in 0..rows {
         for col in 0..cols {
             let (x, y) = (area[0] + col as f32 * size, area[1] + row as f32 * size);
-            let rect = [x, y, (x + size).min(area[2]), (y + size).min(area[3])];
+            let right = if col + 1 == cols { area[2] } else { x + size };
+            let bottom = if row + 1 == rows { area[3] } else { y + size };
+            let rect = [x, y, right, bottom];
             out.push(Target { label: String::new(), page, rect, kind: TargetKind::Cell });
         }
     }
@@ -563,6 +573,15 @@ mod tests {
         assert!(grid_targets(0, [0.0, 0.0, 0.0, 10.0], 50.0).is_empty());
         assert!(grid_targets(0, [0.0, 0.0, 10.0, 10.0], 0.0).is_empty());
         assert_eq!(grid_targets(0, [0.0, 0.0, 100.0, 100.0], 50.0).len(), 4);
+    }
+
+    #[test]
+    fn a_sliver_at_the_edge_of_the_grid_joins_the_cell_before_it() {
+        let area = [0.0, 0.0, 612.0, 401.0];
+        let cells = grid_targets(0, area, 50.0);
+        assert!(cells.iter().all(|c| c.rect[2] - c.rect[0] >= 50.0 && c.rect[3] - c.rect[1] >= 50.0), "no thin cells");
+        let covered: f32 = cells.iter().map(|c| (c.rect[2] - c.rect[0]) * (c.rect[3] - c.rect[1])).sum();
+        assert_eq!(covered, area[2] * area[3]);
     }
 
     #[test]

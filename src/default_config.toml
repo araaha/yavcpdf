@@ -89,7 +89,7 @@ font_size = 18.0       # label size at 100% zoom, in points; the largest before 
 scale = true           # shrink labels as you zoom out; false gives font_size * scale_factor, at least min_font_size
 min_font_size = 4.0    # the smallest label size shown, a hard floor
 scale_factor = 1.0     # multiplies the size before the min_font_size floor
-grid_size = 50.0       # the side of a cell of the grid that the place keys and visual block (`<C-q>`) cut the current page into, in page points; at least 5, so that the grid stays small
+grid_size = 50.0       # the side of a cell of the grid that the place keys and visual block (`<C-q>`) cut the pages that get hints into, in page points; at least 5, so that the grid stays small
 place_step = 4.0       # how far the place keys (left, right, up and down under [keys.place]) move the preview, in page points
 block_step = 4.0      # how far one step of a count moves the active corner with the visual block keys (left, right, up and down under [keys.block]), in page points; with block_speed = 0 also how far a press does
 block_jump = 40.0     # how far `jump_right`, `jump_left`, `jump_down` and `jump_up` under [keys.block] move it, in page points; `half_right` moves half as far

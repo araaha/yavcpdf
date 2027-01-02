@@ -284,8 +284,15 @@ A few limits:
 
 ## Hints
 
-Hints put a short label on things so you can pick one by typing it. They cover
-the part of the current page that's on screen.
+Hints put a short label on things so you can pick one by typing it. They only
+cover what's on screen:
+
+- If the top or bottom of the current page is cut off, every page showing gets
+  hints. So when you're between two pages, both do.
+- If you can see the current page from top to bottom, only that page gets hints,
+  however far you zoom out.
+
+The current page is the one whose number the status bar shows.
 
 **Selecting words.** <kbd>f</kbd> labels every word. Type the label of the first
 word, then the label of the last word, or press <kbd>Enter</kbd> to select just
@@ -615,7 +622,7 @@ readable by you alone. `:sign` draws a new one.
 | <kbd>a</kbd> <kbd>c</kbd> / <kbd>x</kbd> / <kbd>o</kbd> / <kbd>l</kbd> | Check, cross, dot, line |
 | <kbd>a</kbd> <kbd>s</kbd> | Signature |
 
-These cover the visible page with a grid of labelled cells
+These put a grid of labelled cells over the pages that get [hints](#hints)
 (`hints.grid_size`, 50 page points by default). Type a label to drop a preview
 there. Text, dates and signatures start at the centre of the label; the other
 items are centred on it. Then:
