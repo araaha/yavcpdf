@@ -315,7 +315,8 @@ caption instead, when the caption is on that page. See
 A link on a citation like `[12]` lands on the start of that entry in the
 bibliography, here and in the overview, even if the link's own spot is a little
 off. This needs the entry to be on the page the link points to, and only one
-line there to start with that number.
+line there to start with that number. It also works when the brackets are split
+over two lines, as in `[12,` and `14]`.
 
 Some PDFs have links that point to the wrong page. When a link's text names
 a section, figure or table, like `[9.3]` or `Table 4`, and the page it points to
@@ -354,7 +355,17 @@ its own for a section. It finds the caption, heading, equation or bibliography
 entry by reading the whole document's text. A theorem or the like is found with
 its number first too, as in `1.2 Theorem.`
 
-A month and a year on their own, such as `May 2020`, are read as a date, not a reference.
+What comes after the comma in `[8, 7.6]` or `[73, §1.4]` is a place in the cited
+work: item 7.6 of work 8, and section 1.4 of work 73. It gets no hint. Only the 8
+and the 73 do, and they go to the bibliography.
+
+`Section [3]`, `Figure [3]` and `Table [3]` can mean section, figure or table 3, or
+work 3 in the bibliography. You get a hint for each: the one on the word goes to the
+section, figure or table, and the one on the number goes to the bibliography.
+
+A month and a year on their own, such as `May 2020`, are read as a date, not a
+reference. Most copyright notices, such as `© Smith 2009` or `Made Up Press, LLC
+2009`, get no hint either.
 
 Most intervals and lists of values, such as `[0, 1]`, `[1, n]` and `[1, ∞]`, get
 no hint. `[1, 2]` can be an interval or two citations. It is read as citations,

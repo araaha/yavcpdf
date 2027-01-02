@@ -436,7 +436,13 @@ fn labelled(words: &[Word], i: usize) -> Option<(Found, usize)> {
     let kind = kind_named(&word.text)?;
     let next = words.get(i + 1)?;
     let number = bare(&next.text);
-    is_number(number).then(|| {
+    // In "by a theorem [8, 7.6]" the number is a citation's. One with a dot, as in "Theorem [3.2]", is not, and "Section [3]"
+    // can be either, so it is read as both.
+    let either = matches!(kind, Kind::Section | Kind::Figure | Kind::Table)
+        && word.text.trim_start_matches('(').starts_with(char::is_uppercase)
+        && next.text.contains(']');
+    let cited = next.text.trim_start_matches('(').starts_with('[') && !number.contains('.') && !either;
+    (is_number(number) && !cited).then(|| {
         let reference = Reference::Labelled { kind, number: number.to_owned() };
         (Found { range: word.start..next.end, reference }, 2)
     })
@@ -466,10 +472,25 @@ fn is_month(word: &str) -> bool {
     word == "sept" || MONTHS.iter().any(|month| word == *month || month.get(..3) == Some(word.as_str()))
 }
 
+/// Whether a word ends the name of a company, as in the "Made Up Press, LLC 2009" of a copyright notice and in "Made-Up-Verlag".
+fn is_company(word: &str) -> bool {
+    let word = word.rsplit('-').next().unwrap_or(word).to_lowercase();
+    matches!(word.as_str(), "llc" | "llp" | "inc" | "ltd" | "limited" | "gmbh" | "plc" | "corp" | "corporation" | "verlag")
+}
+
+/// Whether a line is a copyright notice, whose year is no work's: "© Smith 2009" or "Copyright Smith 2009", but not
+/// "the history of copyright (Smith 2009)".
+fn is_copyright(line: &str, words: &[Word]) -> bool {
+    let owned = |next: &str| {
+        next.eq_ignore_ascii_case("(c)") || next.starts_with(char::is_uppercase) || year_of(next).is_some_and(|_| !next.starts_with('('))
+    };
+    line.contains('©') || words.windows(2).any(|pair| pair[0].text.eq_ignore_ascii_case("copyright") && owned(&pair[1].text))
+}
+
 /// `Smith 2020`, `Smith et al., 2020`, `Smith and Jones (2020)`. A month and a year, or two months and a year, are a date.
 fn author_year(words: &[Word], i: usize) -> Option<(Found, usize)> {
     let first = words.get(i)?;
-    let name = surname(&first.text)?;
+    let name = surname(&first.text).filter(|name| !is_company(name))?;
     let mut at = i + 1;
     let next = words.get(at).map(|w| w.text.as_str());
     let after = words.get(at + 1);
@@ -564,16 +585,27 @@ fn is_called_interval(before: &[char], inside: &str) -> bool {
     called && inside.split([',', ';']).count() == 2
 }
 
+/// Where what follows a `[` stops: at its `]`, at the next `[`, or at the `)` of an interval such as `[0, 1)`.
+fn bracket_end(inside: &[char]) -> Option<usize> {
+    let mut depth = 0;
+    inside.iter().position(|c| {
+        depth += i32::from(*c == '(') - i32::from(*c == ')');
+        matches!(c, '[' | ']') || depth < 0
+    })
+}
+
 /// The items of `[1, 2]` and `[Knu84]`, each a reference of its own.
 fn brackets(line: &str) -> Vec<Found> {
-    const LONGEST: usize = 48;
+    const LONGEST: usize = 120;
     let chars: Vec<char> = line.chars().collect();
     let mut out = Vec::new();
     let mut at = 0;
     while let Some(open) = chars.iter().skip(at).position(|c| *c == '[').map(|p| p + at) {
         at = open + 1;
-        let close = chars.iter().skip(at).take(LONGEST).position(|c| *c == ']').map(|p| p + at);
-        let Some(close) = close else { continue };
+        let Some(close) = bracket_end(&chars[at..]).filter(|end| *end < LONGEST).map(|end| end + at) else { continue };
+        if chars[close] != ']' {
+            continue;
+        }
         let inside: String = chars[at..close].iter().collect();
         if is_maths(&inside) || is_called_interval(&chars[..open], &inside) {
             at = close + 1;
@@ -583,7 +615,7 @@ fn brackets(line: &str) -> Vec<Found> {
         for end in (at..=close).filter(|i| *i == close || matches!(chars.get(*i), Some(',' | ';'))) {
             let item: String = chars.get(start..end).unwrap_or(&[]).iter().collect();
             let lead = item.chars().take_while(|c| c.is_whitespace()).count();
-            if let Some(key) = citation_key(item.trim()) {
+            if let Some(key) = citation_key(item.trim()).filter(|key| start == at || !is_place(key)) {
                 // Alone in its bracket, the brackets count as part of it.
                 let whole = start == at && end == close;
                 let range = if whole { open..close + 1 } else { start + lead..start + lead + item.trim().chars().count() };
@@ -596,13 +628,46 @@ fn brackets(line: &str) -> Vec<Found> {
     out
 }
 
+/// Whether an item after the first in a bracket is a place in the work cited, such as the `7.6` of `[8, 7.6]` or the `II.6.9`
+/// of `[11, II.6.9]`, or the `A.1` of an appendix.
+fn is_place(item: &str) -> bool {
+    let Some((chapter, rest)) = item.split_once('.') else { return false };
+    let roman = !chapter.is_empty() && chapter.chars().all(|c| "IVXLC".contains(c));
+    let lettered = chapter.len() == 1 && chapter.starts_with(|c: char| c.is_ascii_uppercase());
+    let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
+    if roman || lettered { digit(rest) && is_number(rest) } else { digit(item) && is_number(item) }
+}
+
+/// What is in each bracket after the key of a work, as in `[73, §1.4]`: a place in that work, not in this document. A bracket
+/// can go on to the next line, but an interval such as `[0, 1)` is none.
+fn places_cited(line: &str) -> Vec<Range<usize>> {
+    let chars: Vec<char> = line.chars().collect();
+    let after_key = |(open, _): (usize, &char)| {
+        let inside = chars.get(open + 1..)?;
+        let close = bracket_end(inside).unwrap_or(inside.len());
+        if inside.get(close) == Some(&')') || is_maths(&inside[..close].iter().collect::<String>()) {
+            return None;
+        }
+        let comma = inside[..close].iter().position(|c| matches!(c, ',' | ';'))?;
+        let key: String = inside[..comma].iter().collect();
+        citation_key(key.trim()).map(|_| open + 1 + comma..open + 1 + close)
+    };
+    chars.iter().enumerate().filter(|(_, c)| **c == '[').filter_map(after_key).collect()
+}
+
 /// The references on a line, left to right.
 pub fn references_in(line: &str) -> Vec<Found> {
     let words = words_of(line);
     let mut out = brackets(line);
+    let elsewhere = places_cited(line);
+    let copyright = is_copyright(line, &words);
+    let dated = |i| if copyright { None } else { author_year(&words, i) };
     let mut i = 0;
     while i < words.len() {
-        match labelled(&words, i).or_else(|| author_year(&words, i)).or_else(|| equation(&words, i)) {
+        match labelled(&words, i).or_else(|| dated(i)).or_else(|| equation(&words, i)) {
+            Some((found, taken)) if elsewhere.iter().any(|place| place.contains(&found.range.start)) => {
+                i += taken;
+            }
             Some((found, taken)) => {
                 out.push(found);
                 i += taken;
@@ -904,16 +969,53 @@ pub enum LinkCheck {
 
 /// The reference written under a link: the one with the most of its glyphs in `under` (the first of equals), if any.
 pub fn reference_under(lines: &[Line], under: &HashSet<usize>) -> Option<Reference> {
-    let mut best: Option<(usize, Reference)> = None;
-    for line in lines {
-        for found in references_in(&line.text) {
-            let count = found.range.clone().filter(|&i| line.glyphs.get(i).is_some_and(|g| under.contains(g))).count();
-            if count > best.as_ref().map_or(0, |b| b.0) {
-                best = Some((count, found.reference));
+    found_under(lines, under).map(|(_, found)| found.reference)
+}
+
+/// The same with the line it is on.
+fn found_under<'a>(lines: &'a [Line], under: &HashSet<usize>) -> Option<(&'a Line, Found)> {
+    let covered = |line: &Line, i: usize| line.glyphs.get(i).is_some_and(|g| under.contains(g));
+    // A link on the "[3]" of "Section [3]" alone is a citation's as far as anyone can tell, so it is followed as it is.
+    let on_key_alone = |line: &Line, found: &Found| {
+        let text: String = line.text.chars().skip(found.range.start).take(found.range.len()).collect();
+        matches!(found.reference, Reference::Labelled { .. }) && text.contains('[') && !text.contains('.') && !covered(line, found.range.start)
+    };
+    let most = |find: fn(&str) -> Vec<Found>| {
+        let mut best: Option<(usize, &Line, Found)> = None;
+        for line in lines.iter().filter(|line| line.glyphs.iter().any(|g| under.contains(g))) {
+            for found in find(&line.text).into_iter().filter(|found| !on_key_alone(line, found)) {
+                let count = found.range.clone().filter(|&i| covered(line, i)).count();
+                if count > best.as_ref().map_or(0, |b| b.0) {
+                    best = Some((count, line, found));
+                }
             }
         }
+        best.map(|(_, line, found)| (line, found))
+    };
+    most(references_in).or_else(|| most(broken_brackets))
+}
+
+/// The keys in a bracket that is broken over two lines, as in "see [12," and "14], where". Only a link says that they are
+/// citations: a line on its own can end in half an interval.
+fn broken_brackets(line: &str) -> Vec<Found> {
+    let chars: Vec<char> = line.chars().collect();
+    let position = |c: char| chars.iter().position(|other| *other == c);
+    let closed = position(']').filter(|close| position('[').is_none_or(|open| *close < open));
+    let last = |c: char| chars.iter().rposition(|other| *other == c);
+    let opened = last('[').filter(|open| last(']').is_none_or(|close| close < *open));
+    let mut out = Vec::new();
+    for part in [closed.map(|close| 0..close), opened.map(|open| open + 1..chars.len())].into_iter().flatten() {
+        let mut start = part.start;
+        for item in chars[part].split(|c| matches!(c, ',' | ';')) {
+            let text: String = item.iter().collect();
+            if let Some(key) = citation_key(text.trim()) {
+                let from = start + leading_space(&text);
+                out.push(Found { range: from..from + text.trim().chars().count(), reference: Reference::Citation(key) });
+            }
+            start += item.len() + 1;
+        }
     }
-    best.map(|b| b.1)
+    out
 }
 
 /// Checks a link against the text under it. `pages` are the lines of each page, `None` while the text of any is not in; `under`
@@ -1572,6 +1674,75 @@ mod tests {
         assert_eq!(found[0].range, 2..6);
         let found = references_in("[1, 22]");
         assert_eq!((found[0].range.clone(), found[1].range.clone()), (1..2, 4..6));
+    }
+
+    #[test]
+    fn a_place_in_a_cited_work_is_no_reference() {
+        let citation = |k: &str| Reference::Citation(k.to_owned());
+        assert_eq!(refs("by a theorem [8, 7.6], [73, §1.4], all"), ["8", "73"].map(citation));
+        assert_eq!(refs("a theorem ([14, II.6.9]) and [24, III §2, Theorem 1]"), ["14", "24"].map(citation));
+        // The bracket goes on to the next line.
+        assert!(refs("see [73, §1.4,").is_empty());
+        assert!(refs("as in Theorem [3.2]").contains(&label(Kind::Theorem, "3.2")), "a number with a dot can be the theorem's own");
+    }
+
+    #[test]
+    fn a_section_figure_or_table_with_its_number_in_brackets_is_read_as_a_citation_too() {
+        for (word, kind) in [("Section", Kind::Section), ("Figure", Kind::Figure), ("Table", Kind::Table)] {
+            let found = refs(&format!("see {word} [3], where"));
+            assert!(found.contains(&label(kind, "3")) && found.contains(&Reference::Citation("3".to_owned())), "{word}: {found:?}");
+        }
+        for line in ["see Section [3, 7.6] for", "the table [3] of", "Algorithm [3] is"] {
+            assert_eq!(refs(line), [Reference::Citation("3".to_owned())], "{line}");
+        }
+    }
+
+    #[test]
+    fn a_link_on_the_key_alone_after_section_is_a_citation() {
+        let (pages, _) = linked(&[&["see Section [3] here"], &["x"]]);
+        let lines = pages[0].as_ref().unwrap();
+        let under = |part: &str| -> HashSet<usize> {
+            let start = lines[0].text.find(part).unwrap();
+            lines[0].glyphs[start..start + part.len()].iter().copied().collect()
+        };
+        assert_eq!(reference_under(lines, &under("[3]")), Some(Reference::Citation("3".to_owned())));
+        assert_eq!(reference_under(lines, &under("Section [3]")), Some(label(Kind::Section, "3")));
+    }
+
+    #[test]
+    fn a_half_open_interval_hides_no_reference_after_it() {
+        for interval in ["[0, 1)", "[0, ∞)", "[1, 2)", "[0, f(1))"] {
+            let line = format!("on {interval} by Theorem 3.2 and the long proof of the main result of Smith (2009), see [12]");
+            let found = refs(&line);
+            assert!(found.contains(&label(Kind::Theorem, "3.2")), "{line}: {found:?}");
+            assert!(found.contains(&Reference::Citation("12".to_owned())), "{line}: {found:?}");
+            assert!(found.iter().any(|r| matches!(r, Reference::AuthorYear { .. })), "{line}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_list_of_citations_is_read_to_its_end() {
+        let keys: Vec<String> = (100..120).map(|n| n.to_string()).collect();
+        assert_eq!(refs(&format!("see [{}].", keys.join(", "))).len(), keys.len());
+    }
+
+    #[test]
+    fn a_link_on_a_key_finds_it_in_a_bracket_broken_over_lines() {
+        for (line, key) in [("as proved in [12,", "12"), ("14], where it is", "14")] {
+            let (pages, _) = linked(&[&[line]]);
+            let lines = pages[0].as_ref().unwrap();
+            let start = line.find(key).unwrap();
+            let under = lines[0].glyphs[start..start + 2].iter().copied().collect();
+            assert_eq!(reference_under(lines, &under), Some(Reference::Citation(key.to_owned())), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_copyright_notice_is_no_citation() {
+        for line in ["Made Up Press, LLC 2009", "Made-Up-Verlag 2009", "© Smith 2009", "Copyright Smith 2009"] {
+            assert!(refs(line).is_empty(), "{line}");
+        }
+        assert_eq!(refs("the history of copyright (Smith 2009) is").len(), 1, "a work about copyright");
     }
 
     #[test]
